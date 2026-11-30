@@ -44,7 +44,8 @@ trip planner: share links that hide prices from viewers.
    runs. Start one subagent with only the plan file and the repository, and
    ask it to review the plan as a staff engineer would. It reports
    contradictions between sections, missing preconditions, a **Green:** line
-   that cannot be checked, and a stage that depends on a later stage. A
+   that cannot be checked, a stage that depends on a later stage, and a
+   stage summary that makes sense only with its Additional context. A
    reviewer without the drafting conversation sees what the author context
    misses. Fold its findings in as in step 5, and tell the user what changed.
 8. **Execute stage by stage.** The user may say "phase" for a stage. The two
@@ -134,24 +135,78 @@ them:
   stage uses that one way.
 - Which doc files must be updated before a stage counts as done.
 
-**Each stage** — `### Stage N — <work item>: <what it enables>`:
+**Stage order.** Put groundwork and refactors first, before the features
+that need them.
 
-- Put groundwork and refactors first, before the features that need them.
-  When the order matters, give the reason in one line.
-- When a stage both refactors working code and adds new code, split it into
-  **Step Na** and **Step Nb**, each with a green run. Then a failure belongs
-  to one of them. Say what each step does.
-- Each bullet names a real thing: a file, function, type, field, route,
-  component, or config key. Not a vague intention.
-- **List the preconditions.** Say what must already be true before the check
-  runs, even if an earlier stage said it too.
-- Write each design decision in the stage it affects, with its reason in one
+**Each stage** has two parts. The summary is for the user, who reads the
+plan. The Additional context is for Claude, which executes the stage.
+
+```markdown
+### Stage N — <work item>: <what it enables>
+
+**Result:** <what works after this stage>
+
+1. <one bounded action>
+2. <one bounded action>
+
+**Green:** <the exact result that a reader can see>
+
+#### Additional context
+
+<preconditions, decisions, names, and assumptions>
+```
+
+**The summary** is short enough to read and act on:
+
+- **Result** comes first. It says in concrete terms what works after the
+  stage, not how the stage gets there.
+- Number the steps, and use at most five. Each step is one bounded action
+  and names the file, function, or command that it acts on.
+- When a stage both refactors working code and adds new code, split the
+  steps into **Step Na** and **Step Nb**. Give each one its own **Green:**
+  line, so that a failure belongs to one of them. If a stage needs more than
+  five steps, split it the same way, or into two stages.
+- **Green:** comes last, with the exact result that a reader can see.
+- No reasons, background, or preconditions. They go in the Additional
+  context.
+- A user who reads only the summaries knows what each stage delivers and
+  how to check it.
+
+**The Additional context** holds what Claude needs to execute the stage
+from a cold start. The user can skip it. It adds to the summary and does
+not repeat it.
+
+- **Preconditions.** Say what must already be true before the check runs,
+  even if an earlier stage said it too.
+- **Order.** When the order of the stages matters, give the reason in one
   line.
-- Finish with **Green:** followed by the exact result that a reader can see.
+- **Decisions.** Write each design decision in the stage it affects, with
+  its reason in one line.
+- **Details.** Each bullet names a real thing: a file, function, type,
+  field, route, component, or config key. Not a vague intention.
+- **Assumptions.** Mark each untested assumption, and say where to stop
+  and ask (see [Conventions](#conventions)).
 
-> Example: "**Green:** `npm run check` passes, and the share endpoint test
-> shows that a viewer link returns the trip with no price field in any
-> activity."
+> Example:
+>
+> ```markdown
+> ### Stage 2 — #41: viewer links hide prices
+>
+> **Result:** a viewer share link shows the trip without any price.
+>
+> 1. Add a `role` column to `share_tokens` in `server/db/schema.ts`
+> 2. Remove price fields for viewers in `GET /share/:token`
+> 3. Add a viewer case to `server/routes/share.test.ts`
+>
+> **Green:** `npm run check` passes, and the share endpoint test shows that
+> a viewer link returns the trip with no price field in any activity.
+>
+> #### Additional context
+>
+> - **Preconditions.** The Stage 1 migration ran, so `share_tokens` exists.
+> - **Decisions.** Remove the fields in the route, not in the query. The
+>   budget rollup reads the same query and needs the prices.
+> ```
 
 ### 5. Verification
 
@@ -313,8 +368,8 @@ Apply these while you draft, and again on the final pass.
 - Use tables for matrices and mappings, and bullets for stage work. Use
   prose only for reasoning that does not fit in a bullet.
 - Code font for every file, function, type, config key, route, and command.
-- Bold the labels a reader scans for: **Green:**, **Step Na**, and the names
-  of obstacles.
+- Bold the labels a reader scans for: **Result:**, **Green:**, **Step Na**,
+  and the names of obstacles.
 
 ### Prose
 
@@ -328,3 +383,17 @@ rules:
 - the condition before the instruction
 - no Latin abbreviations, no semicolons, and no clutter words
 - headings in sentence case
+
+### Replies to the user
+
+Shape each chat reply with the `i-have-adhd` skill: stage reports, review
+results, and questions. The plan file is not a reply, so the Prose rules
+apply to it. The one exception is the stage summary, which has its own
+format (see [Staging](#4-staging)). If `i-have-adhd` is not installed,
+apply at least these rules:
+
+- put the result or the next action first
+- say which stage finished, out of how many, and whether its **Green:**
+  check passed
+- end with one next action for the user
+- no preamble, no recap, and no closing offer
