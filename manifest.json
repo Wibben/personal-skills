@@ -195,6 +195,30 @@
           "local_changes": "Skill-authoring checklist in mode 2 (description as trigger, gotchas, metadata front matter, keep local state)."
         }
       ]
+    },
+    "i-have-adhd": {
+      "model_review": {
+        "model": "claude-opus-5-5",
+        "date": "2026-11-30"
+      },
+      "sources": [
+        {
+          "name": "i-have-adhd",
+          "kind": "git",
+          "mode": "vendored",
+          "repo": "https://github.com/ayghri/i-have-adhd",
+          "ref": "main",
+          "commit": "bc3cc3caab7f4c296ac1fc8ad6b36797bee03825",
+          "synced": "2026-11-30",
+          "license": "MIT",
+          "license_file": "LICENSE-i-have-adhd",
+          "files": {
+            "skills/i-have-adhd/SKILL.md": "SKILL.md",
+            "LICENSE": "LICENSE-i-have-adhd"
+          },
+          "local_changes": "SKILL.md: removed disable-model-invocation, new description, metadata.upstream added, the condition removed from the tags, the opening line, and the heading of the reading-facts section, the 'stop ... mode' off switch removed (only 'normal mode' stays), and a 'Local changes' section at the end. The rules for scope and for precedence with asd-ste100 are in plugins/setup-session/rules/skills.md, not in the skill. The upstream agents/ folder (OpenAI and Gemini adapters) is left out."
+        }
+      ]
     }
   }
 }

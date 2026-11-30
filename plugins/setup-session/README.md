@@ -44,9 +44,11 @@ rule, it adds the new rule text to the session too. The hook needs `git` and
 ## Rules
 
 - `rules/skills.md` tells Claude when to load each skill. For example, load
-  `asd-ste100` before the first reply and before any technical writing, and
-  load `coding-standards` before code changes and commits. When you add a
-  skill to the repository, add it to that table too.
+  `asd-ste100` and `i-have-adhd` before the first reply, `asd-ste100`
+  before any technical writing, and `coding-standards` before code changes
+  and commits. It also sets which part of a reply `asd-ste100` and
+  `i-have-adhd` each shape. When you add a skill to the repository, add it
+  to that table too.
 - `rules/git.md`: never push without explicit permission, and commit only
   with permission. Blanket permission to commit for one session is allowed.
 

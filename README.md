@@ -6,6 +6,7 @@ A collection of Claude Code skills. Each folder in `skills/` is one skill: a
 | Skill | Use it for | Works best with |
 |---|---|---|
 | [`asd-ste100`](skills/asd-ste100/SKILL.md) | Writing or rewriting technical prose: docs, plans, PR descriptions, commit messages, comments. ASD-STE100, Zinsser, Google developer style, and Canadian spelling. | — |
+| [`i-have-adhd`](skills/i-have-adhd/SKILL.md) | Shaping replies into a more effective format: next action first, numbered steps, state restated each turn, no preamble or closers. Stays on until "normal mode". The `setup-session` rules set which replies it shapes when `asd-ste100` is also loaded. | — |
 | [`coding-standards`](skills/coding-standards/SKILL.md) | Writing and reviewing code. General rules, plus files for C and C++, firmware, Python, web, shell, debug scripts, and validation scripts. Includes a code-review procedure. | `asd-ste100` |
 | [`implementation-plan`](skills/implementation-plan/SKILL.md) | Writing a staged implementation plan, answering its questions, and executing it stage by stage. | `asd-ste100`, `coding-standards` |
 | [`colour-scheme`](skills/colour-scheme/SKILL.md) | Light and dark colour schemes for web pages, UIs, artifacts, and slide decks, built from the 348 palettes in *A Dictionary of Colour Combinations*. Chains related schemes for cards and other nested areas, previews candidates as HTML, and outputs CSS or JSON. | — |

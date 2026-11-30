@@ -13,6 +13,13 @@ each one was taken from.
   `SKILL.md`, `references/writing-rules.md`, `examples/`, and
   `scripts/ste-lint.py`.
 
+## i-have-adhd
+
+- Source: https://github.com/ayghri/i-have-adhd
+- Copyright (c) 2026 Ayoub Ghriss
+- Licence: MIT. The full text is in `skills/i-have-adhd/LICENSE-i-have-adhd`.
+- Used in: `skills/i-have-adhd`. `SKILL.md` is copied with small edits.
+
 ## andrej-karpathy-skills
 
 - Source: https://github.com/multica-ai/andrej-karpathy-skills
