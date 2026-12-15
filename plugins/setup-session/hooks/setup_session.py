@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Set up a Claude Code session: make the personal skills available, and keep their rules.
 
-Runs as a SessionStart hook at startup and on --resume. It has three jobs:
+Runs as a SessionStart hook at startup, on --resume, and after a compaction.
+It has four jobs:
 
   skills  Every skill in the personal-skills repository must be available,
           from claude.ai (~/.claude/skills/synced/) or installed locally.
@@ -16,6 +17,9 @@ Runs as a SessionStart hook at startup and on --resume. It has three jobs:
           ~/.claude/settings.json at every session start. A list gets the
           missing entries. Any other value is overwritten. Other settings
           stay.
+  reload  After a compaction, it tells Claude to load the skills again.
+          Compaction keeps only the start of each loaded skill, and drops
+          the files that a skill told Claude to read.
 
 The clone is in $CLAUDE_PLUGIN_DATA and is refreshed at most once a day.
 Rules and settings come from the clone, so a change reaches every machine
@@ -38,6 +42,14 @@ from pathlib import Path
 NAME = "setup-session"
 REPO = os.environ.get("SETUP_SESSION_REPO", "https://github.com/Wibben/personal-skills.git")
 REFRESH_S = 24 * 3600
+COMPACT_NOTE = (
+    "Claude Code compacted the context. Compaction keeps only the start of each skill that you loaded, "
+    "and it drops the reference files that a skill told you to read. Before your next reply, "
+    "load again with the Skill tool each skill in ~/.claude/rules/setup-session-skills.md whose "
+    "condition applies to the current work. Do this even if you loaded the skill before the "
+    "compaction. Then read again the reference files that each skill tells you to read for the "
+    "current work. If the user turned off i-have-adhd with \"normal mode\", keep it off."
+)
 GIT_TIMEOUT_S = 40
 FOOTER = re.compile(rf"\n<!-- {NAME} sha256=(?P<hash>[0-9a-f]+)[^>]*-->\n?\Z")
 
@@ -258,10 +270,15 @@ def main(argv):
     specific = {}
     if skills_changed:
         specific["reloadSkills"] = True
+    context = []
     if changed_rules:
         # Rules can load before this hook writes them, so give this session the new text too.
-        specific["additionalContext"] = (f"The {NAME} hook changed these rules in ~/.claude/rules/. "
-                                         "They apply from now on:\n\n" + "\n\n".join(changed_rules))
+        context.append(f"The {NAME} hook changed these rules in ~/.claude/rules/. "
+                       "They apply from now on:\n\n" + "\n\n".join(changed_rules))
+    if hook_input.get("source") == "compact":
+        context.append(COMPACT_NOTE)
+    if context:
+        specific["additionalContext"] = "\n\n".join(context)
     if specific:
         output["hookSpecificOutput"] = {"hookEventName": "SessionStart", **specific}
     if output:

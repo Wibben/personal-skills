@@ -2,8 +2,8 @@
 
 The personal skills hold the user's standards. A skill's rules apply only
 after the skill loads. Load the skill with the Skill tool before you start
-the work, also for a small task. Load each skill once per session: it stays
-in context after it loads. A skill name can have a prefix, for example
+the work, also for a small task. Load each skill once per session, and
+again after each compaction: compaction keeps only the start of a skill. A skill name can have a prefix, for example
 `anthropic-skills:asd-ste100`. A name with a prefix is the same skill.
 
 | Skill | Load it before you |

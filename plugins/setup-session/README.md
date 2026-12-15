@@ -7,8 +7,9 @@ gaps.
 
 ## What it does when a session starts
 
-A `SessionStart` hook runs `hooks/setup_session.py` at startup and when you
-resume a session (`--resume` or `--continue`):
+A `SessionStart` hook runs `hooks/setup_session.py` at startup, when you
+resume a session (`--resume` or `--continue`), and after a compaction
+(`/compact` or an automatic one):
 
 1. **Gets the skills repository.** It clones
    https://github.com/Wibben/personal-skills into the plugin's data folder,
@@ -35,6 +36,12 @@ resume a session (`--resume` or `--continue`):
    overwritten. Your other settings stay. If you remove a required entry by
    hand, the next session adds it again. To change a required setting, edit
    `required-settings.json` in the repository.
+5. **Loads the skills again after a compaction.** Compaction keeps only the
+   first 5,000 tokens of each loaded skill, and drops the reference files
+   that a skill told Claude to read. After a compaction, the hook tells
+   Claude to load the skills again with the Skill tool, and to read the
+   reference files again. This part of the hook runs from the uploaded
+   plugin, so a change to it needs a new plugin upload.
 
 When it installs a skill, the hook asks Claude Code to re-scan skills
 (`reloadSkills`), so the skill works in the same session. When it changes a
