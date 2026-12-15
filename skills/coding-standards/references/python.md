@@ -8,16 +8,133 @@ Read `general.md` first.
   its state on the instance.
   - Use instance methods. Do not use `@staticmethod`. Use a module-level
     function only for a pure helper that another module also imports.
-  - `__init__` parses arguments and runs any interactive prompts, so the
-    object is ready to use when the constructor returns.
-  - The `if __name__ == "__main__":` block constructs the object and calls
-    one method.
+  - `__init__` takes the tool's Params as
+    `params: XyzParams | None = None`. If `params` is `None`, it builds
+    `XyzParams()`. It parses nothing and asks nothing, so a test can build
+    the object directly.
+  - A test class that runs as a script follows the same rule. pytest does
+    not collect a class that has an `__init__`, so a pytest test gets its
+    Params from a fixture.
+- **`main()` owns the command line.** It builds the parser, parses the
+  arguments, and runs any interactive prompts. Then it builds the Params,
+  constructs the object, and calls one method. The
+  `if __name__ == "__main__":` block calls `main()` and nothing else.
+  - Use `argparse`. Every flag has `help` text.
+  - Build the parser with `argument_default=argparse.SUPPRESS`. A flag that
+    the user leaves out is then absent from `vars(args)`, and the field
+    default applies. Do not repeat the default in the flag.
+  - Build the Params with `XyzParams.model_validate(vars(args))`. If it
+    raises `ValidationError`, call `parser.error(str(error))`, which exits
+    with code 2.
+- **Params are pydantic models.** Each tool has one `BaseModel` that holds
+  all of its inputs, named after the tool: `FlashParams` for `Flash`.
+  - Every field has `Field(description=...)`.
+  - Give a field a default when a sensible one exists. Otherwise the field
+    stays required. Then `XyzParams()` raises a `ValidationError`, so a
+    test of that class passes its Params in.
+  - Set `model_config = ConfigDict(extra="forbid")`. Then an unknown key,
+    such as a flag with a wrong `dest`, raises an error and is not ignored.
+  - If the project does not use pydantic yet, ask before you add it.
+- **A Params takes a flat dict from `main()`.** The keys are the field
+  names: `{"image": "a.bin"}`.
+
+  A tool needs only its Params class, its tool class, and `main()`:
+
+  ```python
+  class FlashParams(BaseModel):
+      model_config = ConfigDict(extra="forbid")
+      image: Path = Field(description="Firmware image to flash.")
+
+
+  class Flash:
+      def __init__(self, params: FlashParams | None = None) -> None:
+          self.params = params if params is not None else FlashParams()
+
+      def run(self) -> None: ...
+
+
+  def main() -> None:
+      parser = argparse.ArgumentParser(argument_default=argparse.SUPPRESS)
+      parser.add_argument("-i", "--image", required=True,
+                          help="Firmware image to flash.")
+      args = parser.parse_args()
+      try:
+          params = FlashParams.model_validate(vars(args))
+      except ValidationError as error:
+          parser.error(str(error))
+      Flash(params).run()
+
+
+  if __name__ == "__main__":
+      main()
+  ```
+
+- **Compose Params. Do not inherit them.** A group of fields that several
+  tools share is its own Params class, held as a field of each tool's
+  Params. Do not subclass a Params to add fields. Only a Params with a
+  nested field needs these additions:
+  - A flag for a nested field has a dotted `dest`, so its key in the flat
+    dict has a dot in it: `{"image": "a.bin", "target.host": "b2"}`.
+  - The Params has a `mode="before"` model validator. It turns the dotted
+    keys into nested dicts with `nest()`, a helper in one shared module of
+    the project.
+  - Code that builds a Params directly passes the nested Params objects,
+    not dotted keys.
+
+  The example adds a shared `TargetParams` to the tool above:
+
+  ```python
+  def nest(flat: dict[str, Any]) -> dict[str, Any]:
+      """Turn {"target.host": "b2"} into {"target": {"host": "b2"}}."""
+      nested: dict[str, Any] = {}
+      for key, value in flat.items():
+          *parents, name = key.split(".")
+          node = nested
+          for parent in parents:
+              node = node.setdefault(parent, {})
+          node[name] = value
+      return nested
+
+
+  class TargetParams(BaseModel):
+      model_config = ConfigDict(extra="forbid")
+      host: str = Field("localhost", description="Host name of the board.")
+      port: int = Field(22, gt=0, le=65535, description="SSH port.")
+
+
+  class FlashParams(BaseModel):
+      model_config = ConfigDict(extra="forbid")
+      image: Path = Field(description="Firmware image to flash.")
+      target: TargetParams = Field(default_factory=TargetParams,
+                                   description="Board to flash.")
+
+      @model_validator(mode="before")
+      @classmethod
+      def _nest_dotted_keys(cls, data: Any) -> Any:
+          return nest(data) if isinstance(data, dict) else data
+
+
+  def main() -> None:
+      parser = argparse.ArgumentParser(argument_default=argparse.SUPPRESS)
+      parser.add_argument("-i", "--image", required=True,
+                          help="Firmware image to flash.")
+      parser.add_argument("--target-host", dest="target.host",
+                          help="Host name of the board.")
+      parser.add_argument("--target-port", dest="target.port",
+                          help="SSH port of the board.")
+      args = parser.parse_args()
+      try:
+          params = FlashParams.model_validate(vars(args))
+      except ValidationError as error:
+          parser.error(str(error))
+      Flash(params).run()
+  ```
+
 - **Call other Python code in-process.** Import the other script as a module
   and call its functions. Do not run it with `subprocess`. Use `subprocess`
   only for programs that are not Python, or when you need process isolation.
 - **Type hints** on every public function and method signature.
 - **`pathlib.Path`** for paths, not string concatenation.
-- **`argparse`** for command-line arguments. Every argument has `help` text.
 
 ## Errors
 
