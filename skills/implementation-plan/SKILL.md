@@ -42,11 +42,15 @@ trip planner: share links that hide prices from viewers.
    changes the stages themselves, not only the wording.
 7. **Review the plan in a fresh context**, once, before the first stage
    runs. Start one subagent with only the plan file and the repository, and
-   ask it to review the plan as a staff engineer would. It reports
-   contradictions between sections, missing preconditions, a **Green:** line
-   that cannot be checked, a stage that depends on a later stage, and a
-   stage summary that makes sense only with its Additional context. A
-   reviewer without the drafting conversation sees what the author context
+   ask it to review the plan as a staff engineer would. It reports:
+   - contradictions between sections
+   - missing preconditions
+   - a **Green:** line that cannot be checked
+   - a stage that depends on a later stage
+   - a stage summary that makes sense only with its Additional context
+   - text that records how the plan changed or which options it rejected
+
+   A reviewer without the drafting conversation sees what the author context
    misses. Fold its findings in as in step 5, and tell the user what changed.
 8. **Execute stage by stage.** The user may say "phase" for a stage. The two
    words mean the same thing. Each stage ends on its **Green:** check.
@@ -153,7 +157,7 @@ plan. The Additional context is for Claude, which executes the stage.
 
 #### Additional context
 
-<preconditions, decisions, names, and assumptions>
+<preconditions, design, names, and assumptions>
 ```
 
 **The summary** is short enough to read and act on:
@@ -180,8 +184,9 @@ not repeat it.
   even if an earlier stage said it too.
 - **Order.** When the order of the stages matters, give the reason in one
   line.
-- **Decisions.** Write each design decision in the stage it affects, with
-  its reason in one line.
+- **Design.** State how the stage does the work, in the stage it affects.
+  Add a one-line reason only where the approach is not obvious. Write the
+  design as fact: no alternatives, and no "we chose" or "instead of".
 - **Details.** Each bullet names a real thing: a file, function, type,
   field, route, component, or config key. Not a vague intention.
 - **Assumptions.** Mark each untested assumption, and say where to stop
@@ -204,8 +209,8 @@ not repeat it.
 > #### Additional context
 >
 > - **Preconditions.** The Stage 1 migration ran, so `share_tokens` exists.
-> - **Decisions.** Remove the fields in the route, not in the query. The
->   budget rollup reads the same query and needs the prices.
+> - **Design.** The route handler removes the price fields from the
+>   response. The budget rollup reads the same query and needs the prices.
 > ```
 
 ### 5. Verification
@@ -284,9 +289,9 @@ section.
    questions in the order of the stages they affect, so the user can answer
    from the top.
 2. **Answer.** The user writes each answer under its question, one at a time.
-3. **Fold.** Move each answer into the section it affects, written as a
-   decision (not "the user said"). Delete the question. When the last
-   question goes, the section goes too.
+3. **Fold.** Move each answer into the section it affects, written as part
+   of the design (not "the user said" or "decided"). Delete the question.
+   When the last question goes, the section goes too.
 
 A question must change the work. These earn a question:
 
@@ -307,9 +312,10 @@ trade-off in one clause, and your own preference.
 
 Folding is more than pasting. An answer often invalidates something earlier
 in the plan. Re-order stages if the answer changes a dependency. Update the
-**Green:** lines it touches. Delete each concept it retires. When an answer
-contradicts an earlier assumption, say so plainly: that correction is the
-useful part.
+**Green:** lines it touches. Delete each concept it retires. Rewrite the
+affected text so that it reads as if you had the answer from the start.
+When an answer contradicts an earlier assumption, tell the user in the chat
+reply, not in the plan.
 
 ## Plans are not documents
 
@@ -332,7 +338,14 @@ design docs are not.
 
 Apply these while you draft, and again on the final pass.
 
-- **Put each decision in the stage it changes.** A general "decisions"
+- **Write the plan as if in one pass.** The plan states the current code and
+  the design, and nothing about how the plan got there. It has no
+  "Decision" labels, no rejected options, no "originally" or "we changed",
+  and no revision notes. When the plan changes, rewrite the affected text in
+  place, and report the change to the user in the chat reply. An
+  alternative appears only as a "do not" for a real temptation (see the
+  rule for "do not").
+- **Put each design point in the stage it changes.** A general design
   section collects everything and helps nobody. Keep one only for three or
   more items that apply to every stage.
 - **Open questions mean a draft.** The finished plan has no Questions
