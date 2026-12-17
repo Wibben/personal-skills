@@ -50,7 +50,42 @@ Compare the documentation with what the code does:
 
 Flag each mismatch, with the doc location and the code location.
 
-## 5. Check against the standards
+## 5. Check that each block is needed
+
+Ask of each block that the change adds or keeps: does the task need it?
+Propose to remove:
+
+- dead code, and parameters, fields, and imports that nothing uses
+- features, options, and configuration that nobody asked for
+- error handling for cases that cannot happen
+- an abstraction, a helper, or a wrapper with one use
+- a comment that repeats the code
+
+A removal that keeps the behaviour is a good finding. Dead code that the
+change did not touch is a note for the author, not a removal (see
+"Surgical changes" in `general.md`).
+
+## 6. Measure cleanliness
+
+Measure each function that the change touches, before and after:
+
+| Metric | What it counts | Limit |
+|---|---|---|
+| Cognitive complexity | Breaks in straight-line flow, weighted by nesting (SonarSource) | 15 |
+| Cyclomatic complexity | Independent paths through the function (McCabe) | 10 |
+| Nesting depth | The deepest nested control structure | — |
+| Parameters | The number of parameters | 7 |
+| Length | Lines of code, without comments and blank lines | — |
+
+The `code-qc` skill's `scripts/qc_metrics.py` measures these with `lizard`.
+Without that skill, run `lizard -Ecognitive -ENS` on the changed files.
+
+A function that the change pushes over a limit is a finding. So is a large
+rise in cognitive complexity for a small feature. Name the function and the
+numbers. A number is evidence, not a verdict: a flat `switch` can have a
+high cyclomatic count and still read well.
+
+## 7. Check against the standards
 
 Check the changed lines against `general.md` and the domain files for the
 files the change touches. Cite the rule in each finding.
@@ -58,7 +93,7 @@ files the change touches. Cite the rule in each finding.
 ## Writing the findings
 
 - Order findings by severity: wrong behaviour first, then missing coverage,
-  then stale docs, then style.
+  then stale docs, then code that is not needed or too complex, then style.
 - Each finding gives the file and line, what is wrong, a concrete case that
   shows it, and the rule or reason.
 - Say "I am not sure" when you are not sure. Do not state a guess about a
