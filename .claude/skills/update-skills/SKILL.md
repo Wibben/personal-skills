@@ -140,3 +140,7 @@ repository, or takes a snapshot of a local file.
 | `local_changes` | all | What the local version changed, kept, or left out |
 
 `model_review` on each skill holds `model` (a model ID) and `date`.
+
+Paths in `files` and `local_files` are relative to the skill folder,
+`skills/<key>/`. The `binc` key is a plugin, so its paths are relative to
+`plugins/binc/`.

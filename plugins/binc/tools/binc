@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""binc: run a department's script by its subcommand.
+
+Usage: binc <command> [arguments...]
+Each command maps to one script in the plugin, which gets the remaining
+arguments. Run `binc` alone to list the commands.
+"""
+
+import runpy
+import sys
+from pathlib import Path
+
+PLUGIN_DIR = Path(__file__).resolve().parent.parent
+# Each later stage adds its department's commands here.
+COMMANDS = {
+    ("consult",): "skills/consult/scripts/consult.py",
+    ("finance",): "skills/finance/scripts/finance.py",
+    ("hr",): "skills/hr/scripts/hr.py",
+    ("pm",): "skills/pm/scripts/pm.py",
+    ("qc", "metrics"): "skills/qc/scripts/qc_metrics.py",
+    ("roles", "check"): "scripts/check_roles.py",
+    ("state",): "scripts/binc_state.py",
+    ("themes",): "themes/check_themes.py",
+}
+
+
+def main() -> None:
+    argv = sys.argv[1:]
+    for words in sorted(COMMANDS, key=len, reverse=True):
+        if tuple(argv[:len(words)]) == words:
+            script = PLUGIN_DIR / COMMANDS[words]
+            sys.argv = [f"binc {' '.join(words)}"] + argv[len(words):]
+            runpy.run_path(str(script), run_name="__main__")
+            return
+    print(__doc__.strip(), file=sys.stderr)
+    print("\nCommands:", file=sys.stderr)
+    for words in COMMANDS:
+        print(f"  binc {' '.join(words)}", file=sys.stderr)
+    sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

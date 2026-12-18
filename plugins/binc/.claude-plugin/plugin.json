@@ -1,0 +1,39 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "binc",
+  "version": "0.1.0",
+  "description": "binc (Bing Inc.): an engineering subcontractor in one plugin. The Chief Engineer routes each brief to Design, Execution, QC, Debug, and Project Management, with HR and Finance behind them.",
+  "author": {
+    "name": "Wibben"
+  },
+  "homepage": "https://github.com/Wibben/personal-skills",
+  "repository": "https://github.com/Wibben/personal-skills",
+  "userConfig": {
+    "execution_mode": {
+      "type": "string",
+      "title": "Execution mode",
+      "description": "staged: each commit waits for your approval. independent: the Chief Engineer commits each stage after QC and moves on.",
+      "options": ["staged", "independent"],
+      "default": "staged"
+    },
+    "budget_profile": {
+      "type": "string",
+      "title": "Budget profile",
+      "description": "How Finance assigns models: lean moves each role down one tier and one effort level, max moves each role up one of each.",
+      "options": ["lean", "standard", "max"],
+      "default": "standard"
+    },
+    "trackers": {
+      "type": "string",
+      "title": "Ticket trackers",
+      "description": "The trackers that the Project Manager may update, separated by commas: jira, github.",
+      "default": "jira,github"
+    },
+    "theme": {
+      "type": "string",
+      "title": "Theme",
+      "description": "Titles for binc's people, roles, crews, and departments: binc, kingdom, mafia, or a theme of your own. Only the titles change.",
+      "default": "binc"
+    }
+  }
+}

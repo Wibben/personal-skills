@@ -1,0 +1,84 @@
+{
+  "architect": {
+    "department": "design",
+    "needs": {"tier": "deep", "effort": "high"},
+    "kpis": [{"metric": "plan_blocking", "op": "<=", "threshold": 1, "window": 3}],
+    "live": false
+  },
+  "researcher": {
+    "department": "design",
+    "needs": {"tier": "standard", "effort": "medium"},
+    "kpis": [{"metric": "low_confidence", "op": "<=", "threshold": 0.5, "window": 5}],
+    "live": false
+  },
+  "tech-lead": {
+    "department": "design",
+    "needs": {"tier": "strong", "effort": "medium"},
+    "kpis": [{"metric": "finding_kept", "op": ">=", "threshold": 0.5, "window": 3}],
+    "live": false
+  },
+  "principal": {
+    "department": "design",
+    "needs": {"tier": "deep", "effort": "high"},
+    "kpis": [{"metric": "report_returned", "op": ">=", "threshold": 1.0, "window": 3}],
+    "live": false
+  },
+  "foreman": {
+    "department": "execution",
+    "needs": {"tier": "strong", "effort": "high"},
+    "kpis": [{"metric": "green_first_try", "op": ">=", "threshold": 0.5, "window": 3},
+             {"metric": "escaped", "op": "<=", "threshold": 0.34, "window": 3}],
+    "live": false
+  },
+  "machinist": {
+    "department": "execution",
+    "needs": {"tier": "strong", "effort": "high"},
+    "kpis": [{"metric": "green_first_try", "op": ">=", "threshold": 0.5, "window": 3},
+             {"metric": "escaped", "op": "<=", "threshold": 0.34, "window": 3}],
+    "live": true
+  },
+  "inspector": {
+    "department": "qc",
+    "needs": {"tier": "standard", "effort": "medium"},
+    "kpis": [{"metric": "edit_taken", "op": ">=", "threshold": 0.5, "window": 5}],
+    "live": false
+  },
+  "chief-inspector": {
+    "department": "qc",
+    "needs": {"tier": "deep", "effort": "high"},
+    "kpis": [{"metric": "qc_revert", "op": "<=", "threshold": 0.2, "window": 3},
+             {"metric": "escaped", "op": "<=", "threshold": 0.34, "window": 3}],
+    "live": false
+  },
+  "technician": {
+    "department": "debug",
+    "needs": {"tier": "deep", "effort": "high"},
+    "kpis": [{"metric": "root_cause_held", "op": ">=", "threshold": 0.5, "window": 2}],
+    "live": true
+  },
+  "project-manager": {
+    "department": "pm",
+    "needs": {"tier": "light", "effort": "low"},
+    "kpis": [{"metric": "ticket_lag", "op": "<=", "threshold": 0, "window": 3}],
+    "live": false
+  },
+  "consultant": {
+    "department": "consulting",
+    "needs": {"tier": "strong", "effort": "medium"},
+    "kpis": [{"metric": "claim_sourced", "op": ">=", "threshold": 0.8, "window": 5}],
+    "live": false
+  },
+  "toolmaker": {
+    "department": "execution",
+    "needs": {"tier": "strong", "effort": "high"},
+    "kpis": [{"metric": "fail_to_pass", "op": ">=", "threshold": 0.8, "window": 3},
+             {"metric": "escaped", "op": "<=", "threshold": 0.34, "window": 3}],
+    "live": true
+  },
+  "process-engineer": {
+    "department": "hr",
+    "needs": {"tier": "strong", "effort": "medium"},
+    "kpis": [{"metric": "proposal_kept", "op": ">=", "threshold": 0.5, "window": 3}],
+    "live": false
+  }
+}

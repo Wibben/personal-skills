@@ -1,0 +1,55 @@
+{
+  "description": "binc: put the binc command on the PATH. HR: keep a ledger of each subagent's events, keep bound workers inside their scope, and block their unsafe commands",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/binc_path.py\"", "timeout": 10}
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/scope_guard.py\"", "timeout": 30},
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+        ]
+      },
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/scope_guard.py\"", "timeout": 30}
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+        ]
+      }
+    ]
+  }
+}

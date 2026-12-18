@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 960" role="img" aria-label="binc org chart: the Client briefs the Chief Engineer. Finance and HR support the Chief Engineer. HR's Process Engineer proposes better role cards. Consultants, one per subject, answer questions through the Chief Engineer, outside the chain of command. The Chief Engineer routes work to Design, Execution, QC, Debug, and Project Management, each with its own workers.">
+<title>binc org chart</title>
+<style>
+text{fill:#fff;font:15px Barlow,"Helvetica Neue",Helvetica,Arial,sans-serif}
+.n{font-weight:700;font-size:17px}
+.s{font-size:14px;fill:#cfe0f7}
+.h{font-style:italic;font-size:15px;fill:#ffd0b5}
+.on{fill:#1c0d03}
+.ce{fill:#ff6b1a;stroke:#ff6b1a;stroke-width:2}
+.bx{fill:#1d4f91;stroke:#fff;stroke-width:2}
+.ro{stroke-dasharray:7 5}
+.ln{stroke:#fff;stroke-width:2;fill:none}
+.mk{fill:#fff}
+.dp{fill:#fff;stroke:#fff}
+.dpt{fill:#1d4f91;font-weight:700;font-size:18px}
+.title{font-weight:800;font-size:46px}
+.sub{font-size:19px;fill:#dbe8f9}
+</style>
+<defs>
+<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#ffffff" stroke-opacity=".1" stroke-width="1"/></pattern>
+<marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+</defs>
+<rect width="1100" height="960" fill="#1d4f91"/>
+<rect width="1100" height="960" fill="url(#grid)"/>
+<g transform="translate(40 28) scale(.8)">
+<g fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+<path d="M20 10V100"/><circle cx="48" cy="70" r="28"/>
+<path d="M100 50V100"/>
+<path d="M128 46V100M128 72A26 26 0 0 1 180 72V100"/>
+<path d="M251.8 50.2A28 28 0 1 0 251.8 89.8"/>
+</g>
+<circle cx="100" cy="24" r="7" fill="none" stroke="#fff" stroke-width="7.8"/>
+<path fill="#ff6b1a" fill-rule="evenodd" d="M250.3 139.1 251.9 140.4 252.7 141 254.4 142.1 260.5 145.3 257.3 138.5 256.1 135.8 255.2 133 254.5 130.8 253.6 126.7 253.1 122.6 252.8 119.8 252.7 117 252.7 115 252.8 103.5 247.8 112 246.7 114.1 244.6 118.3 242.7 122.7 241.1 126.9 239.7 131.2 239 134.1 238.7 135.6 238.2 138.5 237.9 141.5 237.8 143 237.9 146 238.3 149 238.7 150.5 239.1 152 239.5 153.5 240.1 154.9 240.8 156.4 241.5 157.6 243 159.9 244.7 162 246.7 164 247.8 164.8 248.7 165.5 250.5 166.7 251.4 167.2 253.4 168.2 254.4 168.6 256.4 169.2 257.4 169.5 259.5 170 261.6 170.2 263.8 170.3 265.9 170.2 268 170 270.2 169.6 271.2 169.3 273.6 168.6 274.9 168.1 276.2 167.5 278.6 166.1 279.8 165.4 282.1 163.7 284.1 161.8 286 159.7 287.2 158.1 288.2 156.6 289.1 155 289.9 153.4 290.6 151.7 291.2 150.1 291.7 148.4 292.1 146.7 292.4 144.9 292.6 143.2 292.9 139.7 292.9 137.9 292.7 134.4 292.4 130.9 291.9 127.4 291.3 124 290.6 120.6 286.8 104.1 284.1 91.4 281.4 77.6 274.7 42 273.9 38.3 273.7 36.5 273.6 34.9 273.8 34.2 274 33.6 274.5 33.1 276.4 31 277 30.1 277.6 29.1 278.1 28.1 278.6 26.8 278.9 25.2 278.9 23.6 278.8 22.1 278.4 20.6 277.8 19.2 277 17.9 276 16.7 274.9 15.6 273.7 14.7 272.2 14 270.7 13.5 269.1 13.2 267.6 13.1 266 13.3 264.6 13.7 263.2 14.3 261.9 15 260.7 15.9 259.7 17 258.8 18.2 258 19.6 257.5 21 257.2 22.5 257.1 23.7 257.1 24.9 257.3 26.1 257.6 27.2 258 28.3 258.5 29.3 259.1 30.3 259.8 31.3 260.6 32.1 262.7 34 263.2 34.6 263.6 35.4 263.8 36.2 264.2 37.9 267.6 56.3 274.7 94 276.7 104.1 280.3 121 281.3 126.1 282 131.1 282.2 134.5 282.2 136.1 282.2 138.8 281.9 141.5 281.7 142.8 281.1 145.4 280.7 146.7 280.2 147.9 279.7 149.1 279 150.2 278.3 151.3 277.2 152.8 275.9 154.2 274.6 155.4 273.1 156.4 271.6 157.2 270.1 157.9 268.5 158.4 266.8 158.8 265.2 159 263.5 159.1 261.9 159 260.3 158.7 258.7 158.3 257.2 157.7 255.8 157 254.4 156.2 253.1 155.2 252 154.1 250.9 152.8 250 151.4 249.2 149.9 248.6 148.2 248.1 146.3 247.8 144.3 247.8 142 247.8 140.8 248.1 138.3 248.3 137ZM268 20.9 268.5 20.9 268.9 21 269.3 21.2 269.6 21.4 270 21.6 270.2 21.9 270.5 22.2 270.7 22.5 270.8 22.8 270.9 23.2 271 23.6 271.1 24 271 24.3 271 24.7 270.9 25.1 270.8 25.4 270.6 25.8 270.4 26.1 270.1 26.3 269.8 26.6 269.4 26.8 269 27 268.5 27.1 268 27.1 267.5 27.1 267.1 27 266.7 26.9 266.4 26.7 266.1 26.4 265.8 26.2 265.5 25.9 265.4 25.5 265.2 25.2 265.1 24.8 265 24.4 265 24 265 23.6 265 23.2 265.1 22.9 265.3 22.5 265.4 22.2 265.7 21.9 266 21.6 266.3 21.3 266.7 21.2 267.1 21 267.5 20.9Z"/>
+<g font-size="17" font-weight="600" text-anchor="end">
+<text x="228" y="134" style="font-size:17px;font-weight:600">One project.</text>
+<text x="228" y="156" style="font-size:17px;font-weight:600">Forever <tspan style="fill:#ff6b1a">hooked.</tspan></text>
+</g>
+</g>
+<text class="title" x="320" y="92">Bing Inc.</text>
+<text class="sub" x="322" y="126">An engineering subcontractor in one Claude Code plugin,</text>
+<text class="sub" x="322" y="152">with an office, a lab, and a factory floor. You are the Client.</text>
+<g transform="translate(0 200)">
+<rect class="ce" x="440" y="14" width="220" height="60" rx="10"/>
+<text class="n on" x="550" y="40" text-anchor="middle">Client</text>
+<text class="on" x="550" y="61" text-anchor="middle" style="font-size:14px">you: briefs, answers, approvals</text>
+<line class="ln" x1="550" y1="74" x2="550" y2="118" marker-end="url(#m1)"/>
+<text class="h" x="562" y="102">brief · answers · OK to commit</text>
+<rect class="bx" x="420" y="120" width="260" height="64" rx="10"/>
+<text class="n" x="550" y="148" text-anchor="middle">Chief Engineer</text>
+<text class="s" x="550" y="170" text-anchor="middle">main session: routes, commits, reports</text>
+<rect class="bx ro" x="820" y="14" width="220" height="60" rx="10"/>
+<text class="n" x="930" y="40" text-anchor="middle">Consultants</text>
+<text class="s" x="930" y="61" text-anchor="middle">Consulting: one per subject</text>
+<path class="ln ro" d="M818 44H792V110H668V118" marker-end="url(#m1)"/>
+<text class="h" x="930" y="100" text-anchor="middle">outside the chain</text>
+<rect class="dp" x="60" y="128" width="220" height="48" rx="8"/>
+<text class="dpt" x="170" y="158" text-anchor="middle">Finance</text>
+<rect class="dp" x="820" y="128" width="220" height="48" rx="8"/>
+<text class="dpt" x="930" y="158" text-anchor="middle">HR</text>
+<line class="ln" x1="418" y1="152" x2="282" y2="152" marker-end="url(#m1)"/>
+<text class="h" x="350" y="142" text-anchor="middle">which models?</text>
+<line class="ln" x1="682" y1="152" x2="818" y2="152" marker-end="url(#m1)"/>
+<text class="h" x="750" y="142" text-anchor="middle">hire · watch · fire</text>
+<text class="s" x="170" y="198" text-anchor="middle">finance.json, built at run time</text>
+<text class="s" x="930" y="198" text-anchor="middle">personnel files, ledger, KPIs</text>
+<rect class="bx ro" x="845" y="214" width="170" height="38" rx="8"/>
+<text x="930" y="238" text-anchor="middle">Process Engineer</text>
+<path class="ln" d="M550 184V270M115 270H985"/>
+<line class="ln" x1="115" y1="270" x2="115" y2="294" marker-end="url(#m1)"/>
+<line class="ln" x1="332" y1="270" x2="332" y2="294" marker-end="url(#m1)"/>
+<line class="ln" x1="550" y1="270" x2="550" y2="294" marker-end="url(#m1)"/>
+<line class="ln" x1="768" y1="270" x2="768" y2="294" marker-end="url(#m1)"/>
+<line class="ln" x1="985" y1="270" x2="985" y2="294" marker-end="url(#m1)"/>
+<rect class="dp" x="20" y="296" width="190" height="44" rx="8"/>
+<text class="dpt" x="115" y="324" text-anchor="middle">Design</text>
+<rect class="dp" x="237" y="296" width="190" height="44" rx="8"/>
+<text class="dpt" x="332" y="324" text-anchor="middle">Execution</text>
+<rect class="dp" x="455" y="296" width="190" height="44" rx="8"/>
+<text class="dpt" x="550" y="324" text-anchor="middle">QC</text>
+<rect class="dp" x="673" y="296" width="190" height="44" rx="8"/>
+<text class="dpt" x="768" y="324" text-anchor="middle">Debug</text>
+<rect class="dp" x="890" y="296" width="190" height="44" rx="8"/>
+<text class="dpt" x="985" y="324" text-anchor="middle">Project Mgmt</text>
+<rect class="bx" x="30" y="356" width="170" height="38" rx="8"/>
+<text x="115" y="380" text-anchor="middle">Architect</text>
+<rect class="bx ro" x="30" y="402" width="170" height="38" rx="8"/>
+<text x="115" y="426" text-anchor="middle">Researchers ×N</text>
+<rect class="bx ro" x="30" y="448" width="170" height="38" rx="8"/>
+<text x="115" y="472" text-anchor="middle">Tech Leads ×4</text>
+<rect class="bx ro" x="30" y="494" width="170" height="38" rx="8"/>
+<text x="115" y="518" text-anchor="middle">Principal</text>
+<text class="h" x="115" y="556" text-anchor="middle">writes and reviews the plan</text>
+<rect class="bx" x="247" y="356" width="170" height="38" rx="8"/>
+<text x="332" y="380" text-anchor="middle">Foreman</text>
+<rect class="bx" x="247" y="402" width="170" height="38" rx="8"/>
+<text x="332" y="426" text-anchor="middle">Toolmaker</text>
+<rect class="bx" x="247" y="448" width="170" height="38" rx="8"/>
+<text x="332" y="472" text-anchor="middle">Machinists ×N</text>
+<text class="h" x="332" y="510" text-anchor="middle">a Foreman leads split stages</text>
+<text class="h" x="332" y="530" text-anchor="middle">watched live by HR, with</text>
+<text class="h" x="332" y="550" text-anchor="middle">scope, test, and Bash guards</text>
+<rect class="bx" x="465" y="356" width="170" height="38" rx="8"/>
+<text x="550" y="380" text-anchor="middle">Chief Inspector</text>
+<rect class="bx ro" x="465" y="402" width="170" height="38" rx="8"/>
+<text x="550" y="426" text-anchor="middle">Line Inspectors ×3</text>
+<rect class="bx ro" x="465" y="448" width="170" height="38" rx="8"/>
+<text x="550" y="472" text-anchor="middle">Specialist pairs</text>
+<text class="h" x="550" y="510" text-anchor="middle">after every stage commit,</text>
+<text class="h" x="550" y="530" text-anchor="middle">and once over the whole plan</text>
+<rect class="bx" x="683" y="356" width="170" height="38" rx="8"/>
+<text x="768" y="380" text-anchor="middle">Technician</text>
+<rect class="bx ro" x="683" y="402" width="170" height="38" rx="8"/>
+<text x="768" y="426" text-anchor="middle">Researchers ×N</text>
+<text class="h" x="768" y="464" text-anchor="middle">hypotheses, evidence,</text>
+<text class="h" x="768" y="484" text-anchor="middle">root cause, handoff</text>
+<text class="h" x="768" y="504" text-anchor="middle">watched live by HR</text>
+<rect class="bx ro" x="900" y="356" width="170" height="38" rx="8"/>
+<text x="985" y="380" text-anchor="middle">Project Manager</text>
+<text class="h" x="985" y="418" text-anchor="middle">only when the plan</text>
+<text class="h" x="985" y="438" text-anchor="middle">lists tickets</text>
+<text class="s" x="985" y="464" text-anchor="middle">Jira · GitHub Issues</text>
+<line class="ln" x1="20" y1="560" x2="210" y2="560" style="opacity:.5"/><text class="h" x="115" y="578" text-anchor="middle">the office</text>
+<line class="ln" x1="237" y1="560" x2="645" y2="560" style="opacity:.5"/><text class="h" x="441" y="578" text-anchor="middle">the factory floor</text>
+<line class="ln" x1="673" y1="560" x2="863" y2="560" style="opacity:.5"/><text class="h" x="768" y="578" text-anchor="middle">the lab</text>
+<line class="ln" x1="890" y1="560" x2="1080" y2="560" style="opacity:.5"/><text class="h" x="985" y="578" text-anchor="middle">the office</text>
+<rect class="ce" x="30" y="596" width="34" height="20" rx="5"/>
+<text class="s" x="72" y="611">the Client</text>
+<rect class="bx ro" x="180" y="596" width="34" height="20" rx="5"/>
+<text class="s" x="222" y="611">read-only worker</text>
+<rect class="bx" x="380" y="596" width="34" height="20" rx="5"/>
+<text class="s" x="422" y="611">worker that can edit files or run commands</text>
+</g>
+<line x1="30" y1="840" x2="1070" y2="840" stroke="#fff" stroke-opacity=".35" stroke-width="2"/>
+<text x="30" y="870" style="font-weight:700">Company policy</text>
+<text class="s" x="180" y="870">Prose that people read: i-have-adhd for structure, asd-ste100 for wording.</text>
+<text class="s" x="180" y="892">Every worker reads its personnel file first, and ends with a performance report.</text>
+<text class="s" x="180" y="914">Requires 7 skills: asd-ste100, i-have-adhd, coding-standards, staged-plan, debugging, delegation, config-cleanup.</text>
+<text class="s" x="180" y="936">Workers load skills with the Skill tool. binc's rules on commits, pushes, scope, and tests come first.</text>
+</svg>

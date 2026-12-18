@@ -1,0 +1,96 @@
+{
+  "key": "kingdom",
+  "title": "Medieval kingdom",
+  "people": {
+    "client": "Patron",
+    "chief-engineer": {
+      "title": "King",
+      "form": "<title> <name>"
+    }
+  },
+  "roles": {
+    "architect": {
+      "title": "Duke",
+      "form": "<title> <name>"
+    },
+    "researcher": {
+      "title": "Scholar",
+      "form": "<title> <name>"
+    },
+    "tech-lead": {
+      "title": "Knight",
+      "form": "<title> <name>"
+    },
+    "principal": {
+      "title": "Earl",
+      "form": "<title> <name>"
+    },
+    "foreman": {
+      "title": "Viscount",
+      "form": "<title> <name>"
+    },
+    "machinist": {
+      "title": "Squire",
+      "form": "<title> <name>"
+    },
+    "inspector": {
+      "title": "Guard",
+      "form": "<title> <name>"
+    },
+    "chief-inspector": {
+      "title": "Marquis",
+      "form": "<title> <name>"
+    },
+    "technician": {
+      "title": "Baron",
+      "form": "<title> <name>"
+    },
+    "project-manager": {
+      "title": "Herald",
+      "form": "<title> <name>"
+    },
+    "consultant": {
+      "title": "Sage",
+      "form": "<title> <name>"
+    },
+    "toolmaker": {
+      "title": "Armourer",
+      "form": "<title> <name>"
+    },
+    "process-engineer": {
+      "title": "Chamberlain",
+      "form": "<title> <name>"
+    }
+  },
+  "lenses": {
+    "scheduler": "Quartermaster",
+    "auditor": "Assessor",
+    "pruner": "Gardener",
+    "new-hire": "Page"
+  },
+  "crews": {
+    "line": "Wardens",
+    "readability": "Scribes",
+    "docs": "Chroniclers",
+    "logic": "Surveyors",
+    "errors": "Tinkers",
+    "concurrency": "Bellringers",
+    "firmware": "Clockmakers",
+    "security": "Gatekeepers",
+    "reuse": "Scavengers",
+    "api": "Envoys",
+    "performance": "Couriers",
+    "observability": "Watchmen",
+    "data": "Archivists"
+  },
+  "departments": {
+    "design": "Council",
+    "execution": "Forge",
+    "qc": "Watch",
+    "debug": "Infirmary",
+    "pm": "Heralds",
+    "hr": "Household",
+    "finance": "Treasury",
+    "consulting": "Library"
+  }
+}

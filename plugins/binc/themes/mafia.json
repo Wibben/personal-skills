@@ -1,0 +1,96 @@
+{
+  "key": "mafia",
+  "title": "Mafia family",
+  "people": {
+    "client": "Backer",
+    "chief-engineer": {
+      "title": "Don",
+      "form": "<title> <name>"
+    }
+  },
+  "roles": {
+    "architect": {
+      "title": "Consigliere",
+      "form": "<title> <name>"
+    },
+    "researcher": {
+      "title": "Scout",
+      "form": "<title> <name>"
+    },
+    "tech-lead": {
+      "title": "Wiseguy",
+      "form": "<title> <name>"
+    },
+    "principal": {
+      "title": "Blessing Capo",
+      "form": "<name>, <title>"
+    },
+    "foreman": {
+      "title": "Street Crew Capo",
+      "form": "<name>, <title>"
+    },
+    "machinist": {
+      "title": "Soldier",
+      "form": "<title> <name>"
+    },
+    "inspector": {
+      "title": "Appraiser",
+      "form": "<title> <name>"
+    },
+    "chief-inspector": {
+      "title": "Underboss",
+      "form": "<title> <name>"
+    },
+    "technician": {
+      "title": "Chop Shop Capo",
+      "form": "<name>, <title>"
+    },
+    "project-manager": {
+      "title": "Bookie",
+      "form": "<title> <name>"
+    },
+    "consultant": {
+      "title": "Contact",
+      "form": "<title> <name>"
+    },
+    "toolmaker": {
+      "title": "Fixer",
+      "form": "<title> <name>"
+    },
+    "process-engineer": {
+      "title": "Old Timer",
+      "form": "<title> <name>"
+    }
+  },
+  "lenses": {
+    "scheduler": "Clockwatcher",
+    "auditor": "Accountant",
+    "pruner": "Barber",
+    "new-hire": "Rookie"
+  },
+  "crews": {
+    "line": "Lookouts",
+    "readability": "Charmers",
+    "docs": "Ghostwriters",
+    "logic": "Oddsmakers",
+    "errors": "Plumbers",
+    "concurrency": "Alibi Checkers",
+    "firmware": "Locksmiths",
+    "security": "Bouncers",
+    "reuse": "Pawnbrokers",
+    "api": "Middlemen",
+    "performance": "Wheelmen",
+    "observability": "Wiretappers",
+    "data": "Smugglers"
+  },
+  "departments": {
+    "design": "Back Room",
+    "execution": "Street Crew",
+    "qc": "Appraisers",
+    "debug": "Chop Shop",
+    "pm": "Books",
+    "hr": "Family Affairs",
+    "finance": "Counting Room",
+    "consulting": "Contacts"
+  }
+}

@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Wibben/personal-skills/plugins/binc/themes/theme.schema.json",
+  "title": "binc theme",
+  "description": "Maps the fixed internal keys of binc's people, roles, lenses, crews, and departments to the titles that the Client sees. A theme changes no behaviour.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "key",
+    "title",
+    "people",
+    "roles",
+    "lenses",
+    "crews",
+    "departments"
+  ],
+  "properties": {
+    "key": {
+      "description": "The theme key. It must equal the file name without .json.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "title": {
+      "description": "The theme's name in the theme list.",
+      "$ref": "#/$defs/title"
+    },
+    "people": {
+      "description": "The Client, who is outside the organization, and the Chief Engineer, its highest title.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "client",
+        "chief-engineer"
+      ],
+      "properties": {
+        "client": {
+          "$ref": "#/$defs/title"
+        },
+        "chief-engineer": {
+          "$ref": "#/$defs/role"
+        }
+      }
+    },
+    "roles": {
+      "description": "One title and name form for each key in roles.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "architect",
+        "researcher",
+        "tech-lead",
+        "principal",
+        "foreman",
+        "machinist",
+        "inspector",
+        "chief-inspector",
+        "technician",
+        "project-manager",
+        "consultant",
+        "toolmaker",
+        "process-engineer"
+      ],
+      "properties": {
+        "architect": {
+          "$ref": "#/$defs/role"
+        },
+        "researcher": {
+          "$ref": "#/$defs/role"
+        },
+        "tech-lead": {
+          "$ref": "#/$defs/role"
+        },
+        "principal": {
+          "$ref": "#/$defs/role"
+        },
+        "foreman": {
+          "$ref": "#/$defs/role"
+        },
+        "machinist": {
+          "$ref": "#/$defs/role"
+        },
+        "inspector": {
+          "$ref": "#/$defs/role"
+        },
+        "chief-inspector": {
+          "$ref": "#/$defs/role"
+        },
+        "technician": {
+          "$ref": "#/$defs/role"
+        },
+        "project-manager": {
+          "$ref": "#/$defs/role"
+        },
+        "consultant": {
+          "$ref": "#/$defs/role"
+        },
+        "toolmaker": {
+          "$ref": "#/$defs/role"
+        },
+        "process-engineer": {
+          "$ref": "#/$defs/role"
+        }
+      }
+    },
+    "lenses": {
+      "description": "The four Tech Lead lenses of the design review. Singular titles.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scheduler",
+        "auditor",
+        "pruner",
+        "new-hire"
+      ],
+      "properties": {
+        "scheduler": {
+          "$ref": "#/$defs/title"
+        },
+        "auditor": {
+          "$ref": "#/$defs/title"
+        },
+        "pruner": {
+          "$ref": "#/$defs/title"
+        },
+        "new-hire": {
+          "$ref": "#/$defs/title"
+        }
+      }
+    },
+    "crews": {
+      "description": "The QC crews: the Line Inspectors, then one crew for each specialty. Plural titles.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "line",
+        "readability",
+        "docs",
+        "logic",
+        "errors",
+        "concurrency",
+        "firmware",
+        "security",
+        "reuse",
+        "api",
+        "performance",
+        "observability",
+        "data"
+      ],
+      "properties": {
+        "line": {
+          "$ref": "#/$defs/title"
+        },
+        "readability": {
+          "$ref": "#/$defs/title"
+        },
+        "docs": {
+          "$ref": "#/$defs/title"
+        },
+        "logic": {
+          "$ref": "#/$defs/title"
+        },
+        "errors": {
+          "$ref": "#/$defs/title"
+        },
+        "concurrency": {
+          "$ref": "#/$defs/title"
+        },
+        "firmware": {
+          "$ref": "#/$defs/title"
+        },
+        "security": {
+          "$ref": "#/$defs/title"
+        },
+        "reuse": {
+          "$ref": "#/$defs/title"
+        },
+        "api": {
+          "$ref": "#/$defs/title"
+        },
+        "performance": {
+          "$ref": "#/$defs/title"
+        },
+        "observability": {
+          "$ref": "#/$defs/title"
+        },
+        "data": {
+          "$ref": "#/$defs/title"
+        }
+      }
+    },
+    "departments": {
+      "description": "Department names as written in a sentence, with 'the' if the name needs it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "design",
+        "execution",
+        "qc",
+        "debug",
+        "pm",
+        "hr",
+        "finance",
+        "consulting"
+      ],
+      "properties": {
+        "design": {
+          "$ref": "#/$defs/title"
+        },
+        "execution": {
+          "$ref": "#/$defs/title"
+        },
+        "qc": {
+          "$ref": "#/$defs/title"
+        },
+        "debug": {
+          "$ref": "#/$defs/title"
+        },
+        "pm": {
+          "$ref": "#/$defs/title"
+        },
+        "hr": {
+          "$ref": "#/$defs/title"
+        },
+        "finance": {
+          "$ref": "#/$defs/title"
+        },
+        "consulting": {
+          "$ref": "#/$defs/title"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^\\S(.*\\S)?$",
+      "description": "One word is best, two is common, three is the limit. check_themes.py counts the words, with a hyphen as a word break and a leading 'the' not counted."
+    },
+    "role": {
+      "description": "A title that shows the role's rank and job, and how the title combines with a personal name.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "form"
+      ],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/title"
+        },
+        "form": {
+          "enum": [
+            "<title> <name>",
+            "<name>, <title>"
+          ]
+        }
+      }
+    }
+  }
+}

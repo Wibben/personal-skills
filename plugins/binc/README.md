@@ -1,0 +1,135 @@
+<p align="center"><img src="assets/binc-logo.svg" alt="binc logo: One project. Forever hooked." width="360"></p>
+
+# binc
+
+binc (Bing Inc.) is an engineering subcontractor in one Claude Code
+plugin. You are the **Client**. The main session is the **Chief
+Engineer**. It routes each brief to the departments: Design, Execution,
+QC, Debug, and Project Management. HR and Finance support them.
+Consulting answers questions about a subject, outside the chain of
+command. Each role starts from its own role card, the skills that the
+card preloads, and the personnel file of the named worker that fills it.
+
+Type `/binc:chief-engineer <brief>` to give binc a brief. The main session
+loads the skill and becomes the Chief Engineer.
+
+All departments follow the [company policy](policy.md). The
+[org chart](docs/org-chart.md) shows who reports to whom, and how a brief
+moves through the company.
+
+## Status
+
+Version 0.1.0 holds the foundation: the roles catalogue, the company
+policy, the options, and the `binc` command. It also holds the HR hooks,
+which keep the ledger and guard each worker's scope and tests. It also holds the HR,
+Finance, QC, Design, Execution, Debug, Project Management, and Consulting
+departments, the Chief Engineer, and the themes.
+
+## Install
+
+Upload the `plugins/binc` folder to claude.ai, and it syncs to each
+machine. Or install it from this repository:
+
+```bash
+ln -s <this repository>/plugins/binc ~/.claude/skills/binc   # loads as binc@skills-dir
+claude --plugin-dir <this repository>/plugins/binc           # or for one session
+```
+
+`setup-session` makes the link for you when you answer yes to its binc
+question, and it removes the link when binc arrives from claude.ai.
+
+## Requires
+
+binc requires these skills from the same repository. Its skills and role
+cards name them, and `binc roles check` fails when one is missing:
+
+| Skill | What binc takes from it |
+|---|---|
+| `asd-ste100` and `i-have-adhd` | The wording and the shape of every text that a person reads |
+| `coding-standards` | How Machinists write code, and the evidence rules of each QC verdict |
+| `staged-plan` | The plan template and its conventions |
+| `debugging` | The debug plan and the rules of the lab |
+| `delegation` | How the Chief Engineer briefs, runs, and judges workers |
+| `config-cleanup` | The knowledge-hygiene rules for facts and lessons |
+
+Each skill works without binc, and none of them names binc. `setup-session`
+installs them on each machine. binc looks for each skill in this
+repository, in `~/.claude/skills/`, and in the plugins that claude.ai
+syncs or that you installed.
+
+binc also needs `git`, and `python3` for its hooks. `binc qc metrics`
+needs `uv`, or `lizard` on the path. GitHub tickets need the `gh` CLI.
+
+## Options
+
+Set them with `claude plugin configure binc`. A value that you give for
+one task overrides the option for that task.
+
+| Option | Values | Default |
+|---|---|---|
+| `execution_mode` | `staged`: each commit waits for your approval. `independent`: the Chief Engineer commits each stage after QC | `staged` |
+| `budget_profile` | `lean`, `standard`, or `max`: how Finance assigns models | `standard` |
+| `trackers` | the trackers that the Project Manager may update | `jira,github` |
+| `theme` | the titles that you read: `binc`, `kingdom`, `mafia`, or a theme of your own. See [themes](themes/README.md) | `binc` |
+
+## The `binc` command
+
+A SessionStart hook puts the `binc` command on the Bash `PATH`, in the
+main session and in subagents. claude.ai refuses a plugin with a `bin/`
+folder, so binc keeps the command in `tools/`. A plugin that claude.ai
+syncs loses the executable bit, so the hook does not put `tools/` itself
+on the `PATH`. It writes a launcher that runs `tools/binc` with `python3`.
+Skills and workers run every script through `binc`, never by path.
+
+| Command | Does |
+|---|---|
+| `binc consult <command>` | Keeps each subject's knowledge store: subjects, sources, facts, and the digest that workers read. `binc consult --help` lists the commands |
+| `binc finance <command>` | Prints each role's tier and effort under a profile, and checks a model assignment. `binc finance --help` lists the commands |
+| `binc hr <command>` | Hires, binds, watches, reviews, and fires the named workers. `binc hr --help` lists the commands |
+| `binc pm vet <file>` | Checks a draft ticket comment: at most 5 lines, and the prose checks of the `asd-ste100` skill |
+| `binc qc metrics` | Measures the complexity of each function that a change touches, before and after. `--help` lists the options |
+| `binc roles check` | Checks `roles.json`, each role card against it, and the skills that each card preloads. It also checks the QC specialty table against `workflow.js`, each relative link in the plugin's Markdown, and the required skills. `--selftest` tests the check |
+| `binc state [PATH]` | Prints the project's state folder |
+| `binc themes <command>` | Checks, lists, and creates themes. See [themes](themes/README.md) |
+
+## Run a department alone
+
+Each department skill also runs alone. Then the main session does the
+Chief Engineer's part.
+
+| Skill | First output |
+|---|---|
+| `/binc:execute <plan> [stage N]` | The stage's **Result:** line and the Machinist that builds it |
+| `/binc:finance` | A table of each role with its model, effort, and reason |
+| `/binc:consult <subject> <question>` | The Consultant's answer, with the fact or source of each claim |
+| `/binc:debug <symptom> [ticket] [files]` | The debug plan's Symptom and Reproduction sections |
+| `/binc:design <goal> [tickets] [files]` | The stage outline and the research topics |
+| `/binc:pm <plan> <milestone>` | The vetted batch of ticket changes |
+| `/binc:qc [branch] [scope] [specialties]` | The QC shift report: the edits applied and dropped, per crew, and the metrics before and after |
+| `/binc:hr review <role>` | A `PASS`, `FAIL`, or `NOT JUDGED` line for each worker of the role and each KPI |
+
+## Roles
+
+`roles.json` lists the 13 roles. For each one it gives:
+
+- the department
+- the model tier and effort that Finance starts from
+- the KPIs that HR measures
+- whether HR watches the role while it runs
+
+binc keeps its state outside every repository, in
+`~/.claude/binc/<project>/`. `<project>` is the repository's folder name
+and a short hash of its path. Set `BINC_HOME` to move it.
+
+## Platform facts
+
+binc relies on these Claude Code behaviours. Each one was checked in the
+docs and in a live session on Claude Code 2.1.352.
+
+| Fact | Source |
+|---|---|
+| A SessionStart hook sets the Bash `PATH` through `$CLAUDE_ENV_FILE`, in subagents too | [Hooks](https://code.claude.com/docs/en/hooks.md), and a live test |
+| Skills and agents read options as `${user_config.KEY}` | [Plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference.md), and a live test |
+| The Agent tool takes a per-call `model` and `effort` (v2.1.292 and later) | [Subagents](https://code.claude.com/docs/en/sub-agents.md) |
+| A subagent can start subagents, each in a worktree, up to three levels deep. It does not wait for them by default | [Subagents](https://code.claude.com/docs/en/sub-agents.md), and a live test |
+| A plugin linked into `~/.claude/skills/` loads as `<name>@skills-dir` | [Skills](https://code.claude.com/docs/en/skills.md), and a live test |

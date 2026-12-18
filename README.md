@@ -76,6 +76,13 @@ repository that is missing, whether you expected it from claude.ai or
 from a local install. It also keeps the rules that tell Claude when to
 load each skill in `~/.claude/rules/`.
 
+[`plugins/binc`](plugins/binc/README.md) is an engineering subcontractor
+in one plugin. The Chief Engineer routes each brief to the departments.
+Design writes a staged plan, and Execution builds it stage by stage. QC
+reviews each stage commit, and Debug finds the root cause of a bug.
+Project Management, HR, and Finance support them. It works best with
+`asd-ste100`, `coding-standards`, and `i-have-adhd`.
+
 ## Working on this repository
 
 `update-skills` lives in `.claude/skills/`, so it loads only when you work

@@ -51,6 +51,16 @@ each one was taken from.
     and test proofs
   - `skills/staged-plan`: extension points
   - `skills/debugging`: three rules of the lab
+  - `plugins/binc`: the small-change route
+
+## deepseek-and-destroy
+
+- Source: https://github.com/frozenpepper/deepseek-and-destroy
+- Copyright (c) 2026 FrozenPepper
+- Licence: MIT.
+- Used in: ideas paraphrased into `plugins/binc`. They are the
+  wrong-build question in QA, the audit after a plan's last stage, and the
+  partial work that a firing keeps.
 
 ## dictionary-of-colour-combinations
 

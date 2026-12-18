@@ -14,6 +14,10 @@ again after each compaction: compaction keeps only the start of a skill. A skill
 | `staged-plan` | write, refine, or execute a staged plan |
 | `debugging` | debug a bug, a crash, a regression, a failure, or a flaky test |
 | `delegation` | write a prompt for a subagent, start a crew of agents, or judge agent output |
+| `binc:chief-engineer` | take a brief for a software change, a bug, or a review that the binc departments can run |
+| `binc:design` | write or refine a staged plan |
+| `binc:execute` | execute a plan stage by stage |
+| `binc:qc` | QC or inspect a committed code change or a branch, and after each stage commit of a plan |
 | `colour-scheme` | choose colours for a web page, a UI, an artifact, or a slide deck |
 | `config-cleanup` | audit or clean up `~/.claude` |
 

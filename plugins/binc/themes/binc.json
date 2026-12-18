@@ -1,0 +1,96 @@
+{
+  "key": "binc",
+  "title": "Engineering company",
+  "people": {
+    "client": "Client",
+    "chief-engineer": {
+      "title": "Chief Engineer",
+      "form": "<title> <name>"
+    }
+  },
+  "roles": {
+    "architect": {
+      "title": "Architect",
+      "form": "<title> <name>"
+    },
+    "researcher": {
+      "title": "Researcher",
+      "form": "<title> <name>"
+    },
+    "tech-lead": {
+      "title": "Tech Lead",
+      "form": "<title> <name>"
+    },
+    "principal": {
+      "title": "Principal",
+      "form": "<title> <name>"
+    },
+    "foreman": {
+      "title": "Foreman",
+      "form": "<title> <name>"
+    },
+    "machinist": {
+      "title": "Machinist",
+      "form": "<title> <name>"
+    },
+    "inspector": {
+      "title": "Inspector",
+      "form": "<title> <name>"
+    },
+    "chief-inspector": {
+      "title": "Chief Inspector",
+      "form": "<title> <name>"
+    },
+    "technician": {
+      "title": "Technician",
+      "form": "<title> <name>"
+    },
+    "project-manager": {
+      "title": "Project Manager",
+      "form": "<title> <name>"
+    },
+    "consultant": {
+      "title": "Consultant",
+      "form": "<title> <name>"
+    },
+    "toolmaker": {
+      "title": "Toolmaker",
+      "form": "<title> <name>"
+    },
+    "process-engineer": {
+      "title": "Process Engineer",
+      "form": "<title> <name>"
+    }
+  },
+  "lenses": {
+    "scheduler": "Scheduler",
+    "auditor": "Auditor",
+    "pruner": "Pruner",
+    "new-hire": "New Hire"
+  },
+  "crews": {
+    "line": "Line Inspectors",
+    "readability": "Wiring Inspectors",
+    "docs": "Labellers",
+    "logic": "Calibrators",
+    "errors": "Pipefitters",
+    "concurrency": "Timekeepers",
+    "firmware": "Millwrights",
+    "security": "Gate Guards",
+    "reuse": "Parts Clerks",
+    "api": "Fitters",
+    "performance": "Efficiency Engineers",
+    "observability": "Gauge Readers",
+    "data": "Shipping and Receiving"
+  },
+  "departments": {
+    "design": "Design",
+    "execution": "Execution",
+    "qc": "QC",
+    "debug": "Debug",
+    "pm": "Project Management",
+    "hr": "HR",
+    "finance": "Finance",
+    "consulting": "Consulting"
+  }
+}
