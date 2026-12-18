@@ -12,6 +12,8 @@ script covers the house rules that are mechanical to check:
   inclusive     non-inclusive terms (Google)
   heading       headings in title case or ending in a period (Google)
   exclaim       exclamation marks in prose
+  ai-words      words that machine-written prose overuses (from pstack's
+                unslop list). Advisory: these findings never fail the check
 
 Fenced code blocks, inline code spans, and URLs are skipped. The spelling
 variant is Canadian unless the document already uses American spelling and no
@@ -20,7 +22,8 @@ tie), and every word in the minority variant is reported.
 
 Usage: style-check.py [--json] [--variant auto|canadian|american]
                       [--disable RULE,...] [FILE ...]
-Reads stdin when no FILE is given. Exit 1 when there are findings.
+Reads stdin when no FILE is given. Exit 1 when there are findings, except
+advisory ones.
 """
 
 import argparse
@@ -84,11 +87,25 @@ INCLUSIVE = {
     "grandfathered": "legacy or exempt", "man-hours": "person-hours",
     "manpower": "workforce or staff", "crippled": "impaired or degraded",
 }
+# Words that machine-written prose overuses, with a plainer choice. Words with a
+# literal technical meaning (vector, primitive, harness, surface, substrate,
+# features, wedge) stay out. The stem also matches its endings: "underscores".
+AI_WORDS = {
+    "additionally": "also", "crucial": "important, or say why", "delve": "read or study",
+    "enhance": "improve, or name the change", "foster": "build or support",
+    "landscape": "the options or the field", "pivotal": "key, or say why", "showcase": "show",
+    "testament": "proof or evidence", "underscore": "show or stress", "vibrant": "",
+    "serves as": "is", "stands as": "is", "boasts": "has", "nexus": "link or centre",
+    "scaffolding": "the setup or the structure", "paradigm": "model or approach",
+    "ratchet": "a check that only tightens", "north star": "goal", "flywheel": "loop",
+    "leverage": "use",
+}
+ADVISORY = {"ai-words"}
 SMALL_WORDS = {"a", "an", "and", "as", "at", "but", "by", "for", "if", "in",
                "nor", "of", "on", "or", "so", "the", "to", "up", "vs", "with"}
 
 RULE_IDS = ("spelling", "latin", "directional", "timeless", "clutter",
-            "inclusive", "heading", "exclaim")
+            "inclusive", "heading", "exclaim", "ai-words")
 
 
 def _phrase_re(phrase):
@@ -151,6 +168,8 @@ def lint(text, filename, variant, disabled):
     timeless = [_phrase_re(phrase) for phrase in TIMELESS]
     clutter = [(_phrase_re(phrase), phrase, fix) for phrase, fix in CLUTTER.items()]
     inclusive = [(_phrase_re(term), term, fix) for term, fix in INCLUSIVE.items()]
+    ai_words = [(re.compile(r"\b" + word.replace(" ", r"\s+") + r"\w{0,3}\b", re.IGNORECASE), fix)
+                for word, fix in AI_WORDS.items()]
 
     for number, line in lines:
         for pattern, fix in latin:
@@ -167,6 +186,9 @@ def lint(text, filename, variant, disabled):
         for pattern, term, fix in inclusive:
             if pattern.search(line):
                 add("inclusive", number, f'"{term}": use "{fix}"')
+        for pattern, fix in ai_words:
+            for match in pattern.finditer(line):
+                add("ai-words", number, f'"{match.group(0)}" (advisory): ' + (f'use "{fix}"' if fix else "delete it"))
         heading = re.match(r"\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$", line)
         if heading:
             words = re.findall(r"[A-Za-z][\w'-]*", heading.group(1))
@@ -209,7 +231,7 @@ def main(argv):
             print(f'{result["file"]}: spelling variant: {result["variant"]}')
             for f in sorted(result["findings"], key=lambda f: f["line"]):
                 print(f'{f["file"]}:{f["line"]}: {f["rule"]}: {f["message"]}')
-    return 1 if all_findings else 0
+    return 1 if any(f["rule"] not in ADVISORY for f in all_findings) else 0
 
 
 if __name__ == "__main__":

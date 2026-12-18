@@ -39,6 +39,15 @@ each one was taken from.
   `CLAUDE.md` size, and unscoped rules), and `skills/update-skills` (the
   skill-authoring checklist).
 
+## pstack
+
+- Source: https://github.com/cursor/plugins (the `pstack` folder)
+- Copyright (c) 2026 Lauren Tan
+- Licence: MIT.
+- Used in, as paraphrased ideas:
+  - `skills/asd-ste100/scripts/style-check.py`: a list of 21 words, for
+    the advisory `ai-words` rule
+
 ## dictionary-of-colour-combinations
 
 - Source: https://github.com/mattdesl/dictionary-of-colour-combinations

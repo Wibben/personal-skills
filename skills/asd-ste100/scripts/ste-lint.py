@@ -81,6 +81,7 @@ MAX_WORDS = 25  # descriptions cap; instructions cap is 20 but undetectable with
 
 CODE_FENCE = re.compile(r"^(```|~~~)")
 INLINE_CODE = re.compile(r"`[^`]*`")
+URL = re.compile(r"\bhttps?://\S+")
 LIST_ITEM_START = re.compile(
     r"^(?P<indent> {0,3})(?P<marker>[-*+]|[0-9]+[.)])(?P<gap> +)(?P<body>.*)$"
 )
@@ -107,8 +108,12 @@ def _word_re(base):
 
 
 def _mask_inline_code(text):
-    """Blank code spans with equal-length spaces so columns stay true."""
-    return INLINE_CODE.sub(lambda match: " " * len(match.group(0)), text)
+    """Blank code spans and URLs with equal-length spaces so columns stay true.
+
+    Code and URLs are not prose, so they add no words to a sentence.
+    """
+    blank = lambda match: " " * len(match.group(0))  # noqa: E731
+    return URL.sub(blank, INLINE_CODE.sub(blank, text))
 
 
 def _sentence_starts(text):
@@ -147,7 +152,8 @@ def _long_sentence_findings(pieces, filename):
     for _, _, text in pieces:
         offsets.append(position)
         position += len(text) + 1
-    joined = " ".join(text for _, _, text in pieces)
+    # Mask again after the join: a code span can open on one line and close on the next.
+    joined = _mask_inline_code(" ".join(text for _, _, text in pieces))
     findings = []
     starts = _sentence_starts(joined)
     for start, end in zip(starts, starts[1:] + [len(joined)]):
@@ -329,6 +335,10 @@ def lint(text, filename="<stdin>"):
     # consecutive prose lines form one block, so wrapped sentences count once
     block = []
     in_quote = False
+    # A skill's description lists the words that users type for one request, so
+    # front matter is exempt from the one-word-one-meaning check.
+    front_end = (next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), -1)
+                 if lines and lines[0].strip() == "---" else -1)
 
     def flush():
         findings.extend(_long_sentence_findings(block, filename))
@@ -348,7 +358,9 @@ def lint(text, filename="<stdin>"):
         # judge block boundaries on the text inside any blockquote prefix
         content = raw_line[quote.end():] if quote else raw_line
         standalone = STANDALONE_LINE.match(content)
-        if (is_table or not content.strip() or standalone
+        # Each front-matter line is its own field, never part of a sentence on the next line.
+        in_front = lineno - 1 <= front_end
+        if (is_table or not content.strip() or standalone or in_front
                 or ANY_LIST_ITEM.match(content) or is_quote != in_quote):
             flush()
         in_quote = is_quote
@@ -366,6 +378,8 @@ def lint(text, filename="<stdin>"):
                                      "rule": rule_id, "level": level,
                                      "match": m.group(0), "message": msg})
             for gi, group in enumerate(SYNONYM_GROUPS):
+                if lineno - 1 <= front_end:
+                    break
                 for base in group:
                     if (gi, base) in seen_synonyms:
                         continue
@@ -414,6 +428,22 @@ def report(findings, words_total, as_json, hard_count, baseline):
 
 
 def selftest():
+    # a code span that wraps across two lines adds no words, and nor does a URL
+    wrapped = ("- The new_facts list holds facts, each `{claim, source: {id, ref, locator},\n"
+               "  seen, confidence, overlay, commit, supersedes}` with a short reason.")
+    findings, _ = lint(wrapped)
+    assert not any(f["rule"] == "long-sentence" for f in findings), findings
+    findings, _ = lint("Read the page at https://example.com/a/very/long/path/that/goes/on/and/on/x/y/z/w "
+                       "before you start.")
+    assert not any(f["rule"] == "long-sentence" for f in findings), findings
+    # synonyms in front matter are allowed, and still flagged in the body
+    findings, _ = lint("---\nname: qa\ndescription: Check or verify a change.\n---\n\nRun it.\n")
+    assert not any(f["rule"] == "synonym-rotation" for f in findings), findings
+    findings, _ = lint("---\nname: qa\n---\n\nCheck the log. Verify the result.\n")
+    assert any(f["rule"] == "synonym-rotation" for f in findings), findings
+    # each front-matter field is its own block: "name:" does not join the description's sentence
+    findings, _ = lint("---\nname: " + "a " * 20 + "\ndescription: " + "b " * 20 + "end.\n---\n")
+    assert not any(f["rule"] == "long-sentence" for f in findings), findings
     bad = ("The panel is removed; spin up the job. "
            "Perform an analysis of the seamless log. "
            "We have received the report.")

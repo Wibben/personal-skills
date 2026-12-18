@@ -98,7 +98,7 @@ These six habits cover most of what makes machine-written English hard to parse.
 
 1. Pick the mode (Strict or STE-flavored). Say which only when the user asked for the rule table — see Output Format.
 2. Read the input text once for meaning — do not start rewriting before you understand what it must still say afterward.
-3. Walk it sentence by sentence. Flag every rule violation from the Core Rewrite Rules tables and every habit from the Scan Checklist. In STE-flavored mode, flag the lexical rules but do not enforce them. For a mechanical first pass over the structural rules, run `scripts/ste-lint.py` (stdin or file args, `--json` for structured output); it checks semicolons, sentence length, phrasal verbs, nominalization, marketing adjectives, synonym rotation, dangling-conjunction in supported list items, passive voice, and compound tenses, and by design never flags hedges or modality. `--baseline N` tolerates N hard violations (for adopting on existing docs); `--disable rule1,rule2` silences named rules. Then run `scripts/style-check.py` for the house rules: spelling variant, Latin abbreviations, directional words, time-sensitive words, and clutter words.
+3. Walk it sentence by sentence. Flag every rule violation from the Core Rewrite Rules tables and every habit from the Scan Checklist. In STE-flavored mode, flag the lexical rules but do not enforce them. For a mechanical first pass over the structural rules, run `scripts/ste-lint.py` (stdin or file args, `--json` for structured output); it checks semicolons, sentence length, phrasal verbs, nominalization, marketing adjectives, synonym rotation, dangling-conjunction in supported list items, passive voice, and compound tenses, and by design never flags hedges or modality. `--baseline N` tolerates N hard violations (for adopting on existing docs); `--disable rule1,rule2` silences named rules. Then run `scripts/style-check.py` for the house rules: spelling variant, Latin abbreviations, directional words, time-sensitive words, and clutter words. It also lists words that machine-written prose overuses, as advisory findings that never fail the check.
 4. Rewrite each flagged sentence to fix the violation while preserving the original meaning exactly. If a rewrite would drop necessary precision (a safety condition, a scope qualifier, a number), keep the longer phrasing and flag it instead of silently simplifying.
    - **Check modality before you commit to a rewrite.** Hedges ("may", "could", "sometimes", "is likely to") carry the author's confidence, and confidence is content. A shorter sentence that upgrades a hedge to a fact is not a simplification — it is a different claim. This is the most common way a well-intentioned STE rewrite goes wrong, because hedges are exactly what a length cap tempts you to cut.
    - Never add a fact the source did not state. A rewrite that reads better because it supplies a cause, a frequency, or a mechanism has stopped being a rewrite.
@@ -146,7 +146,7 @@ Follow the table with a one-line note on anything you deliberately did **not** s
 
 - **`references/writing-rules.md`** — fuller summary of the 9 rule sections and dictionary structure, with citations to the official standard and secondary sources.
 - **`examples/before-after.md`** — worked examples, including official STE examples and agent-output examples built for this skill.
-- **`scripts/style-check.py`** — stdlib-only checker for the house rules: spelling variant (decided per document), Latin abbreviations, directional words, time-sensitive words, clutter, inclusive terms, heading case, and exclamation marks. Exit 1 on any finding. `--variant` forces a spelling variant. `--disable` silences named rules.
+- **`scripts/style-check.py`** — stdlib-only checker for the house rules: spelling variant (decided per document), Latin abbreviations, directional words, time-sensitive words, clutter, inclusive terms, heading case, and exclamation marks. Exit 1 on any finding, except the advisory `ai-words` rule: words that machine-written prose overuses, such as "delve" and "leverage". `--variant` forces a spelling variant. `--disable` silences named rules.
 - **`references/google-style.md`**, **`references/zinsser.md`**, **`references/canadian-english.md`** — the house-rule references.
 - **`scripts/ste-lint.py`** — deterministic, stdlib-only linter for the structural rules, including dangling-conjunction in supported list items, plus a synonym-rotation check (one word, one meaning) scoped per file. Exit 1 when hard violations exceed `--baseline` (default 0); advisory findings (passive voice, compound tenses) never fail the run; `--disable` silences named rules. It never flags hedges or modality: those are content, not style, and `--selftest` asserts that "may have failed" passes clean.
 
@@ -208,6 +208,14 @@ The rules that apply most often:
   tell the user that the document is mixed.
 - Never change the spelling of code, literal strings, proper nouns, product
   names, or quotations.
+
+### Skill and tool descriptions
+
+A skill's or a tool's `description` decides when Claude starts it. So it
+lists the words that users type for the same request, such as "review,
+inspect, audit". This is the one exception to one word, one meaning.
+`scripts/ste-lint.py` skips the synonym check in front matter. Everywhere
+else in the skill, one word keeps one meaning.
 
 ### Code comments, docstrings, and commit messages
 
