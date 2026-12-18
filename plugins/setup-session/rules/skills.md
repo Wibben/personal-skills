@@ -8,10 +8,10 @@ again after each compaction: compaction keeps only the start of a skill. A skill
 
 | Skill | Load it before you |
 |---|---|
-| `asd-ste100` | write your first reply in a session, and before you write any technical English: replies, status reports, specs, plans, docs, READMEs, PR descriptions, commit messages, code comments, docstrings, error messages, and prompts for other agents. Use STE-flavoured mode for explanations and Strict mode for procedures |
+| `asd-ste100` | write your first reply in a session, and before you write any technical English. Technical English includes replies, status reports, specs, plans, docs, READMEs, PR descriptions, commit messages, code comments, docstrings, error messages, and prompts for other agents. Use STE-flavoured mode for explanations and Strict mode for procedures |
 | `i-have-adhd` | write your first reply in a session. Skip it in a subagent, because a subagent replies to another agent. It stays on until the user says "normal mode". See the next section for what it shapes |
 | `coding-standards` | write, change, or review code, and before each commit. It sets when to commit and the format of the commit message |
-| `implementation-plan` | write, refine, or execute an implementation plan |
+| `staged-plan` | write, refine, or execute a staged plan |
 | `colour-scheme` | choose colours for a web page, a UI, an artifact, or a slide deck |
 | `config-cleanup` | audit or clean up `~/.claude` |
 

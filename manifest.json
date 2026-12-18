@@ -126,7 +126,7 @@
         }
       ]
     },
-    "implementation-plan": {
+    "staged-plan": {
       "model_review": {
         "model": "claude-opus-5-5",
         "date": "2026-10-14"
@@ -147,9 +147,30 @@
             "tips/claude-thariq-tips-16-apr-26.md"
           ],
           "local_files": [
-            "SKILL.md"
+            "SKILL.md",
+            "templates/plan.md",
+            "references/conventions.md"
           ],
           "local_changes": "Fresh-context plan review (workflow step 7) and context hygiene during execution. Vertical-slice staging left out by choice: layer or subsystem stages are fine."
+        },
+        {
+          "name": "pstack",
+          "kind": "git",
+          "mode": "derived",
+          "repo": "https://github.com/cursor/plugins",
+          "ref": "main",
+          "commit": "da0a196026f5c8b514457811d0496f4dd3a9d607",
+          "synced": "2026-12-18",
+          "license": "MIT",
+          "paths": [
+            "pstack/skills/principle-model-the-domain/SKILL.md",
+            "pstack/skills/architect/SKILL.md"
+          ],
+          "local_files": [
+            "references/conventions.md",
+            "templates/plan.md"
+          ],
+          "local_changes": "Paraphrased: an extension point names its future uses, each with a source."
         }
       ]
     },
