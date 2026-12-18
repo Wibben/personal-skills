@@ -50,6 +50,7 @@ each one was taken from.
   - `skills/coding-standards`: the shape first, then the smallest diff,
     and test proofs
   - `skills/staged-plan`: extension points
+  - `skills/debugging`: three rules of the lab
 
 ## dictionary-of-colour-combinations
 

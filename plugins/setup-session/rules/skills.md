@@ -12,6 +12,7 @@ again after each compaction: compaction keeps only the start of a skill. A skill
 | `i-have-adhd` | write your first reply in a session. Skip it in a subagent, because a subagent replies to another agent. It stays on until the user says "normal mode". See the next section for what it shapes |
 | `coding-standards` | write, change, or review code, and before each commit. It sets when to commit and the format of the commit message |
 | `staged-plan` | write, refine, or execute a staged plan |
+| `debugging` | debug a bug, a crash, a regression, a failure, or a flaky test |
 | `colour-scheme` | choose colours for a web page, a UI, an artifact, or a slide deck |
 | `config-cleanup` | audit or clean up `~/.claude` |
 
