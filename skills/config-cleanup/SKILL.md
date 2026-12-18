@@ -49,6 +49,9 @@ make. Keep the run cheap: read only the files that the inventory points at.
      - it is stale, for example a finished task or a dated session note
      - it duplicates another memory
      - an installed skill already covers it
+     - it breaks a rule in `references/knowledge-hygiene.md`: no source or
+       date, an old fact that nobody checked, or an instruction stored as a
+       fact
    - **Permissions.** With `defaultMode: bypassPermissions`, allow rules have
      no effect. Say so, and still offer to delete the one-off rules.
    - **Rules that a setting could enforce.** Prose in `CLAUDE.md` is a
