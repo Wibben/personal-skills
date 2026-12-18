@@ -20,15 +20,21 @@ It has four jobs:
   reload  After a compaction, it tells Claude to load the skills again.
           Compaction keeps only the start of each loaded skill, and drops
           the files that a skill told Claude to read.
+  binc    It asks once whether to install the binc plugin, and saves the
+          answer. With "yes", it links ~/.claude/skills/binc to the clone's
+          plugins/binc, which loads as binc@skills-dir at the next start.
 
 The clone is in $CLAUDE_PLUGIN_DATA and is refreshed at most once a day.
 Rules and settings come from the clone, so a change reaches every machine
 without a new plugin upload. The hook never fails the session: problems become
 warnings.
 
-Usage: setup_session.py [--check]   (--check reports, and changes nothing)
+Usage: setup_session.py [--check] [--binc yes|no] [--selftest]
+  --check     reports, and changes nothing
+  --binc      saves the answer to the binc question, and links binc for "yes"
 """
 
+import argparse
 import hashlib
 import json
 import os
@@ -36,6 +42,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -51,6 +58,16 @@ COMPACT_NOTE = (
     "current work. If the user turned off i-have-adhd with \"normal mode\", keep it off."
 )
 GIT_TIMEOUT_S = 40
+CLAUDE = os.environ.get("SETUP_SESSION_CLAUDE", "claude")
+LIST_TIMEOUT_S = 20
+BINC = "binc"
+BINC_QUESTION = (
+    "The binc plugin from the personal-skills repository is not installed on this machine. Ask the "
+    "user once, with AskUserQuestion, whether to install it. binc is an engineering subcontractor in "
+    "one plugin: a Chief Engineer routes each brief to Design, Execution, QC, Debug, and Project "
+    "Management. Then save the answer with `python3 -I {hook} --binc yes` or `--binc no`. With yes, "
+    "binc loads at the next session start. Do not ask again in this session."
+)
 FOOTER = re.compile(rf"\n<!-- {NAME} sha256=(?P<hash>[0-9a-f]+)[^>]*-->\n?\Z")
 
 
@@ -176,6 +193,62 @@ def sync_rules(config, rules_dir, write):
     return changes, warnings, changed
 
 
+def load_choices(data):
+    path = data / "choices.json"
+    try:
+        return json.loads(path.read_text()) if path.is_file() else {}
+    except ValueError:
+        return {}
+
+
+def save_choice(data, key, value):
+    choices = load_choices(data)
+    choices[key] = value
+    data.mkdir(parents=True, exist_ok=True)
+    tmp = data / "choices.json.tmp"
+    tmp.write_text(json.dumps(choices, indent=2) + "\n")
+    os.replace(tmp, data / "choices.json")
+
+
+def installed_binc():
+    """Return the IDs of the binc plugins that Claude Code lists, or None if it cannot list them."""
+    try:
+        result = subprocess.run([CLAUDE, "plugin", "list", "--json"], capture_output=True, text=True,
+                                timeout=LIST_TIMEOUT_S, check=True)
+        return {entry["id"] for entry in json.loads(result.stdout) if entry.get("id", "").startswith(BINC + "@")}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+        return None
+
+
+def sync_binc(config, clone, data, write):
+    """Return (changes, warnings, question). The question is the text that asks to install binc."""
+    source, link = clone / "plugins" / BINC, config / "skills" / BINC
+    ours = link.is_symlink() and link.resolve() == source.resolve()
+    choice = load_choices(data).get(BINC)
+    if choice == "no" or not (source / ".claude-plugin" / "plugin.json").is_file():
+        if ours and write:
+            link.unlink()
+        return ([f"removed the local link for {BINC}"] if ours else []), [], None
+    ids = installed_binc()
+    if ids is None:
+        return [], [f"could not list the plugins, so {BINC} was not checked"], None
+    if f"{BINC}@synced" in ids:
+        if ours and write:
+            link.unlink()
+        return ([f"removed the local link for {BINC}, because claude.ai now has it"] if ours else []), [], None
+    if ours:
+        return [], [], None
+    if choice is None:
+        present = ids or link.is_symlink() or link.exists()
+        return [], [], None if present else BINC_QUESTION.format(hook=Path(__file__).resolve())
+    if link.is_symlink() or link.exists():
+        return [], [f"{link} exists and is not the repository's {BINC}, so {BINC} was not linked"], None
+    if write:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(source)
+    return [f"installed {BINC}, which loads at the next session start"], [], None
+
+
 def merge(current, required, prefix=""):
     """Merge required into current, in place. Return a description of each change."""
     changes = []
@@ -214,12 +287,17 @@ def sync_settings(config, required_file, write):
     return [f"{change} in settings.json" for change in changes], []
 
 
-def run(check, project):
+def paths():
+    """Return the Claude config folder, the plugin data folder, and the clone."""
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     data = Path(os.environ.get("CLAUDE_PLUGIN_DATA") or Path.home() / ".cache" / NAME)
+    return config, data, data / "personal-skills"
+
+
+def run(check, project):
+    config, data, clone = paths()
     plugin_root = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parent.parent)
-    clone = data / "personal-skills"
-    changes, warnings, changed_rules, skills_changed = [], [], [], False
+    changes, warnings, changed_rules, skills_changed, question = [], [], [], False, None
     if not check:
         try:
             refresh(clone)
@@ -231,6 +309,10 @@ def run(check, project):
         changes += more
         warnings += warn
         skills_changed = bool(more)
+        more, warn, question = sync_binc(config, clone, data, write=not check)
+        changes += more
+        warnings += warn
+        skills_changed = skills_changed or bool(more)
     else:
         warnings.append(f"no copy of {REPO} on this machine, so the skills were not checked")
     # Rules from the clone are newer than the plugin's own copy.
@@ -245,23 +327,79 @@ def run(check, project):
         more, warn = sync_settings(config, required_file, write=not check)
         changes += more
         warnings += warn
-    return changes, warnings, changed_rules, skills_changed
+    return changes, warnings, changed_rules, skills_changed, question
+
+
+def choose_binc(answer):
+    """Save the answer to the binc question, and link or unlink binc at once."""
+    config, data, clone = paths()
+    save_choice(data, BINC, answer)
+    changes, warnings, _ = sync_binc(config, clone, data, write=True)
+    print("\n".join([f"saved: {BINC} {answer}"] + changes + [f"warning: {w}" for w in warnings]))
+
+
+def selftest():
+    global CLAUDE
+    with tempfile.TemporaryDirectory() as temp:
+        base = Path(temp)
+        os.environ.update(HOME=str(base / "home"), CLAUDE_CONFIG_DIR="", CLAUDE_PLUGIN_DATA=str(base / "data"))
+        config, data, clone = paths()
+        (clone / "plugins" / BINC / ".claude-plugin").mkdir(parents=True)
+        (clone / "plugins" / BINC / ".claude-plugin" / "plugin.json").write_text("{}")
+        listing = base / "list.json"
+        stub = base / "claude"
+        stub.write_text(f"#!/bin/sh\ncat '{listing}'\n")
+        stub.chmod(0o755)
+        CLAUDE = str(stub)
+        link = config / "skills" / BINC
+
+        listing.write_text(json.dumps([{"id": "setup-session@synced"}]))
+        _, _, question = sync_binc(config, clone, data, write=True)
+        assert question and "AskUserQuestion" in question and "--binc yes" in question, question
+
+        save_choice(data, BINC, "no")
+        assert sync_binc(config, clone, data, write=True) == ([], [], None), "choice no added something"
+        assert not link.exists()
+
+        save_choice(data, BINC, "yes")
+        changes, warnings, question = sync_binc(config, clone, data, write=True)
+        assert link.is_symlink() and link.resolve() == (clone / "plugins" / BINC).resolve(), "binc was not linked"
+        assert changes and not warnings and question is None, (changes, warnings)
+        assert sync_binc(config, clone, data, write=True) == ([], [], None), "a second run changed something"
+
+        listing.write_text(json.dumps([{"id": f"{BINC}@synced"}]))
+        changes, warnings, question = sync_binc(config, clone, data, write=True)
+        assert not link.is_symlink() and changes and question is None, "the link stayed beside a synced binc"
+        assert sync_binc(config, clone, data, write=True) == ([], [], None), "a synced binc added something"
+    print("setup_session: selftest passed")
 
 
 def main(argv):
-    check = "--check" in argv
+    parser = argparse.ArgumentParser(description="Set up a Claude Code session for the personal skills.")
+    parser.add_argument("--check", action="store_true", help="Report what is needed, and change nothing.")
+    parser.add_argument("--binc", choices=("yes", "no"), help="Save the answer to the binc question.")
+    parser.add_argument("--selftest", action="store_true", help="Run the self-test and exit.")
+    args = parser.parse_args(argv)
+    if args.selftest:
+        selftest()
+        return
+    if args.binc:
+        choose_binc(args.binc)
+        return
+    check = args.check
     try:
         hook_input = {} if check or sys.stdin.isatty() else json.loads(sys.stdin.read() or "{}")
     except ValueError:
         hook_input = {}
     project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or os.getcwd())
     try:
-        changes, warnings, changed_rules, skills_changed = run(check, project)
+        changes, warnings, changed_rules, skills_changed, question = run(check, project)
     except OSError as error:
-        changes, warnings, changed_rules, skills_changed = [], [f"setup failed: {error}"], [], False
+        changes, warnings, changed_rules, skills_changed, question = [], [f"setup failed: {error}"], [], False, None
 
     if check:
-        print("\n".join([f"needed: {c}" for c in changes] + [f"warning: {w}" for w in warnings]) or "all set")
+        needed = [f"needed: {c}" for c in changes] + (["needed: ask whether to install binc"] if question else [])
+        print("\n".join(needed + [f"warning: {w}" for w in warnings]) or "all set")
         return
     output = {}
     if changes or warnings:
@@ -277,6 +415,8 @@ def main(argv):
                        "They apply from now on:\n\n" + "\n\n".join(changed_rules))
     if hook_input.get("source") == "compact":
         context.append(COMPACT_NOTE)
+    if question:
+        context.append(question)
     if context:
         specific["additionalContext"] = "\n\n".join(context)
     if specific:

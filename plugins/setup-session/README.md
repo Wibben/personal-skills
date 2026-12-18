@@ -42,6 +42,21 @@ resume a session (`--resume` or `--continue`), and after a compaction
    Claude to load the skills again with the Skill tool, and to read the
    reference files again. This part of the hook runs from the uploaded
    plugin, so a change to it needs a new plugin upload.
+6. **Offers the binc plugin.** `binc` is in `plugins/binc` of the
+   repository. On a machine without binc from claude.ai, the hook installs
+   `binc` with a link:
+
+   | State | What the hook does |
+   |---|---|
+   | No answer saved, and no `binc` on the machine | Tells Claude to ask you once whether to install `binc` |
+   | Answer `no` | Nothing. It removes its own link if it made one |
+   | Answer `yes` | Links `~/.claude/skills/binc` to the clone's `plugins/binc`. It loads as `binc@skills-dir` at the next session start |
+   | `binc` from claude.ai (`binc@synced`) | Nothing. It removes its own link if it made one |
+
+   The hook keeps your answer in `choices.json` in its data folder. It runs
+   `claude plugin list --json` only when no answer is saved or the answer
+   is `yes`. To install `binc` after a `no`, ask Claude to install it.
+   Claude then runs `setup_session.py --binc yes`.
 
 When it installs a skill, the hook asks Claude Code to re-scan skills
 (`reloadSkills`), so the skill works in the same session. When it changes a
@@ -79,6 +94,8 @@ details out of them.
 
 ```bash
 python3 -I hooks/setup_session.py --check    # report what it would change; no network, no writes
+python3 -I hooks/setup_session.py --binc yes # save the answer to the binc question, and link binc
+python3 -I hooks/setup_session.py --selftest # test the binc choice in a temporary folder
 claude --plugin-dir plugins/setup-session    # try the plugin in a session
 ```
 
