@@ -104,6 +104,25 @@
             "references/general.md"
           ],
           "local_changes": "The four principles, paraphrased into 'Before and while coding'. 'If uncertain, ask' narrowed to: ask only when readings lead to different work."
+        },
+        {
+          "name": "pstack",
+          "kind": "git",
+          "mode": "derived",
+          "repo": "https://github.com/cursor/plugins",
+          "ref": "main",
+          "commit": "da0a196026f5c8b514457811d0496f4dd3a9d607",
+          "synced": "2026-12-18",
+          "license": "MIT",
+          "paths": [
+            "pstack/skills/principle-laziness-protocol/SKILL.md",
+            "pstack/skills/principle-model-the-domain/SKILL.md",
+            "pstack/skills/principle-subtract-before-you-add/SKILL.md"
+          ],
+          "local_files": [
+            "references/general.md"
+          ],
+          "local_changes": "'The shape first, then the smallest diff', paraphrased into 'Before and while coding'."
         }
       ]
     },

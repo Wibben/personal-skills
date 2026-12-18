@@ -1,6 +1,6 @@
 ---
 name: coding-standards
-description: "Personal coding standards for writing, refactoring, and reviewing code across the stack: C and C++, firmware and embedded code, Python, JavaScript, TypeScript, TSX, HTML, CSS, shell, debug scripts, and validation or test scripts. Covers comments and docstrings, commits, scope control, reuse, naming, and a code-review procedure. Use when writing or changing code, when executing an implementation plan, or when reviewing a diff, PR, or commit."
+description: "Personal coding standards for writing, refactoring, and reviewing code across the stack. Covers C and C++, firmware and embedded code, Python, JavaScript, TypeScript, TSX, HTML, CSS, shell, debug scripts, and validation or test scripts. Also covers comments and docstrings, commits, scope control, reuse, naming, and a code-review procedure. Use when writing or changing code, when executing a staged plan, or when reviewing a diff, PR, or commit."
 ---
 
 # Coding standards

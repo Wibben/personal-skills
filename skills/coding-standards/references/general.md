@@ -22,6 +22,15 @@ For a trivial change, use judgement.
   - No error handling for cases that cannot happen.
   - If 200 lines could be 50, rewrite it. Ask whether a senior engineer
     would call it overcomplicated.
+- **The shape first, then the smallest diff.** These two rules come from
+  pstack (MIT).
+  - Pick the shape first. A boolean flag fits one feature that needs a
+    switch. A structure, such as a table of operations, fits when more
+    features of the same kind are known to follow. A ticket, the user's
+    words, or code that already repeats the shape must say so. A guess
+    that they might follow is not enough.
+  - Then make the smallest diff that reaches that shape. Remove before you
+    add, and design for the callers that exist today.
 - **Surgical changes.** Every changed line traces to the request.
   - Do not "improve" nearby code, comments, or formatting, and do not
     refactor what is not broken.

@@ -77,15 +77,40 @@ Measure each function that the change touches, before and after:
 | Parameters | The number of parameters | 7 |
 | Length | Lines of code, without comments and blank lines | — |
 
-The `code-qc` skill's `scripts/qc_metrics.py` measures these with `lizard`.
-Without that skill, run `lizard -Ecognitive -ENS` on the changed files.
+Measure them with `lizard -Ecognitive -ENS` on the changed files.
 
 A function that the change pushes over a limit is a finding. So is a large
 rise in cognitive complexity for a small feature. Name the function and the
 numbers. A number is evidence, not a verdict: a flat `switch` can have a
 high cyclomatic count and still read well.
 
-## 7. Check against the standards
+## 7. Check the evidence
+
+A reviewer's reading is a claim. Back each finding with evidence that a
+command or a source gives. The evidence goes in the finding, the review
+report, or the commit message. A test that the fix adds stays in the test
+suite. Never copy the evidence into a code comment: a comment describes
+behaviour, not history, as `general.md` says.
+
+- **A fix** comes with a test that fails before the fix and passes after
+  it. The failure must be the one that the finding's reason predicts. An
+  import error or a syntax error proves nothing.
+- **A change that keeps the behaviour** comes with a command that passes
+  before and after it.
+- **Each test that the change adds or relies on:** imagine two wrong
+  builds that look right. A test that passes on both is weak. Report it.
+- **A defect found once:** search the change for the same defect
+  elsewhere, and report each place.
+- **A removed test or assertion, or a weaker one,** is a defect, unless the
+  author says why and the owner agrees.
+- **A structure built for named future uses** stays, when the plan or the
+  ticket names those uses and their sources. Code more generic than any
+  named use is over-engineering.
+
+Report a finding only when you can check it. A short list of real
+defects is worth more than a long list of guesses.
+
+## 8. Check against the standards
 
 Check the changed lines against `general.md` and the domain files for the
 files the change touches. Cite the rule in each finding.

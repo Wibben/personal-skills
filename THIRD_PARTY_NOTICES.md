@@ -47,6 +47,8 @@ each one was taken from.
 - Used in, as paraphrased ideas:
   - `skills/asd-ste100/scripts/style-check.py`: a list of 21 words, for
     the advisory `ai-words` rule
+  - `skills/coding-standards`: the shape first, then the smallest diff,
+    and test proofs
 
 ## dictionary-of-colour-combinations
 
