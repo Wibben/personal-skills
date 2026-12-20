@@ -327,7 +327,10 @@ For a trivial change, use judgement.
   is ready. Before each `git commit`, point at the message that asked for it.
   - "Execute phase N" (or "stage N") is the one standing permission. It
     allows *one* commit for that phase, after the phase's check passes. It
-    does not allow one commit per follow-up fix.
+    does not allow one commit per follow-up fix. The one exception is the
+    binc build loop: it commits the stage before the check, so that QC
+    reviews the commit while the check runs, and it amends each fix into
+    that commit.
   - While a change is under *discussion* (spec edits, plan edits, answers to
     questions), commit nothing. The discussion becomes one commit when the
     user asks for it, or when the phase it belongs to starts.

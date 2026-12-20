@@ -19,7 +19,7 @@ const SPECIALTIES = {
   concurrency: { crew: 'Timekeepers', focus: 'concurrency and state: races, shared state, re-entrancy, interrupt context, and ordering' },
   firmware: { crew: 'Millwrights', focus: 'firmware and hardware: volatile, register access, endianness, alignment, stack use, and timing' },
   security: { crew: 'Gate Guards', focus: 'security and input trust: injection, secrets, untrusted input, and permissions' },
-  reuse: { crew: 'Parts Clerks', focus: 'reuse and duplication: helpers and APIs that already exist but were not used, copied blocks, a value or a text built in two places, and new modules of thin wrappers over an existing class', questions: 'For each construct that the diff adds (a bitmask loop, a register access, a struct or table initializer, a constant, an init call), search the repository for the same task. If two or more sites do it another way, or a symbol with the same value exists, propose the existing form, with the sites as the precedent proof. For each item that the diff adds, write the existing value or function that could replace it, and propose the removal. If you find none, say so in one line. For each function that the diff edits, find its sibling: the same prefix, the same job, the same file. Propose the edit that makes the two match.' },
+  reuse: { crew: 'Parts Clerks', focus: 'reuse, duplication, and fit with the code around the change: helpers and APIs that already exist but were not used, copied blocks, a value or a text built in two places, new modules of thin wrappers over an existing class, a new library where the repository has its own way, and new functions and tables that do not match their siblings', questions: 'For each construct that the diff adds (a bitmask loop, a register access, a struct or table initializer, a constant, an init call), search the repository for the same task. If two or more sites do it another way, or a symbol with the same value exists, propose the existing form, with the sites as the precedent proof. For each item that the diff adds, write the existing value or function that could replace it, and propose the removal. If you find none, say so in one line. For each function that the diff edits, find its sibling: the same prefix, the same job, the same file. Propose the edit that makes the two match. For each import and each library call that the diff adds, search the repository for the way that it already does the same job. If two or more sites use that way, and the scope names no gain of the new library, propose the existing way, with the sites as the precedent proof. For each function and each table that the diff adds, find its nearest sibling in the same file: the one with the closest name or job. Compare the name, the parameters, the error handling, and the position. Propose the edit that makes the new one match. An example is a new parse_header() next to parse_footer(). For each helper that the diff adds, count its callers. If it has one caller, propose to move its body into that caller, or to widen it to the family of cases, with the rule as the proof.' },
   api: { crew: 'Fitters', focus: 'API and interface design: signatures, compatibility with existing callers, error types, and fields that nothing reads' },
   performance: { crew: 'Efficiency Engineers', focus: 'performance and resources: hot-path allocations, quadratic loops, memory, and blocking calls' },
   observability: { crew: 'Gauge Readers', focus: 'logs and observability: useful log and error messages, and log strings that scripts or checks search for' },
@@ -29,7 +29,9 @@ const DEFAULT_SPECIALTIES = ['readability', 'docs', 'reuse']
 const MAX_SPECIALTIES = 6
 // Reviewers find fewer defects past about 400 changed lines in one review.
 const MAX_DIFF_LINES = 400
-// The most characters in the learned of each worker report, and in each text of the Chief Inspector's report.
+// The lines that a part can hold over MAX_DIFF_LINES, only to keep a code file with its test file.
+const PART_SLACK_LINES = 100
+// The most characters in each did, learned, and blockers text of a worker report. binc hr report refuses a longer text.
 const REPORT_CHARS = 300
 // Plan mode reviews the whole plan's diff after its last stage. Each stage already had its specialty crews.
 const PLAN_STARTS = [
@@ -236,13 +238,18 @@ const RECORD = {
   },
   required: ['commit_notes', 'fold_groups', 'report'],
 }
+const GREEN = {
+  type: 'object',
+  properties: { passed: { type: 'boolean' }, output: { type: 'string' }, report: REPORT },
+  required: ['passed', 'output', 'report'],
+}
 
 // ---- Arguments ----
 // History mode reviews only the commits in commitsFile, so it needs no diff.
 const historyMode = Boolean(args) && args.mode === 'history'
 if (historyMode && !(args.commitsFile && args.scopeFile)) throw new Error('qc needs commitsFile and scopeFile for mode history.')
 if (!args || !args.repo || !args.base || !args.workers || !(historyMode || args.parts || (args.diffFile && args.scopeFile))) {
-  throw new Error('qc needs args: repo, base, workers, and parts or diffFile, scopeFile, diffLines, and diffFiles. Optional: specialties, without, mode, standardsDir, projectRules, models, digests, survey, commitsFile.')
+  throw new Error('qc needs args: repo, base, workers, and parts or diffFile, scopeFile, diffLines, and diffFiles. Optional: specialties, without, mode, standardsDir, projectRules, models, digests, survey, commitsFile, green.')
 }
 // args.parts: [{diffFile, scopeFile, diffLines, diffFiles}], one for each part folder of a split diff, in order.
 const parts = args.parts || [{ diffFile: args.diffFile, scopeFile: args.scopeFile, diffLines: args.diffLines, diffFiles: args.diffFiles }]
@@ -250,13 +257,14 @@ for (const part of historyMode ? [] : parts) {
   const where = args.parts ? ` Part: ${part.diffFile}` : ''
   if (typeof part.diffLines !== 'number' || typeof part.diffFiles !== 'number') throw new Error(`qc needs diffLines, the sum of the added and deleted columns of git diff --numstat, and diffFiles, the number of files.${where}`)
   // One file over the limit cannot split by file, so it passes.
-  if (part.diffLines > MAX_DIFF_LINES && part.diffFiles > 1) {
-    throw new Error(`The diff has ${part.diffLines} changed lines. Split it by file into parts of at most ${MAX_DIFF_LINES} lines, as step 4 of the qc skill says, and run one shift per part.${where}`)
+  if (part.diffLines > MAX_DIFF_LINES + PART_SLACK_LINES && part.diffFiles > 1) {
+    throw new Error(`The diff has ${part.diffLines} changed lines. Split it by file into parts of at most ${MAX_DIFF_LINES} lines, as step 4 of the qc skill says, and run one shift per part. A part can hold up to ${MAX_DIFF_LINES + PART_SLACK_LINES} lines only to keep a code file with its test file.${where}`)
   }
 }
 const planMode = args.mode === 'plan'
 const starts = planMode ? PLAN_STARTS : LINE_STARTS
-// args.specialties adds crews to the defaults, and args.without turns default crews off.
+if ((args.without || []).includes('readability')) throw new Error('The readability crew works every shift. Remove readability from without.')
+// args.specialties adds crews to the defaults, and args.without turns off docs or reuse.
 const specialties = planMode ? [] : [...new Set([
   ...DEFAULT_SPECIALTIES.filter(key => !(args.without || []).includes(key)),
   ...(args.specialties || []),
@@ -297,7 +305,12 @@ const STANDARDS = (args.standardsDir
   + (projectRules.length ? ` Follow the project rules in ${projectRules.join(', ')}. A project rule wins over the coding standards, also for the format of a commit message. It never wins over binc's rules on commits, pushes, scope, and tests. Cite it like a standard.` : '')
 
 function workerBrief(worker) {
-  return `Your personnel file is ${worker}. Read it first. End with your performance report in the report field.\n\n`
+  return `Your personnel file is ${worker}. Read it first. End with your performance report as the report object of your output, not as top-level fields. Write did, learned, and blockers in at most ${REPORT_CHARS} characters each, and facts as a list.\n\n`
+}
+
+// The one proof folder of a part, next to its diff file. The Chief Inspector reuses it and never deletes it.
+function proofDir(part) {
+  return part.diffFile.replace(/[^/]*$/, 'proof')
 }
 
 function inspectorPrompt(role, brief, worker, part) {
@@ -416,7 +429,7 @@ For each proposed edit:
 1. Scope gate. If the edit changes code that the diff did not add or change, or does work that the scope leaves for later, do not judge it. Move it to out_of_scope as a note. An edit that removes or collapses a structure that the scope names as an extension point is out of scope too.
 2. Analysis, before any verdict: write what the code does now, and what the scope needs. Then pick the error_type: ${ERROR_TYPES.join(', ')}. Code more generic than the scope needs is over-engineering, which is a defect.
 3. Correctness, by reading the code: BETTER (it fixes a real defect), SAME (behaviour does not change), or WORSE (it breaks or loses behaviour, or the reason is wrong). An edit that deletes a test, deletes an assertion, or makes an assertion weaker is WORSE, unless the scope says that the Client approved it. An edit that deletes one of these without a scope line that names it is WORSE: a CLI option or a test case with a use in a manual run, a wait for the hardware to confirm a state, a file, option, exit code, or output line that people or other teams use by name, or code that the scope or a comment marks as kept on purpose. Rate BETTER only with proof: a test that fails before the edit and passes after it, with fails_with that names the failure that the reason predicts (proof kind test), an active fact (proof kind fact), or a trace (proof kind trace). Without that proof, the edit is at most SAME. For proof kind trace, write your own trace from the code before you read the inspector's trace. Rate BETTER only when your trace reaches the same wrong result. Set unconfirmed to true.
-4. Cleanliness: CLEANER, SAME, or MESSIER. Measure it. Run \`${METRICS}\` once for the baseline. Then run it with \`--edits FILE\`, where FILE holds a JSON list with only this edit. Write FILE in a temporary folder outside the repository. Compare totals, over_limit, and diff_lines with the baseline. A deletion that keeps behaviour is CLEANER. Fewer prose lines with the same code is CLEANER. A comment block that goes from over its limit to within it is CLEANER. A deletion in a file that lizard does not read is CLEANER when the line count of that file goes down. An edit that keeps the behaviour and makes the change smaller against the base is CLEANER, also when the file gets longer. An example is an edit that puts back base text that the scope does not ask to change. If the "edits" result says the edit did not apply, drop the edit.
+4. Cleanliness: CLEANER, SAME, or MESSIER. Measure it. Run \`${METRICS}\` once for the baseline. Then run it with \`--edits FILE\`, where FILE holds a JSON list with only this edit. Write FILE as ${crew.key}-edit.json in the proof folder ${proofDir(part)}. Create the folder with mkdir -p first. Compare totals, over_limit, and diff_lines with the baseline. A deletion that keeps behaviour is CLEANER. Fewer prose lines with the same code is CLEANER. A comment block that goes from over its limit to within it is CLEANER. A deletion in a file that lizard does not read is CLEANER when the line count of that file goes down. An edit that keeps the behaviour and makes the change smaller against the base is CLEANER, also when the file gets longer. An example is an edit that puts back base text that the scope does not ask to change. If the "edits" result says the edit did not apply, drop the edit.
 5. take is true for BETTER with its proof, with any cleanliness. It is true for SAME with CLEANER when the proof kind is same and names a command. take is also true for SAME with proof kind rule, when the rule exists in the named file and the command checks what the rule says. It is also true for SAME with proof kind precedent, when each site exists and does the same task. Everything else is false.
 
 When inspectors propose the same fix or overlapping edits, keep one verdict for it, list every inspector who found it, and choose the better edit. Merge the inspectors' out_of_scope, missing_work, and scope_stale notes, without duplicates. Return every edit you judged, taken or not. Copy file, old_text, new_text, kind, reason, and proof unchanged from the edit you choose.
@@ -424,13 +437,14 @@ When inspectors propose the same fix or overlapping edits, keep one verdict for 
 Check each design finding against the code. Keep the ones that you confirm, merge duplicates, and rank them by severity. Do not apply them.`
 }
 
-function mergePrompt(taken, judgeReports) {
+function mergePrompt(taken, judgeReports, part) {
+  const proof = proofDir(part)
   return `${workerBrief(chiefInspector)}You are the Chief Inspector of a QC line. Apply the edits that passed QC to the working tree of ${args.repo}, and check the proof of each one. Run only the proof commands and the metrics command. Do not commit.
 
 1. Run \`${METRICS}\` and record totals and over_limit as metrics_before.
 2. Take the edits below in the order given. An empty old_text creates the file with new_text. If an edit leaves a file empty, delete the file. For each edit:
    - proof kind test: apply test_edit, and run the command. It must fail, and its output must show the text in fails_with. A failure with other text, such as a syntax error, is not a proof. The one exception: when the defect is a broken import or a missing name, the import error is the proof, and fails_with names the missing module or name. Then apply the edit, and run the command again. It must pass.
-   - proof kind same: run the command. It must pass. Apply the edit, and run the command again. It must pass. When you can, also run the old and the new version of each changed function on the same inputs, from a script in a temporary folder outside the repository, and compare the outputs.
+   - proof kind same: run the command. It must pass. Apply the edit, and run the command again. It must pass. When you can, also run the old and the new version of each changed function on the same inputs, from a script in the proof folder ${proof}, and compare the outputs. Create the folder with mkdir -p ${proof}. Empty the folder first with rm -f ${proof}/*. Never delete the folder: the scope guard denies a recursive rm.
    - proof kind fact: apply the edit.
    - proof kind rule: run the command. It must show the rule broken. Apply the edit, and run the command again. It must show the rule met.
    - proof kind precedent: read each site. Then run the command as for kind same.
@@ -448,6 +462,97 @@ The edits, as JSON:
 ${JSON.stringify(taken, null, 1)}`
 }
 
+function greenPrompt() {
+  return `${workerBrief(chiefInspector)}You are the Chief Inspector of a QC line. This call is the Green call. Your task prompt allows one command in this call. Run this command one time in ${args.repo}, with the longest time limit that your Bash tool allows: ${args.green} Do not edit a file, and do not fix a failure. Return passed as true only when the command ends with the exit code 0. Return the last 40 lines of the output in output. If the command does not end inside the time limit, return passed as false, and say so in output. If you cannot run the command, return passed as false, and start output with the word REFUSED.`
+}
+
+// The Green check of args.green, in one call for the whole run. A call that throws or returns nothing is a failed Green.
+async function runGreen() {
+  try {
+    const result = await runAs('chief-inspector', greenPrompt(), { label: 'Chief Inspector: Green', phase: 'Inspect', schema: GREEN })
+    if (result) return result
+  } catch (error) {
+    // runAs logs the first failure. The second failure is logged here, and falls through to the failed Green.
+    log(`The Green call failed (${error.message}).`)
+  }
+  return { passed: false, output: 'The Green call returned nothing.' }
+}
+
+// Two edits are the same edit when their file, old_text, and new_text are equal. A missing text is empty.
+function editKey(edit) {
+  return JSON.stringify([edit.file || '', edit.old_text || '', edit.new_text || ''])
+}
+
+/**
+ * The reports of a crew without each edit that already reached a judging call of the part.
+ * The crew holds each edit that it keeps until its own judging call ends.
+ * @param judgedEdits The key of each edit of the part that reached a judging call, mapped to
+ *   {labels, settled}. labels holds the Inspectors whose same edit left. settled ends with the
+ *   call that holds the edit, and is null after a call that returned. The function adds to it.
+ */
+function withoutDuplicates(crew, reports, judgedEdits, settled) {
+  return reports.map((report, index) => report && {
+    ...report,
+    edits: report.edits.filter(edit => {
+      const key = editKey(edit)
+      if (judgedEdits.has(key)) {
+        judgedEdits.get(key).labels.push(crew.inspectors[index].label)
+        return false
+      }
+      judgedEdits.set(key, { labels: [], settled })
+      return true
+    }),
+  })
+}
+
+// The settled promise of each running judging call that holds an edit of these reports.
+function heldEdits(reports, judgedEdits) {
+  return reports.flatMap(report => report ? report.edits : [])
+    .map(edit => judgedEdits.get(editKey(edit))?.settled).filter(Boolean)
+}
+
+// After a judging call: a judgement keeps the crew's edits as judged, and a failed call frees them for the other crews.
+function release(kept, judgedEdits, judged) {
+  for (const edit of kept.flatMap(report => report ? report.edits : [])) {
+    if (judged) judgedEdits.get(editKey(edit)).settled = null
+    else judgedEdits.delete(editKey(edit))
+  }
+}
+
+// Judge one crew of a part. A crew waits while a running judging call of another crew holds one of its edits.
+async function judgeCrew(crew, reports, { part, prefix, judgedEdits, chiefReports }) {
+  const missing = crew.inspectors.filter((inspector, index) => !reports[index]).map(inspector => inspector.label)
+  if (missing.length) log(`${prefix}${missing.join(', ')} returned nothing.`)
+  // No judging call starts before Green passes, and a failed Green judges no crew.
+  if (missing.length === crew.inspectors.length || (greenCall && !(await greenCall).passed)) {
+    return { crew: crew.name, verdicts: [], out_of_scope: [], missing_work: [], missing }
+  }
+  let held
+  while ((held = heldEdits(reports, judgedEdits)).length) await Promise.all(held)
+  // No await between the last heldEdits and withoutDuplicates, so a crew keeps only an edit that no running call holds.
+  let settle
+  const settled = new Promise(resolve => { settle = resolve })
+  const kept = withoutDuplicates(crew, reports, judgedEdits, settled)
+  const left = reports.reduce((sum, report, index) => sum + (report ? report.edits.length - kept[index].edits.length : 0), 0)
+  if (left) log(`${prefix}${left} duplicate edits of ${crew.name} left out.`)
+  let judgement = null
+  try {
+    judgement = await runAs('chief-inspector', judgePrompt(crew, kept, part),
+      { label: `${prefix}Chief Inspector: ${crew.name}`, phase: 'Judge', schema: JUDGEMENT })
+  } catch (error) {
+    // runAs logs the first failure. The second failure is logged here, and falls through to the null judgement.
+    log(`${prefix}The Chief Inspector judgement for ${crew.name} failed (${error.message}).`)
+  }
+  release(kept, judgedEdits, Boolean(judgement))
+  settle()
+  if (!judgement) {
+    log(`${prefix}The Chief Inspector judgement for ${crew.name} returned nothing. Its edits are dropped.`)
+    return { crew: crew.name, verdicts: [], out_of_scope: [], missing_work: [], missing: crew.inspectors.map(inspector => inspector.label) }
+  }
+  chiefReports.push(judgement.report)
+  return { crew: crew.name, ...judgement, missing }
+}
+
 // The review of one part: inspect, and judge each crew as soon as it reports. It edits no file.
 async function inspectShift(part, number) {
   const prefix = args.parts ? `Part ${number}: ` : ''
@@ -457,6 +562,7 @@ async function inspectShift(part, number) {
   const inspectorFacts = {}
   let changeVerdict = null
   const chiefReports = []
+  const judgedEdits = new Map()
 
   const [judged, record] = await parallel([
     () => pipeline(
@@ -469,24 +575,19 @@ async function inspectShift(part, number) {
         if (result && result.change_verdict && !planMode && inspector.label === 'Line Inspector 1') changeVerdict = result.change_verdict
         return result
       })),
-      async (reports, crew) => {
-        const missing = crew.inspectors.filter((inspector, index) => !reports[index]).map(inspector => inspector.label)
-        if (missing.length) log(`${prefix}${missing.join(', ')} returned nothing.`)
-        if (missing.length === crew.inspectors.length) return { crew: crew.name, verdicts: [], out_of_scope: [], missing_work: [], missing }
-        const judgement = await runAs('chief-inspector', judgePrompt(crew, reports, part),
-          { label: `${prefix}Chief Inspector: ${crew.name}`, phase: 'Judge', schema: JUDGEMENT })
-        if (judgement) chiefReports.push(judgement.report)
-        if (!judgement) {
-          log(`${prefix}The Chief Inspector judgement for ${crew.name} returned nothing. Its edits are dropped.`)
-          return { crew: crew.name, verdicts: [], out_of_scope: [], missing_work: [], missing: crew.inspectors.map(inspector => inspector.label) }
-        }
-        return { crew: crew.name, ...judgement, missing }
-      },
+      (reports, crew) => judgeCrew(crew, reports, { part, prefix, judgedEdits, chiefReports }),
     ),
     async () => clerk && runAs('inspector', recordPrompt(part), { label: `${prefix}${clerk.label}`, phase: 'Inspect', schema: RECORD }, clerk.key),
   ])
 
+  // The Chief Inspector's entry of part 1 holds the report of the Green call.
+  const greenReport = greenCall && number === 1 ? (await greenCall).report : null
+  if (greenReport) chiefReports.unshift(greenReport)
   const results = judged.filter(Boolean)
+  // Credit each Inspector whose same edit left. A verdict whose texts the Chief Inspector changed matches no key.
+  for (const verdict of results.flatMap(result => result.verdicts)) {
+    verdict.inspectors = [...new Set([...verdict.inspectors, ...(judgedEdits.get(editKey(verdict))?.labels || [])])]
+  }
   // Correctness fixes first, then fixes that more inspectors found, so an overlap keeps the stronger edit.
   const taken = results
     .flatMap(result => result.verdicts.filter(verdict => verdict.take).map(verdict => ({ crew: result.crew, ...verdict })))
@@ -512,6 +613,10 @@ function cut(text) {
   return (text || '').slice(0, REPORT_CHARS)
 }
 
+function cutReport(report) {
+  return { ...report, did: cut(report.did), learned: cut(report.learned), blockers: cut(report.blockers) }
+}
+
 // The merge of one part, from its review: apply the taken edits, and build the report of the part.
 async function mergeShift(review) {
   const { number, prefix, shiftCrews, clerk, record, inspectorReports, changeVerdict, chiefReports, results, taken, dropped,
@@ -519,7 +624,7 @@ async function mergeShift(review) {
   let report = { applied: [], not_applied: [], metrics_before: null, metrics_after: null }
   if (taken.length) {
     const judgeReports = chiefReports.map(({ did, learned, blockers }) => ({ did, learned, blockers }))
-    report = await runAs('chief-inspector', mergePrompt(taken, judgeReports), { label: `${prefix}Chief Inspector: merge`, phase: 'Merge', schema: QC_REPORT })
+    report = await runAs('chief-inspector', mergePrompt(taken, judgeReports, parts[number - 1]), { label: `${prefix}Chief Inspector: merge`, phase: 'Merge', schema: QC_REPORT })
     if (!report) throw new Error(`${prefix}The Chief Inspector merge returned nothing. Check the working tree with git status before you continue.`)
     chiefReports.push(report.report)
   }
@@ -533,19 +638,19 @@ async function mergeShift(review) {
     .map(inspector => {
       const { worker, report: own, proposed } = inspectorReports[inspector.label]
       const kept = taken.filter(verdict => verdict.inspectors.includes(inspector.label)).length
-      return { role: 'inspector', worker, label: inspector.label, ...partKey, report: { ...own, learned: cut(own.learned) },
-        metrics: { edit_taken: [Math.min(kept, proposed), proposed] } }
+      return { role: 'inspector', worker, label: inspector.label, ...partKey, report: cutReport(own),
+        metrics: greenFailed ? {} : { edit_taken: [Math.min(kept, proposed), proposed] } }
     })
   // The Record Clerk proposes no edits, so its task has no edit_taken.
   if (record) {
     workerReports.push({ role: 'inspector', worker: clerk.worker, label: clerk.label, ...partKey,
-      report: { ...record.report, learned: cut(record.report.learned) }, metrics: {} })
+      report: cutReport(record.report), metrics: {} })
   }
   // The last report is the merge call's summary, or with no merge the report of the last judging call that ended.
   if (chiefReports.length) {
     const summary = chiefReports.at(-1)
     workerReports.push({ role: 'chief-inspector', worker: chiefInspector, label: 'Chief Inspector', ...partKey,
-      report: { did: cut(summary.did), learned: cut(summary.learned), blockers: cut(summary.blockers), facts: chiefReports.flatMap(entry => entry.facts || []) },
+      report: { ...cutReport(summary), facts: chiefReports.flatMap(entry => entry.facts || []) },
       applied: shift.applied.length })
   }
 
@@ -577,7 +682,7 @@ if (historyMode) {
     fold_groups: record.fold_groups,
     ...(record.reorder_groups?.length ? { reorder_groups: record.reorder_groups } : {}),
     worker_reports: [{ role: 'inspector', worker: recordClerk.worker, label: recordClerk.label,
-      report: { ...record.report, learned: cut(record.report.learned) }, metrics: {} }],
+      report: cutReport(record.report), metrics: {} }],
     workers_not_run: [],
   }
 }
@@ -585,9 +690,14 @@ if (historyMode) {
 // Review each part at the same time, while the tree holds HEAD. Then merge the parts one at a time,
 // in the order of the parts, so no call reads the tree while a merge edits it.
 phase('Inspect')
+// The Green call starts before the Inspectors, and runs while they review.
+const greenCall = args.green ? runGreen() : null
 const reviews = await parallel(parts.map((part, index) => () => inspectShift(part, index + 1)))
 const lost = reviews.map((review, index) => review ? null : `Part ${index + 1}`).filter(Boolean)
 if (lost.length) throw new Error(`The review of ${lost.join(', ')} failed, so no merge ran. Run the shift again.`)
+const green = greenCall ? await greenCall : null
+const greenFailed = Boolean(green) && !green.passed
+if (greenFailed) log('Green failed. No crew is judged, and no edit is applied.')
 phase('Merge')
 const shifts = []
 const workerReports = []
@@ -601,4 +711,5 @@ const workers = {
   worker_reports: workerReports,
   workers_not_run: [...new Set([...args.workers.inspector, chiefInspector])].filter(worker => !ran.has(worker)),
 }
-return args.parts ? { shifts, ...workers } : { ...shifts[0], ...workers }
+const greenResult = green ? { green: { passed: green.passed, output: green.output } } : {}
+return args.parts ? { shifts, ...greenResult, ...workers } : { ...shifts[0], ...greenResult, ...workers }

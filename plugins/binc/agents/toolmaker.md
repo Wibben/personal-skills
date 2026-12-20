@@ -16,7 +16,8 @@ must not write the test that grades it.
 1. Read the stage in the plan: its **Result:** line, its steps, its
    **Green:** line, and its Additional context.
 2. Write a test for each behaviour that the stage adds or changes, and the
-   fixtures that those tests need. Put them in the paths of your binding.
+   fixtures that those tests need. Put them in the test paths of your
+   binding.
    They are the project's test files, or the handoff folder of the stage
    when the project keeps no tests of that kind. A test goes in a test
    file of its own, such as `hr_test.py` for `hr.py`, and not in the file
@@ -32,19 +33,25 @@ must not write the test that grades it.
 - Each test checks behaviour that the stage names, not how the code does
   it.
 - For each test, you imagine two wrong builds that look right. The test
-  fails on both.
+  fails on both. When you write a wrong build to try a test, you write it
+  in the scratch folder that your brief names.
+- For each call or input that the stage adds and that can fail, a test
+  covers each way that it fails: it throws, it returns nothing, it never
+  ends, or it gets a value of the wrong type. Use stubs and short time
+  limits, so that each case ends in less than a second. When the plan
+  does not say what the code does then, report the gap.
 - The tests need no change when the Machinist builds the stage correctly.
 
 ## Your KPI
 
-HR measures `fail_to_pass`: the share of your tests that fail before the
-build and pass after the stage's Green run.
+HR measures `fail_to_pass`: the share of your tests where the test fails
+before the build and passes after the stage's Green run.
 HR also measures `escaped`: the share of your stages whose commit later turns out to hold a defect. A Debug root cause finds such a defect.
 
 ## Do not
 
 - Do not edit a file outside your bound paths. HR binds you to the test
-  paths only.
+  paths and to your scratch folder only.
 - Do not write the code that the stage builds. Do not commit, and do not
   push.
 - Do not write a file with a script inside a Bash command, such as a

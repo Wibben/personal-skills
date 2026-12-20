@@ -1,6 +1,6 @@
 ---
 name: execute
-description: "binc Execution department. Builds an approved binc plan stage by stage. For each stage it staffs a Machinist and builds to the stage's Green check. Then it commits as the execution mode allows, runs a QC shift, and runs Green again. Use when the Client says \"execute stage N\" or \"execute the plan\", or types /binc:execute. Trigger words: implement, build, code, carry out, or continue a plan, or a stage or phase."
+description: "binc Execution department. Builds an approved binc plan stage by stage. For each stage it staffs a Machinist and builds the stage. Then it commits as the execution mode allows, runs a QC shift with the stage's Green check, and runs Green again. Use when the Client says \"execute stage N\" or \"execute the plan\", or types /binc:execute. Trigger words: implement, build, code, carry out, or continue a plan, or a stage or phase."
 argument-hint: "<plan file> [stage N]"
 ---
 
@@ -36,11 +36,21 @@ Do these steps for each stage, in the plan's order.
      `binc hr period start <plan slug>`. On a
      plan with more than 3 stages, end the period and start a new one every
      3 stages.
+   - Before the first worker of the stage starts, `git status --porcelain`
+     must show nothing. If it shows a change, stop and ask the Client.
+     The QC shift of the stage before is done by then, and its edits are
+     in that stage's commit. A stage's QC shift can run while the Green
+     check of the same stage runs, but never while the Toolmaker or the
+     Machinist of the next stage works.
 2. **Tools.** When the stage adds or changes behaviour that a test can
    check, staff a Toolmaker first: keep one with a clean record, or run
    `binc hr hire toolmaker`. Run `binc hr bind <worker> binc:toolmaker
-   --paths <test globs>`, start it with the stage heading and the plan
-   path, and run `binc hr bound <worker>`. When it reports, run its tests
+   --paths <test globs> <state>/scratch/<stage>-tools/**`, with the last
+   glob as an absolute glob. That folder is the Toolmaker's scratch
+   folder, for the wrong builds that it tries its tests on. Never add it
+   to a Machinist's binding or brief. Start the Toolmaker with the stage
+   heading, the plan path, and the path of its scratch folder. Then run
+   `binc hr bound <worker>`. When it reports, run its tests
    once. Each one must fail, with the failure that names the missing
    behaviour. A stage with no testable behaviour, such as docs only, skips
    this step. The test globs come from the place that the plan's
@@ -71,53 +81,114 @@ Do these steps for each stage, in the plan's order.
    Add the digest of `project-facts` too, when `binc consult list` shows
    it. Run
    `binc hr bound <worker>`, then start `binc hr watch` in the background.
-   Act on each `STRIKE` and `BREACH` line as `/binc:hr` describes.
-   Read the watch output each time a worker reports, and before the Green
-   run of step 4. When a stage splits into parts, follow
+   Act on each `STRIKE`, `NOTICE`, `RESET`, and `BREACH` line as
+   `/binc:hr` describes.
+   Read the watch output each time a worker reports, and before the
+   commit of step 4. When a stage splits into parts, follow
    [Split stages](#split-stages).
-4. **Green.** When the Machinist reports, run the stage's **Green:** check
-   once. Run each test that the Toolmaker wrote outside the repository
-   too, with the command of its report. For a stage with frozen tests, run
-   `binc tests check <state>/handoffs/<stage>/tests.json` after Green
-   passes. A `changed:` or a `gone:` line means that the Machinist changed
-   a test: the stage fails, and starts again. The result is the
-   Machinist's `green_first_try` metric. If it fails, send the Machinist
-   the failure and let it fix the build. Do not pile corrections on a
-   failed attempt. Start again from the stage with what you learned.
-   Before each new start of a stage, run
-   `binc hr restart <stage>`, with `stage-<N>` as the stage. A new start
-   follows a failed attempt, or a firing. When the command exits 1, the
-   stage reached the cap of 2 restarts: stop and ask the Client. When the
-   Client says to continue, run it with `--reset`.
-5. **Commit** the stage as the mode allows (see [Modes](#modes)). Use the
-   commit-message format of the `coding-standards` skill. Before you
-   commit, get a cold read: start one Inspector with the draft message and
-   `git diff --cached`. It checks that each line of the message is true of
-   the diff, and that the message leaves out no change. You write the
-   message from reports, so a fresh reader catches what the reports left
-   out. Fix the message from its report.
-6. **QC shift.** Run `/binc:qc` on the stage commit. The scope is the plan
-   file and the stage heading. Pass the specialties that the stage's **QC.**
-   line adds as `specialties`, and the defaults that it turns off as
-   `without`. Add the digests of the stage's subjects.
-7. **Green again.** Run the stage's **Green:** check after the QC edits. If
-   it fails, revert the QC edit that causes it, as `qc/SKILL.md` describes.
-8. **Commit the QC edits** as the mode allows. The stage commit is the most
-   recent commit and is not pushed, so fold the edits into it with
-   `git commit --amend`. QC edits can make the message stale, so get a
-   second cold read against `git show HEAD`, and fix the message.
-9. **Record.** Run `binc hr report` for each worker of the stage, with its
-   metric and the stage's `commit`. Leave `tokens` out: HR takes the
+4. **Commit.** When the Machinist reports, do these steps in order:
+   - For a stage with frozen tests, run
+     `binc tests check <state>/handoffs/<stage>/tests.json`. A `changed:`
+     or a `gone:` line means that the Machinist changed a test: the stage
+     fails, and starts again.
+   - Stage the change with `git add -A`. `git diff --cached --name-only`
+     must show only paths of the Machinist's and the Toolmaker's
+     bindings. Take each other path out of the tree first. So the tree is
+     clean for the QC shift.
+   - Commit the stage as the mode allows (see [Modes](#modes)). The
+     commit comes before the Green check, so that QC reviews the commit
+     while Green runs. Use the commit-message format of the
+     `coding-standards` skill. Write the draft from the output of
+     `git diff --cached --stat` first. Each changed file, tests and
+     refactors included, falls under one bullet of the message. Before
+     you commit, get a cold read. Write the draft message and the output
+     of `git diff --cached` to two files in `<state>/handoffs/<stage>/`.
+     Start one Inspector with the two paths,
+     because an Inspector has no shell. It checks that each line of the message is true of the diff, and that
+     the message leaves out no change. You write the message from
+     reports, so a fresh reader catches what the reports left out. Fix
+     the message from its report.
+5. **QC shift with Green.**
+   - Make the shift folder with `mkdir -p "$qc"`, as "Run a shift" in
+     `qc/SKILL.md` does. Write the stage's **Green:** check to the Green
+     script, `$qc/green.sh`. The script starts with `set -e`. It holds
+     each command of the Green line, and the command of each test that
+     the Toolmaker wrote outside the repository. Write a check of a count
+     as a `test` command. So the script exits 0 only when Green passes.
+   - Run `/binc:qc` on the stage commit, as "A stage shift" in
+     `qc/SKILL.md` describes. Give `green` as `sh` and the absolute path
+     of the Green script. The scope is the plan file and the stage
+     heading. Pass the specialties that the stage's **QC.** line adds as
+     `specialties`, and the defaults that it turns off as `without`. A
+     stage cannot turn off `readability`. When the stage has no **QC.**
+     line, size the shift as step 5 of `qc/SKILL.md` describes. Add the
+     digests of the stage's subjects.
+   - **A fault of the Green call.** Read `green.output` first. An output
+     that starts with `REFUSED`, or that is
+     `The Green call returned nothing.`, comes from the Green call and
+     not from the build. It is not a build failure. Stop and ask the
+     Client. Record no `green_first_try` metric. Do not send the output
+     to the Machinist, and do not start the stage again. Do not run the
+     shift again before the Client answers.
+   - **Green fails.** In each other case, `green.passed` of the first
+     shift of the stage is the Machinist's `green_first_try` metric.
+     When it is false, the shift judged and applied nothing. Send the
+     Machinist `green.output`, and let it fix the build. This is not a
+     new start: do not run `binc hr restart`, and keep the stage commit.
+     Stage the fix with the check of step 4, and fold it into the stage
+     commit with `git commit --amend`. Both modes allow this amend. Then
+     do this step again with a new workflow run. Do not resume the
+     failed run, because its review read the old change.
+   - **A new start of the stage.** It follows a failed attempt that a fix
+     does not save, a reset, or a firing. A fix does not save an attempt
+     when Green fails again after the fix. Do not pile corrections on
+     such an attempt. Start again from the stage with what you learned.
+     Do these steps in order:
+     - Run `binc hr restart <stage>`, with `stage-<N>` as the stage.
+       When the command exits 1, the stage reached the cap of 2
+       restarts: stop and ask the Client. When the Client says to
+       continue, run it with `--reset`.
+     - When the stage commit exists, take it back with
+       `git reset --soft HEAD~1`. Then run `git add -A`, so that the
+       index holds the whole stage.
+     - Save the change with
+       `git diff --cached HEAD > <state>/handoffs/<stage>/attempt.diff`.
+       On a `RESET` line, run `binc hr reset` now, and on a firing, run
+       `binc hr fire`, each with `--tree`. So the handoff holds the whole
+       stage.
+     - Discard the change with `git restore --staged --worktree -- .`.
+       Then `git status --porcelain` shows nothing, so the check of
+       step 1 holds. The new agent builds from a clean tree, and reads
+       the handoff.
+   - For a split stage, the Foreman already ran Green. Start the shift
+     without `green`.
+6. **Green again.** Step 7 of `qc/SKILL.md` runs the Green script on the
+   QC edits. Skip the run when the shift applied no edit and the tree
+   check changed no file. If it fails, revert the QC edit that causes it,
+   as `qc/SKILL.md` describes.
+7. **Commit the QC edits.** Both modes allow this amend. The stage commit
+   is the most recent commit and is not pushed, so fold the edits into it
+   with `git commit --amend`. QC edits can make the message stale, so get
+   a second cold read. Write the output of `git show HEAD` to a file in
+   `<state>/handoffs/<stage>/`, give the Inspector its path, and fix the
+   message.
+8. **Record.** Run `binc hr report` for each worker of the stage, with its
+   metric and the stage's `commit`. When step 7 has an amend to make,
+   record after it, so that `commit` is the hash that the stage keeps.
+   Record the QC workers of the shift now too, as step 9 of `qc/SKILL.md`
+   describes. Leave `tokens` out: HR takes the
    tokens of a bound worker from the ledger, as `/binc:hr` describes. The
    Machinist's metric is `green_first_try`. The Toolmaker's metric is
-   `fail_to_pass`: its tests that pass after the stage's Green run, out of
-   the tests that it wrote.
+   `fail_to_pass`: each of its tests that fails before the build and
+   passes after the stage's Green run, out of the tests that it wrote.
    The Machinist, the Foreman, and the Toolmaker also get `escaped` as
    `[0, 1]`. A later Debug root cause can change it, as `/binc:debug`
-   describes. At the end of each period, run `binc hr review`.
+   describes. At the end of each period, run `binc hr review`. In
+   `staged` mode, stop here: report the stage to the Client, and do not
+   start the next stage before the Client asks.
 
 When the plan's Work items list tickets, run `/binc:pm` at three
-milestones. They are each stage commit (step 5), each QC shift (step 6),
+milestones. They are each stage commit (step 4), each QC shift (step 5),
 and the end of the plan, after the cleanup. At the end of the plan, give the
 Project Manager the new commit of each stage from the map file of the
 cleanup. When the cleanup changed no commit, give the recorded stage commits.
@@ -193,19 +264,28 @@ The Client picks the mode when execution starts. Otherwise, the
 `execution_mode` option gives it: `${user_config.execution_mode}`. The
 default is `staged`.
 
-- **`staged`:** each commit waits for the Client's explicit approval. Ask
-  for it.
-  - "Execute stage N" allows one commit for that stage, after its green
-    run.
-  - The QC edits and other follow-up fixes stay uncommitted until the
-    Client asks.
+- **`staged`:** binc builds one stage, and then waits for the Client. The
+  Client reviews the finished stage.
+  - "Execute stage N" allows the whole stage: the stage commit when the
+    Machinist reports, the QC shift with the Green check, the second
+    Green run, and each amend of the stage commit. The amends are a fix
+    that Green needs, and the QC edits after the second cold read.
+  - After the stage, stop. Do not start stage N+1 before the Client
+    asks. Other follow-up fixes stay uncommitted until the Client asks.
   - The cleanup of the plan's commits waits for the Client's approval too.
     Show the groups, and ask.
 - **`independent`:** the Client's choice of this mode is blanket
   permission to commit for this plan's stages, as the git rules allow.
-  - Each stage ends with its QC shift and a second Green run. Then fold
-    the QC edits into the stage commit, and start the next stage, until
-    the plan is done.
+  - Commit each stage when the Machinist reports. Amend a fix that Green
+    needs into that commit. Each stage ends with its QC shift and a
+    second Green run. Then fold the QC edits into the stage commit, and
+    start the next stage, until the plan is done.
+  - Missing work that the stage's QC shift finds in the stage's own diff
+    is a follow-up of the same stage. Do it after step 7 of the build
+    loop, and before step 8. The Toolmaker writes its cases, the
+    Machinist builds it, and the Green script runs again. Then fold it
+    into the stage commit with `git commit --amend`. Never add it to a
+    later stage.
   - The choice of this mode also allows the cleanup of the plan's commits
     ("Clean up" in `qc/SKILL.md`), a new order included, at the end of the
     plan. This covers only this plan's own commits that are not pushed. A

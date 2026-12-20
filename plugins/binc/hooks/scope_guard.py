@@ -49,6 +49,8 @@ UNSAFE = [(re.compile(pattern), label) for pattern, label in (
     (r"\brm\s+(?:-\w*[rR]\w*|--recursive)\b", "rm -r"),
     (r"\b(?:binc\s+hr|hr\.py)\s+(?:--ses\w*(?:\s+|=)\S+\s+)?send\b", "binc hr send"),
 )]
+# The opener of a heredoc: <<WORD, <<-WORD, <<'WORD', or <<"WORD". A here-string <<< is not one.
+HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"]?)(\w+)\1")
 
 
 @dataclass
@@ -106,11 +108,15 @@ class ScopeGuard:
 
         A send is binc hr send, which puts a message in the inbox of a worker.
         The guard reads the whole text of the command, heredoc text included.
+        When each unsafe text is in a heredoc body, the ledger line has the key
+        unsafe_data in place of unsafe.
         """
         command = (self.event.get("tool_input") or {}).get("command", "")
         found = [label for pattern, label in UNSAFE if pattern.search(command)]
         if not found:
             return None
+        code = self.without_heredoc_bodies(command)
+        key = "unsafe" if any(pattern.search(code) for pattern, _ in UNSAFE) else "unsafe_data"
         cwd = Path(self.event.get("cwd") or ".")
         state = state_dir(cwd, self.event.get("session_id"))
         binding = hr.binding_for_agent(state, agent_id)
@@ -121,7 +127,42 @@ class ScopeGuard:
                   "the whole command, heredoc text included. Write a file with the Edit or the Write tool, never with "
                   "a script inside a Bash command. Only the Chief Engineer runs such a command. Report what you need "
                   "as a blocker.")
-        return self.deny(state, binding, "Bash", command[:200], reason, unsafe=found)
+        return self.deny(state, binding, "Bash", command[:200], reason, **{key: found})
+
+    def without_heredoc_bodies(self, command: str) -> str:
+        """Return command without the body of each heredoc: the lines after the opener, to a line of only its word.
+
+        The end test strips white space, so the body never runs past the end
+        that the shell sees.
+        """
+        lines, word = [], None
+        for line in command.split("\n"):
+            if word is not None:
+                if line.strip() == word:
+                    word = None
+                continue
+            lines.append(line)
+            opener = HEREDOC.search(self.without_arithmetic(line))
+            if opener:
+                word = opener.group(2)
+        # An opener with no end line is no heredoc: keep the whole command.
+        return "\n".join(lines) if word is None else command
+
+    def without_arithmetic(self, line: str) -> str:
+        """Return line without each arithmetic expansion $(( ... )), nested parentheses included.
+
+        A << inside one is a shift, never a heredoc opener. An expansion with
+        no close runs to the end of the line.
+        """
+        start = line.find("$((")
+        while start != -1:
+            depth, end = 2, start + 3
+            while end < len(line) and depth:
+                depth += {"(": 1, ")": -1}.get(line[end], 0)
+                end += 1
+            line = line[:start] + line[end:]
+            start = line.find("$((")
+        return line
 
     def outside_instance_tree(self, state: Path, path: str, cwd: Path) -> bool:
         """Return True for an edit by a session that shares the main worktree, of a file of that worktree.

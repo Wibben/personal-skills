@@ -62,7 +62,7 @@ one task overrides the option for that task.
 
 | Option | Values | Default |
 |---|---|---|
-| `execution_mode` | `staged`: each commit waits for your approval. `independent`: the Chief Engineer commits each stage after QC | `staged` |
+| `execution_mode` | `staged`: binc stops after each stage, and waits for you. `independent`: the Chief Engineer builds each stage with its QC shift, and starts the next one | `staged` |
 | `budget_profile` | `lean`, `standard`, or `max`: how Finance assigns models | `standard` |
 | `trackers` | the trackers that the Project Manager may update | `jira,github` |
 | `theme` | the titles that you read: `binc`, `kingdom`, `mafia`, or a theme of your own. See [themes](themes/README.md) | `binc` |
@@ -80,7 +80,7 @@ Skills and workers run every script through `binc`, never by path.
 |---|---|
 | `binc consult <command>` | Keeps each subject's knowledge store: subjects, sources, facts, and the digest that workers read. `binc consult --help` lists the commands |
 | `binc finance <command>` | Prints each role's tier and effort under a profile, checks a model assignment, and reports the tokens and the cost of each role for a period. `binc finance --help` lists the commands |
-| `binc hr <command>` | Hires, binds, watches, reviews, and fires the named workers. Prints the roster, restaffs a team, and counts the restarts of a stage. Adds a project directive for a role, prints the correction for a strike, and writes and sends the messages for a worker. Links the task records to the new commits after a cleanup. `binc hr --help` lists the commands |
+| `binc hr <command>` | Hires, binds, watches, reviews, and fires the named workers. Prints the roster, restaffs a team, and counts the restarts of a stage. Adds a project directive for a role, prints the correction for a strike, forgives a strike, resets a worker, and writes and sends the messages for a worker. Links the task records to the new commits after a cleanup. Moves the performance log of each old personnel file to its log file. `binc hr --help` lists the commands |
 | `binc pm vet <file>` | Checks a draft ticket comment: at most 5 lines outside the stage list, and the prose checks of the `asd-ste100` skill |
 | `binc pm comment get`, `binc pm comment set` | Keeps the comment ID and the last sent body of each ticket's progress comment, in one record folder for each plan. `get` prints both as JSON, and `set` stores them |
 | `binc qc cleanup` | Folds each group of commits that are not pushed into one commit, and can put the groups in a new order. It keeps the final tree, refuses a range that it must not change, and writes the map of the hashes. `--check` runs a command on each new commit before the branch moves. It also removes the worktrees, the branches, and the scratch folders that binc made. `--sweep` only removes, `--made` records a worktree, and `--dry-run` changes nothing. `--selftest` runs its self-test. `--help` lists the options |

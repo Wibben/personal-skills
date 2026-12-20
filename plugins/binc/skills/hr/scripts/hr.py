@@ -72,12 +72,13 @@ ROLE_LABELS = {
 STANDING_NOTES_LINES = 40
 DIRECTIVES_LIMIT = 10
 DIRECTIVE_CHARS = 200
+REPORT_CHARS = 300
 LESSONS_LIMIT = 40
 LESSON_PERIODS = 3
 LESSON_SIMILARITY = 0.5
 PROJECT_FACTS = "project-facts"
 REPEAT_FAIL_COUNT = 3
-STRIKE_LIMIT = 2
+STRIKE_LIMIT = 3
 RESTART_CAP = 2
 STALLED_CALLS = 40
 STALLED_WINDOW_S = 1200
@@ -91,12 +92,15 @@ TEST_OF_TEST = re.compile(r"(^|/)(test_test_[^/]*|[^/]*_test_test\.[^/]*|[^/]*\.
 TEST_MARKERS = re.compile(r"\bdef test|\bassert|\bTEST(_F)?\(|\b(EXPECT|ASSERT)_|\bit\(|\btest\(|\bexpect\(")
 TOKEN_KEYS = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
               "cache_read": "cache_read_input_tokens", "output": "output_tokens"}
-# What a worker does after a STRIKE of each kind: the kind is the third word of the STRIKE line.
+# What a worker does after a STRIKE or a NOTICE of each kind: the kind is the third word of the line.
 CORRECTIONS = {
+    "scope": "Edit only the paths of your binding. Report each other edit that you need as a blocker.",
     "repeat-fail": "Find the cause of the failure before you run the command again.",
     "stalled": "Change a file that your task names, or report what blocks you.",
     "unsafe": "Do not run the command again. The guard reads the whole command, heredoc text included. "
               "Write each file with the Edit or the Write tool. Report what you need as a blocker.",
+    "unsafe-data": "The guard denied the command, because the text that it writes holds an unsafe command. "
+                   "Write that file with the Write tool.",
 }
 # The fields of each message type, in the order of the table in policy.md, "Messages".
 MESSAGES = {
@@ -290,6 +294,13 @@ def lesson_words(text: str) -> tuple[set[str], set[str]]:
     return words, set(re.findall(r"[0-9]+", text))
 
 
+def near_duplicate(first: tuple[set[str], set[str]], second: tuple[set[str], set[str]]) -> bool:
+    """Tell whether two lessons, as lesson_words gives them, have the same numbers and LESSON_SIMILARITY of words."""
+    (words, numbers), (other_words, other_numbers) = first, second
+    union = words | other_words
+    return numbers == other_numbers and bool(union) and len(words & other_words) >= LESSON_SIMILARITY * len(union)
+
+
 def roman(number: int) -> str:
     """Return number as a Roman numeral, such as II for 2."""
     out = ""
@@ -348,9 +359,38 @@ def sum_usage(runs: list[dict]) -> dict:
     return {**totals, "model": model, "wall_s": sum(run.get("wall_s", 0) for run in runs)}
 
 
+def token_runs(entry: dict) -> list[dict]:
+    """Return the tokens of a log record as a list: one entry for each model of a summary record, or the task's."""
+    return entry["tokens"] if entry.get("summary") else [entry.get("tokens") or {}]
+
+
+def summary_record(period: str, records: list[dict]) -> dict:
+    """Return one summary record for the task records of a worker in an old period, with their totals only.
+
+    A share metric adds its hits and its total. A count metric adds [count, 1], so its mean stays the same.
+    The tokens hold one entry for each model, with the count of its tasks.
+    """
+    metrics: dict[str, list[int]] = {}
+    by_model: dict[str | None, list[dict]] = {}
+    for entry in records:
+        for metric, value in entry.get("metrics", {}).items():
+            hits, total = value if isinstance(value, list) else (value, 1)
+            sums = metrics.setdefault(metric, [0, 0])
+            sums[0], sums[1] = sums[0] + hits, sums[1] + total
+        run = entry.get("tokens") or {}
+        by_model.setdefault(run.get("model"), []).append(run)
+    return {"period": period, "summary": True, "tasks": len(records), "metrics": metrics,
+            "tokens": [{**sum_usage(runs), "tasks": len(runs)} for runs in by_model.values()],
+            "recorded_timestamp": records[-1]["recorded_timestamp"]}
+
+
 @dataclass
 class Personnel:
-    """One personnel file: a header, standing notes, and a performance log."""
+    """One worker: a personnel file with the header and the standing notes, and a log file with the task records.
+
+    Note: only load reads a personnel file, and only save writes one. A file of an older binc holds its log in
+    a jsonl block. load reads that block only when the worker has no log file, and save writes the new form.
+    """
 
     role: str
     name: str
@@ -376,11 +416,6 @@ class Personnel:
             f"- **Policy:** {PLUGIN_DIR / 'policy.md'}", "",
             "## Standing notes", "",
             *(self.notes or ["None yet."]), "",
-            "## Performance log", "",
-            "One JSON object for each task. HR writes it from the task's report.", "",
-            "```jsonl",
-            *(json.dumps(entry) for entry in self.log),
-            "```", "",
         ]
         return "\n".join(lines)
 
@@ -392,10 +427,36 @@ class Personnel:
         wall_s = int(header.get("Time", "0 s").split()[0])
         notes = text.split("## Standing notes\n", 1)[1].split("## Performance log", 1)[0]
         notes_lines = [line for line in notes.strip().splitlines() if line != "None yet."]
-        log = text.split("```jsonl\n", 1)[1].split("```", 1)[0]
+        # Only a file of the old form holds a jsonl block.
+        log = text.split("```jsonl\n", 1)[1].split("```", 1)[0] if "```jsonl\n" in text else ""
         return cls(role=header["Role"], name=header["Name"], department=header["Department"],
                    hired=header["Hired"], status=header["Status"], tokens=tokens, wall_s=wall_s, notes=notes_lines,
                    log=[json.loads(line) for line in log.splitlines() if line.strip()])
+
+    @classmethod
+    def log_path(cls, path: Path) -> Path:
+        """Return the log file of the personnel file at path."""
+        return path.with_suffix(".log.jsonl")
+
+    @classmethod
+    def load(cls, path: Path) -> "Personnel":
+        """Read the personnel file at path, with the records of its log file when that file exists."""
+        person = cls.parse(path.read_text())
+        log = cls.log_path(path)
+        if log.is_file():
+            person.log = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+        return person
+
+    def save(self, path: Path) -> None:
+        """Write the log file, and then the personnel file at path.
+
+        Note: a run that stops between the two writes leaves the new log file and the old personnel file.
+        load then takes the records of the log file, so no record counts twice.
+        """
+        log = self.log_path(path)
+        if self.log or log.exists():
+            log.write_text("".join(json.dumps(entry) + "\n" for entry in self.log))
+        path.write_text(self.render())
 
 
 @dataclass
@@ -440,10 +501,19 @@ class Hr:
         path = Path(worker)
         if not path.is_file():
             self.fail(f"no personnel file {worker}")
-        return path, Personnel.parse(path.read_text())
+        return path, Personnel.load(path)
 
     def lessons_path(self, role: str) -> Path:
         return self.state / "personnel" / self.roles[role]["department"] / f"_lessons-{role.upper()}.md"
+
+    def dropped_path(self, role: str) -> Path:
+        return self.lessons_path(role).with_name(f"_dropped-{role.upper()}.md")
+
+    def dropped_texts(self, role: str) -> list[str]:
+        """Return the text of each bullet of the role's dropped lessons. A Client can add a bullet by hand."""
+        path = self.dropped_path(role)
+        lines = path.read_text().splitlines() if path.is_file() else []
+        return [" ".join(line[2:].split()) for line in lines if line.startswith("- ")]
 
     def current_period(self) -> dict | None:
         path = self.state / "period.json"
@@ -521,13 +591,13 @@ class Hr:
             path.write_text(old + f"- {text}\n")
             changed = [path]
             for worker in self.worker_files(role):
-                person = Personnel.parse(worker.read_text())
+                person = Personnel.load(worker)
                 if note in person.notes:
                     continue
                 rules = [i for i, line in enumerate(person.notes) if line.startswith("- Project rule: ")]
                 person.notes.insert(rules[-1] + 1 if rules else 0, note)
                 person.notes = person.notes[:STANDING_NOTES_LINES]
-                worker.write_text(person.render())
+                person.save(worker)
                 changed.append(worker)
         return changed
 
@@ -546,7 +616,7 @@ class Hr:
                                hired=now_timestamp()[:10], notes=notes[:STANDING_NOTES_LINES])
             path = self.state / "personnel" / worker.department / f"{role.upper()}-{name.replace(' ', '_')}.md"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(worker.render())
+            worker.save(path)
         return path
 
     def chief_engineer(self, theme: str | None = None) -> Path:
@@ -565,7 +635,7 @@ class Hr:
             person = Personnel(role="chief-engineer", name=name, department="office", hired=now_timestamp()[:10])
             path = office / f"CHIEF-ENGINEER-{name.replace(' ', '_')}.md"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(person.render())
+            person.save(path)
         return path
 
     def bind(self, worker: str, agent_type: str, paths: list[str], allow_test_changes: bool = False) -> None:
@@ -622,8 +692,11 @@ class Hr:
         runs = [line["tokens"] for line in lines if line.get("tokens")]
         return (sum_usage(runs) if runs else None), (lines[-1].get("agent_id") if lines else None)
 
-    def period(self, action: str, name: str | None) -> None:
-        """Start or end a performance period, in period.json and in the ledger."""
+    def period(self, action: str, name: str | None) -> tuple[int, int] | None:
+        """Start or end a performance period, in period.json and in the ledger.
+
+        A period end compacts the logs, and returns the counts of compact_logs.
+        """
         record = self.current_period()
         if action == "start":
             if record and record["end_timestamp"] is None:
@@ -644,6 +717,7 @@ class Hr:
         if self.params.session or current.is_file():
             session = self.params.session or current.read_text().strip()
             append_ledger(self.state, session, {"event": f"Period{action.title()}", "period": record["name"]})
+        return self.compact_logs() if action == "end" else None
 
     def restart(self, stage: str, reset: bool = False) -> int:
         """Count one restart of stage in the open period, and return the count.
@@ -665,9 +739,11 @@ class Hr:
         return count
 
     def report(self, worker: str, text: str) -> None:
-        """Append a task's report to worker's performance log, and add its tokens and wall time to the totals.
+        """Append a task's report to worker's log file, and add its tokens and wall time to the totals.
 
         A report with no tokens or no agent_id gets them from the worker's stop lines in the session's ledger.
+        A report with one bad fact, or with a did, learned, or blockers text of more than REPORT_CHARS
+        characters, records nothing.
         """
         entry = json.loads(sys.stdin.read() if text == "-" else text)
         missing = {"did", "learned", "blockers"} - set(entry)
@@ -677,7 +753,24 @@ class Hr:
                                "strikes"}
         if unknown:
             self.fail(f"unknown report keys: {', '.join(sorted(unknown))}")
+        for key in ("did", "learned", "blockers"):
+            if len(str(entry[key])) > REPORT_CHARS:
+                self.fail(f"{key} has {len(str(entry[key]))} characters, and a report text has at most "
+                          f"{REPORT_CHARS}. Nothing is recorded")
+        sys.path.insert(0, str(PLUGIN_DIR / "skills" / "consult" / "scripts"))
+        import consult  # noqa: E402  # consult imports this module, so the import waits until it is needed
         facts = entry.pop("facts", None) or []
+        if not isinstance(facts, list):
+            self.fail("facts must be a list. Nothing is recorded")
+        for number, fact in enumerate(facts, 1):
+            if not isinstance(fact, dict):
+                self.fail(f"fact {number} of the report was refused: it is not an object. Nothing is recorded")
+        facts = [{"seen": now_timestamp()[:10], **fact} for fact in facts]
+        for number, fact in enumerate(facts, 1):
+            try:
+                consult.check_fact(fact)
+            except ValueError as error:
+                self.fail(f"fact {number} of the report was refused: {error}. Nothing is recorded")
         period = self.current_period()
         entry = {"recorded_timestamp": now_timestamp(),
                  "period": period["name"] if period and period["end_timestamp"] is None else None,
@@ -695,7 +788,7 @@ class Hr:
             for key in TOKEN_KEYS:
                 person.tokens[key] = person.tokens.get(key, 0) + (entry["tokens"] or {}).get(key, 0)
             person.wall_s += (entry["tokens"] or {}).get("wall_s", 0)
-            path.write_text(person.render())
+            person.save(path)
         if facts:
             self.add_project_facts(worker, facts)
 
@@ -710,10 +803,7 @@ class Hr:
         folder, _, _ = store.subject(PROJECT_FACTS)
         with locked(folder):
             for fact in facts:
-                try:
-                    fid, what = store.add_fact(PROJECT_FACTS, {"seen": now_timestamp()[:10], **fact}, worker, "active")
-                except ValueError as error:
-                    self.fail(f"a project fact was refused: {error}")
+                fid, what = store.add_fact(PROJECT_FACTS, fact, worker, "active")
                 print(f"{what} {PROJECT_FACTS} {fid}")
 
     def escaped(self, commit: str, reason: str) -> list[Path]:
@@ -723,14 +813,14 @@ class Hr:
         charged = []
         with locked(self.state):
             for path in self.worker_files(alumni=True):
-                person = Personnel.parse(path.read_text())
+                person = Personnel.load(path)
                 hits = [e for e in person.log
                         if any(h.startswith(commit) or commit.startswith(h) for h in task_commits(e))]
                 for entry in hits:
                     entry.setdefault("metrics", {})["escaped"] = [1, 1]
                     entry["escaped_reason"] = reason
                 if hits:
-                    path.write_text(person.render())
+                    person.save(path)
                     charged.append(path)
         if not charged:
             self.fail(f"no binc task recorded the commit {commit}")
@@ -749,7 +839,7 @@ class Hr:
         changed, count = [], 0
         with locked(self.state):
             for path in self.worker_files(alumni=True):
-                person = Personnel.parse(path.read_text())
+                person = Personnel.load(path)
                 hits = 0
                 for entry in person.log:
                     recorded = str(entry.get("commit") or "")
@@ -760,10 +850,54 @@ class Hr:
                         entry["commit"] = new
                         hits += 1
                 if hits:
-                    path.write_text(person.render())
+                    person.save(path)
                     changed.append(path)
                     count += hits
         return changed, count
+
+    def move_logs(self) -> list[Path]:
+        """Move the log of each personnel file of the old form, alumni included, to its log file. Return those files."""
+        changed = []
+        with locked(self.state):
+            for path in self.worker_files(alumni=True):
+                if "```jsonl\n" in path.read_text():
+                    Personnel.load(path).save(path)
+                    changed.append(path)
+        return changed
+
+    def compact_logs(self, dry_run: bool = False) -> tuple[int, int]:
+        """Replace the task records of each old period with one summary record for each worker, alumni included.
+
+        An old period ended more than LESSON_PERIODS periods before the last ended period. The lessons read
+        none of its records. Return the count of the records that became summaries, and the count of workers.
+        With dry_run, write no file.
+        """
+        old = (self.current_period() or {}).get("ended", [])[:-(LESSON_PERIODS + 1)]
+        records = workers = 0
+        if not old:
+            return records, workers
+        with locked(self.state):
+            for path in self.worker_files(alumni=True):
+                person = Personnel.load(path)
+                groups: dict[str, list[dict]] = {}
+                for entry in person.log:
+                    if entry.get("period") in old and not entry.get("summary"):
+                        groups.setdefault(entry["period"], []).append(entry)
+                if not groups:
+                    continue
+                log = []
+                for entry in person.log:
+                    group = None if entry.get("summary") else groups.get(entry.get("period"))
+                    if group is None:
+                        log.append(entry)
+                    elif entry is group[-1]:
+                        log.append(summary_record(entry["period"], group))
+                person.log = log
+                records += sum(len(group) for group in groups.values())
+                workers += 1
+                if not dry_run:
+                    person.save(path)
+        return records, workers
 
     def tokens(self, run_folder: Path) -> dict:
         """Return the token use and the wall time (wall_s) of each agent label in a finished workflow run."""
@@ -790,15 +924,15 @@ class Hr:
             period_name = period["name"] if period else None
         lines = []
         for path in self.worker_files(role):
-            person = Personnel.parse(path.read_text())
+            person = Personnel.load(path)
             tasks = [e for e in person.log if period_name is None or e.get("period") == period_name]
             for kpi in self.roles[role]["kpis"]:
                 lines.append(self.judge(path, tasks, kpi))
             for task in tasks:
-                tokens = task.get("tokens") or {}
-                spent = ", ".join(f"{key} {tokens.get(key, 0)}" for key in TOKEN_KEYS)
-                lines.append(f"  tokens {path} {task['recorded_timestamp']}: {spent}, model {tokens.get('model')}, "
-                             f"wall_s {tokens.get('wall_s', 0)}")
+                for tokens in token_runs(task):
+                    spent = ", ".join(f"{key} {tokens.get(key, 0)}" for key in TOKEN_KEYS)
+                    lines.append(f"  tokens {path} {task['recorded_timestamp']}: {spent}, "
+                                 f"model {tokens.get('model')}, wall_s {tokens.get('wall_s', 0)}")
         self.rebuild_lessons(role)
         return lines
 
@@ -812,7 +946,7 @@ class Hr:
         period_name = period["name"] if period else None
         bound = {binding["worker"] for binding in load_bindings(self.state)}
         order = ["office", *dict.fromkeys(role["department"] for role in self.roles.values())]
-        people = [(path, Personnel.parse(path.read_text())) for path in self.worker_files()]
+        people = [(path, Personnel.load(path)) for path in self.worker_files()]
         people.sort(key=lambda item: order.index(item[1].department) if item[1].department in order else len(order))
         lines = []
         department = None
@@ -821,7 +955,8 @@ class Hr:
                 department = person.department
                 lines.append(department)
             tasks = [entry for entry in person.log if period_name is None or entry.get("period") == period_name]
-            fields = [f"  {person.role.upper()} {person.name}", f"hired {person.hired}", f"tasks {len(person.log)}",
+            count = sum(entry["tasks"] if entry.get("summary") else 1 for entry in person.log)
+            fields = [f"  {person.role.upper()} {person.name}", f"hired {person.hired}", f"tasks {count}",
                       f"last {person.log[-1]['recorded_timestamp'][:10] if person.log else '-'}",
                       f"time {person.wall_s} s", f"strikes {sum(len(entry.get('strikes') or []) for entry in tasks)}"]
             for kpi in self.roles.get(person.role, {}).get("kpis", []):
@@ -833,7 +968,7 @@ class Hr:
             lines.append("alumni")
             folder = self.state / "alumni"
             for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
-                person = Personnel.parse(path.read_text())
+                person = Personnel.load(path)
                 lines.append(f"  {person.role.upper()} {person.name}  {person.status}")
         return lines
 
@@ -845,7 +980,7 @@ class Hr:
         lines = []
         for role in self.roles:
             if any(period_name is None or entry.get("period") == period_name
-                   for path in self.worker_files(role, alumni=True) for entry in Personnel.parse(path.read_text()).log):
+                   for path in self.worker_files(role, alumni=True) for entry in Personnel.load(path).log):
                 lines += self.review(role, period_name)
         return lines
 
@@ -855,9 +990,10 @@ class Hr:
         A metric given as [hits, total] is a share: the hits over the totals. A
         share with a total of 0 is no evidence, so its task takes no place in the
         window. A metric given as one number is a count: the mean over the tasks.
+        A summary record of an old period is not a task, so it takes no place in the window.
         """
         metric, window = kpi["metric"], kpi["window"]
-        values = [t["metrics"][metric] for t in tasks if metric in t.get("metrics", {})]
+        values = [t["metrics"][metric] for t in tasks if metric in t.get("metrics", {}) and not t.get("summary")]
         values = [v for v in values if not (isinstance(v, list) and v[1] == 0)][-window:]
         if len(values) < window:
             return f"NOT JUDGED {path} {metric}: {len(values)} of {window} tasks"
@@ -874,12 +1010,13 @@ class Hr:
 
         A lesson's support is the last report that gave it. A lesson leaves when
         no report gives it for LESSON_PERIODS ended periods. A task in a period
-        where its worker failed a KPI supports no lesson.
+        where its worker failed a KPI supports no lesson. A dropped lesson, or a
+        near-duplicate of one, never comes back.
         """
         ended = (self.current_period() or {}).get("ended", [])
         lessons: dict[str, dict] = {}
         for path in self.worker_files(role, alumni=True):
-            person = Personnel.parse(path.read_text())
+            person = Personnel.load(path)
             failed = {name for name in {t.get("period") for t in person.log} if name and any(
                 self.judge(path, [t for t in person.log if t.get("period") == name], kpi).startswith("FAIL")
                 for kpi in self.roles[role]["kpis"])}
@@ -898,28 +1035,52 @@ class Hr:
                     lesson.update(last=support, name=person.name)
         current = [(text, l) for text, l in lessons.items() if len(ended) - 1 - l["index"] < LESSON_PERIODS]
         current.sort(key=lambda item: item[1]["last"], reverse=True)
-        # A near-duplicate has the same numbers and LESSON_SIMILARITY or more of the same words.
-        # It joins the newer lesson that HR kept, which keeps its text, date, and name.
-        kept: list[tuple[str, dict, set[str], set[str]]] = []
+        dropped = self.dropped_texts(role)
+        dropped_words = [lesson_words(text) for text in dropped]
+        # A near-duplicate joins the newer lesson that HR kept, which keeps its text, date, and name.
+        kept: list[tuple[str, dict, tuple[set[str], set[str]]]] = []
         for text, lesson in current:
-            words, numbers = lesson_words(text)
-            for _, kept_lesson, kept_words, kept_numbers in kept:
-                union = kept_words | words
-                if kept_numbers == numbers and union and len(kept_words & words) >= LESSON_SIMILARITY * len(union):
+            words = lesson_words(text)
+            if text in dropped or any(near_duplicate(words, other) for other in dropped_words):
+                continue
+            for _, kept_lesson, kept_words in kept:
+                if near_duplicate(words, kept_words):
                     kept_lesson["count"] += lesson["count"]
                     break
             else:
-                kept.append((text, lesson, words, numbers))
+                kept.append((text, lesson, words))
         bullets = [f"- {text} (last supported {l['last'][0][:10]} by {l['name']}, {l['count']} reports)"
-                   for text, l, _, _ in kept[:LESSONS_LIMIT]]
+                   for text, l, _ in kept[:LESSONS_LIMIT]]
         path = self.lessons_path(role)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"# Lessons for the {role} role\n\nHR rebuilds this file at each review. The most "
                         f"recently supported come first. A lesson leaves after {LESSON_PERIODS} periods "
                         "with no report that gives it.\n\n" + "\n".join(bullets) + "\n")
 
+    def drop_lessons(self, role: str, numbers: list[int]) -> int:
+        """Add the text of each numbered bullet of the role's lessons to its dropped lessons, and rebuild the lessons.
+
+        The bullets count from 1. A number that is not a bullet drops nothing. Return the count of dropped lessons.
+        """
+        if role not in self.roles:
+            self.fail(f"unknown role {role!r}")
+        path = self.lessons_path(role)
+        bullets = [line for line in path.read_text().splitlines() if line.startswith("- ")] if path.is_file() else []
+        wrong = [str(number) for number in numbers if not 1 <= number <= len(bullets)]
+        if wrong:
+            self.fail(f"{role} has {len(bullets)} lessons, so {', '.join(wrong)} names no lesson. Nothing is dropped")
+        texts = [bullets[number - 1][2:].rsplit(" (last supported ", 1)[0] for number in dict.fromkeys(numbers)]
+        dropped = self.dropped_path(role)
+        if not dropped.is_file():
+            dropped.write_text(f"# Dropped lessons for the {role} role\n\nHR never keeps a lesson with one of "
+                               "these texts, or a near-duplicate of one. You can add or delete a bullet.\n\n")
+        with dropped.open("a") as out:
+            out.write("".join(f"- {text}\n" for text in texts))
+        self.rebuild_lessons(role)
+        return len(texts)
+
     def fire(self, worker: str, tree: Path | None = None, reason: str | None = None) -> Path:
-        """Move worker's file to alumni/, and drop its binding. The status keeps the reason.
+        """Move worker's file and log file to alumni/, and drop its binding. The status keeps the reason.
 
         With tree, it first writes the status and the diff of the worker's bound
         paths in that tree to handoffs/fired/, for the replacement to sort.
@@ -932,10 +1093,30 @@ class Hr:
             person.status = f"fired {now_timestamp()[:10]}" + (f": {reason}" if reason else "")
             target = self.state / "alumni" / path.name
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(person.render())
+            person.save(target)
             path.unlink()
+            Personnel.log_path(path).unlink(missing_ok=True)
             save_bindings(self.state, [b for b in load_bindings(self.state) if b["worker"] != worker])
         return target
+
+    def reset(self, worker: str, tree: Path | None = None) -> None:
+        """Prepare worker for a new agent: drop its binding, and clear its strikes. It keeps its file.
+
+        With tree, it first writes the status and the diff of the worker's bound
+        paths in that tree to handoffs/reset/, for the new agent to sort. A
+        worker with no binding has no bound paths, so it prints that no handoff
+        was saved.
+        """
+        self.read_worker(worker)
+        binding = next((b for b in load_bindings(self.state) if b["worker"] == worker), None)
+        if tree is not None and binding:
+            self.save_partial_work(worker, tree, binding["paths"], folder="reset")
+        elif tree is not None:
+            print(f"no binding: no handoff saved for {worker}")
+        with locked(self.state):
+            save_bindings(self.state, [b for b in load_bindings(self.state) if b["worker"] != worker])
+        if self.params.session is not None or (self.state / "ledger" / "current").is_file():
+            append_ledger(self.state, self.ledger_path().stem, {"event": "WorkerReset", "worker": worker})
 
     def restaff(self, role: str | None = None, department: str | None = None, chief_engineer: bool = False,
                 yes: bool = False) -> list[Path]:
@@ -966,15 +1147,15 @@ class Hr:
             self.fail(f"restaff fires the {len(workers)} workers above. Run it again with --yes")
         return [self.fire(str(path), reason="restaff") for path in workers]
 
-    def save_partial_work(self, worker: str, tree: Path, globs: list[str]) -> Path:
-        """Write the status and diff of the bound paths in tree, and return the handoff path."""
+    def save_partial_work(self, worker: str, tree: Path, globs: list[str], folder: str = "fired") -> Path:
+        """Write the status and diff of the bound paths in tree to handoffs/<folder>/, and return the handoff path."""
         def git(*args: str) -> str:
             return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True).stdout
 
         root = Path(git("rev-parse", "--show-toplevel").strip() or tree)
         # git pathspecs take the same ** globs as the binding, relative to the tree's root.
         specs = [f":(glob){g}" for g in globs if not g.startswith("/")]
-        handoff = self.state / "handoffs" / "fired" / Path(worker).name
+        handoff = self.state / "handoffs" / folder / Path(worker).name
         handoff.parent.mkdir(parents=True, exist_ok=True)
         handoff.write_text(f"# Partial work of {Path(worker).stem}\n\nTree: {root}\n\n"
                            "Sort each changed file: adopt it, fix it, or revert it.\n\n"
@@ -984,7 +1165,7 @@ class Hr:
         return handoff
 
     def watch(self, follow: bool) -> None:
-        """Print a STRIKE, BREACH, or DELIVERED line for each event in the ledger. With follow, wait for more."""
+        """Print a line of Watcher for each event in the ledger. With follow, wait for more."""
         watcher = Watcher()
         path = self.ledger_path()
         offset = 0
@@ -1002,19 +1183,35 @@ class Hr:
                 return
             time.sleep(1)
 
-    def correction(self, worker: str, kind: str) -> list[str]:
-        """Return the numbered correction for worker's strike of kind, from the session's ledger."""
+    def strikes(self, worker: str) -> int:
+        """Return the count of worker's strikes in the period, as the watch counts them in the session's ledger."""
         watcher = Watcher()
         for record in self.read_ledger():
             watcher.feed(record)
-        count = watcher.events.get(worker, 0)
-        if count == 0:
+        return watcher.events.get(worker, 0)
+
+    def correction(self, worker: str, kind: str) -> list[str]:
+        """Return the numbered correction for worker's strike of kind, from the session's ledger.
+
+        The kind unsafe-data answers a NOTICE, so it is valid with no strike.
+        """
+        count = self.strikes(worker)
+        if count == 0 and kind != "unsafe-data":
             self.fail(f"the watch shows no strike for {worker}")
         if count >= STRIKE_LIMIT:
-            self.fail(f"{worker} has a BREACH. Fire it.")
+            self.fail(f"{worker} has a RESET. Reset it.")
         return format_message("CORRECTION", {"strike": f"{count} of {STRIKE_LIMIT}", "kind": kind,
                                              "do": CORRECTIONS[kind],
-                                             "next": f"Strike {STRIKE_LIMIT} in this period is a firing."})
+                                             "next": f"Strike {STRIKE_LIMIT} in this period is a reset: a new agent "
+                                                     "continues your task from a handoff file."})
+
+    def forgive(self, worker: str) -> int:
+        """Take back one strike of worker with a StrikeForgiven ledger line. Return the new count."""
+        count = self.strikes(worker)
+        if count == 0:
+            self.fail(f"the watch shows no strike for {worker}")
+        append_ledger(self.state, self.ledger_path().stem, {"event": "StrikeForgiven", "worker": worker})
+        return count - 1
 
     def message(self, kind: str, pairs: list[str]) -> list[str]:
         """Return the lines of a message of kind, with a field for each `key=value` of pairs."""
@@ -1064,12 +1261,13 @@ class Hr:
 
 
 class Watcher:
-    """Turn ledger lines into STRIKE, BREACH, and DELIVERED lines.
+    """Turn ledger lines into STRIKE, RESET, NOTICE, BREACH, and DELIVERED lines.
 
-    A DELIVERED line tells that a worker got its inbox. It is no strike.
-    An edit outside the scope is a BREACH at once. A repeat-fail, stalled, or
-    unsafe event is a STRIKE while the worker has fewer than STRIKE_LIMIT in a
-    period, and a BREACH from then on.
+    An edit outside the scope, and a repeat-fail, stalled, or unsafe event, is a
+    strike: a STRIKE line while the worker has fewer than STRIKE_LIMIT in a period,
+    and a RESET line from then on. The first unsafe_data line of a worker in a
+    period is a NOTICE, and each later one is an unsafe strike. A weakened test is a
+    BREACH at once. NOTICE, BREACH, and DELIVERED count no strike.
     A stall needs two signals: STALLED_CALLS calls with no file change inside
     STALLED_WINDOW_S, and fewer than STALLED_DISTINCT different calls among them.
     An agent type in STALL_EXEMPT does not stall.
@@ -1080,6 +1278,7 @@ class Watcher:
         self.fail_row: dict[str, tuple[str, int]] = {}
         # Each call with no file change since the last one that changed a file: its time and its call ID.
         self.idle_calls: dict[str, list[tuple[float | None, str | None]]] = {}
+        self.noticed: set[str] = set()
 
     def feed(self, record: dict) -> list[str]:
         event = record.get("event")
@@ -1087,19 +1286,35 @@ class Watcher:
             self.events.clear()
             self.fail_row.clear()
             self.idle_calls.clear()
+            self.noticed.clear()
             return []
         worker = record.get("worker")
         if not worker:
             return []
         if event == "InboxDelivered":
             return [f"DELIVERED {worker} inbox {record.get('chars')} characters"]
+        if event == "StrikeForgiven":
+            self.events[worker] = max(self.events.get(worker, 0) - 1, 0)
+            return []
+        if event == "WorkerReset":
+            for table in (self.events, self.fail_row, self.idle_calls):
+                table.pop(worker, None)
+            self.noticed.discard(worker)
+            return []
         out = []
         if record.get("outside"):
-            out.append(f"BREACH {worker} scope {', '.join(record['outside'])}")
+            out.append(self.strike(worker, "scope", ", ".join(record["outside"])))
         if record.get("tests"):
             out.append(f"BREACH {worker} tests {', '.join(record['tests'])}")
         if record.get("unsafe"):
             out.append(self.strike(worker, "unsafe", ", ".join(record["unsafe"])))
+        if record.get("unsafe_data"):
+            labels = ", ".join(record["unsafe_data"])
+            if worker in self.noticed:
+                out.append(self.strike(worker, "unsafe", labels))
+            else:
+                self.noticed.add(worker)
+                out.append(f"NOTICE {worker} unsafe-data {labels}")
         if event not in ("PostToolUse", "PostToolUseFailure"):
             return out
         if record.get("paths"):
@@ -1140,7 +1355,7 @@ class Watcher:
 
     def strike(self, worker: str, kind: str, detail: str) -> str:
         self.events[worker] = self.events.get(worker, 0) + 1
-        return f"{'STRIKE' if self.events[worker] < STRIKE_LIMIT else 'BREACH'} {worker} {kind} {detail}"
+        return f"{'STRIKE' if self.events[worker] < STRIKE_LIMIT else 'RESET'} {worker} {kind} {detail}"
 
 
 def main() -> None:
@@ -1180,7 +1395,14 @@ def main() -> None:
     escaped.add_argument("--reason", required=True, help="The root cause, in one line.")
     remap = commands.add_parser("remap", help="Link the task records to the new commits after binc qc cleanup.")
     remap.add_argument("map_file", type=Path, help="The map file that binc qc cleanup wrote.")
-    fire = commands.add_parser("fire", help="Fire a worker: move its file to alumni/.")
+    commands.add_parser("move-logs", help="Move the performance log of each old personnel file to its log file.")
+    compact = commands.add_parser("compact-logs", help="Replace the task records of each period that ended more "
+                                                       f"than {LESSON_PERIODS} periods ago with summary records.")
+    compact.add_argument("--dry-run", action="store_true", help="Print the counts, and change no file.")
+    drop = commands.add_parser("drop-lesson", help="Drop lessons of a role for good, and rebuild its lessons.")
+    drop.add_argument("role", help="A role key from roles.json.")
+    drop.add_argument("numbers", type=int, nargs="+", help="The number of a bullet of the lessons file, from 1.")
+    fire = commands.add_parser("fire", help="Fire a worker: move its file and log file to alumni/.")
     fire.add_argument("worker", help="The worker's personnel file path.")
     fire.add_argument("--tree", type=Path, help="The worker's tree. Saves its partial work to handoffs/fired/.")
     fire.add_argument("--reason", help="Why the worker leaves, such as the BREACH or FAIL line. Kept in the status.")
@@ -1195,9 +1417,14 @@ def main() -> None:
     directive = commands.add_parser("directive", help="Add a project directive for a role. Prints the changed files.")
     directive.add_argument("role", help="A role key from roles.json.")
     directive.add_argument("text", help=f"The directive: one line of at most {DIRECTIVE_CHARS} characters.")
-    correction = commands.add_parser("correction", help="Print the numbered correction for a worker's STRIKE.")
-    correction.add_argument("worker", help="The worker's personnel file path, as the STRIKE line gives it.")
-    correction.add_argument("kind", choices=tuple(CORRECTIONS), help="The kind of the STRIKE: its third word.")
+    correction = commands.add_parser("correction", help="Print the numbered correction for a STRIKE or a NOTICE.")
+    correction.add_argument("worker", help="The worker's personnel file path, as the line gives it.")
+    correction.add_argument("kind", choices=tuple(CORRECTIONS), help="The kind: the third word of the line.")
+    forgive = commands.add_parser("forgive", help="Take back one strike of a worker. Prints its strikes.")
+    forgive.add_argument("worker", help="The worker's personnel file path, as the STRIKE line gives it.")
+    reset = commands.add_parser("reset", help="Reset a worker for a new agent: drop its binding and clear its strikes.")
+    reset.add_argument("worker", help="The worker's personnel file path, as the RESET line gives it.")
+    reset.add_argument("--tree", type=Path, help="The worker's tree. Saves its partial work to handoffs/reset/.")
     message = commands.add_parser("message", help="Print a message of policy.md, or check one with --check.")
     message.add_argument("type", nargs="?", help="The message type, such as DONE.")
     message.add_argument("fields", nargs="*", metavar="key=value", help="One field of the message.")
@@ -1206,7 +1433,8 @@ def main() -> None:
     send = commands.add_parser("send", help="Add a message to the inbox of a bound worker. Prints the inbox path.")
     send.add_argument("worker", help="The worker's personnel file path.")
     send.add_argument("file", help="The file that holds the message, or - for stdin.")
-    watch = commands.add_parser("watch", help="Print a STRIKE, BREACH, or DELIVERED line for each event in the ledger.")
+    watch = commands.add_parser("watch", help="Print a STRIKE, RESET, NOTICE, BREACH, or DELIVERED line for each "
+                                              "event in the ledger.")
     watch.add_argument("--once", action="store_true", help="Read the ledger once and exit.")
     restart = commands.add_parser("restart", help="Count a restart of a stage. Exits 1 after the cap.")
     restart.add_argument("stage", help="The stage, as stage-<N>.")
@@ -1230,8 +1458,12 @@ def main() -> None:
         hr.bind(args.worker, args.agent_type, args.paths, args.allow_test_changes)
     elif args.command == "bound":
         print(hr.bound(args.worker, args.timeout_s))
-    elif args.command == "period":
-        hr.period(args.action, args.name)
+    elif args.command in ("period", "compact-logs"):
+        counts = hr.period(args.action, args.name) if args.command == "period" else hr.compact_logs(args.dry_run)
+        if counts:
+            print(f"compacted {counts[0]} records of {counts[1]} workers")
+    elif args.command == "drop-lesson":
+        print(f"dropped {hr.drop_lessons(args.role, args.numbers)} lessons of {args.role}")
     elif args.command == "report":
         hr.report(args.worker, args.json)
     elif args.command == "tokens":
@@ -1247,6 +1479,9 @@ def main() -> None:
         except (OSError, ValueError) as error:
             hr.fail(f"cannot remap with {args.map_file}: {error}")
         print("\n".join([*(str(path) for path in changed), f"remapped {count} task records in {len(changed)} files"]))
+    elif args.command == "move-logs":
+        changed = hr.move_logs()
+        print("\n".join([*(str(path) for path in changed), f"moved the logs of {len(changed)} files"]))
     elif args.command == "chief-engineer":
         print(hr.chief_engineer(args.theme))
     elif args.command == "fire":
@@ -1260,6 +1495,10 @@ def main() -> None:
         print("\n".join(str(path) for path in hr.directive(args.role, args.text)))
     elif args.command == "correction":
         print("\n".join(hr.correction(args.worker, args.kind)))
+    elif args.command == "forgive":
+        print(f"strikes of {args.worker}: {hr.forgive(args.worker)} of {STRIKE_LIMIT}")
+    elif args.command == "reset":
+        hr.reset(args.worker, args.tree)
     elif args.command == "message" and args.check:
         kind, fields = hr.read_message(args.check)
         print(json.dumps({"type": kind, "fields": fields}))

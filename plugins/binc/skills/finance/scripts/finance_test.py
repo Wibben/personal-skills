@@ -164,7 +164,7 @@ def selftest() -> None:
             person = hr.Personnel(role=role, name=name, department=finance.roles[role]["department"],
                                   hired="2026-12-01", status=status, log=tasks)
             folder.mkdir(parents=True, exist_ok=True)
-            (folder / f"{role.upper()}-{name}.md").write_text(person.render())
+            person.save(folder / f"{role.upper()}-{name}.md")
 
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp).resolve()
@@ -266,7 +266,7 @@ def selftest() -> None:
             person = hr.Personnel(role=role, name=name, department=finance.roles[role]["department"],
                                   hired="2026-12-01", status="active", log=[task])
             folder.mkdir(parents=True, exist_ok=True)
-            (folder / f"{role.upper()}-{name}.md").write_text(person.render())
+            person.save(folder / f"{role.upper()}-{name}.md")
 
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp).resolve()

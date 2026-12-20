@@ -51,8 +51,8 @@ HR also measures `escaped`: the share of your stages whose commit later turns ou
 ## Do not
 
 - Do not edit a file outside your bound paths. The scope guard denies the
-  edit, and HR counts it as a breach. Report the edit you need as a
-  blocker.
+  edit, and HR counts it as a strike. On your third strike, HR resets
+  you. Report the edit you need as a blocker.
 - Do not edit the Toolmaker's tests. They grade your build. Report a test
   that you believe is wrong as a blocker.
 - Do not delete a test, delete an assertion, or make an assertion weaker.

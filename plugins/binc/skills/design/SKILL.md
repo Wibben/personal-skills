@@ -40,7 +40,9 @@ plan, the user is the Client, and the implementer is the Machinist. binc
 adds two bullets to a stage's Additional context:
 
 - **QC.** The `binc:qc` specialties for the stage's QC shift. It takes the
-  place of the template's **Review.** bullet.
+  place of the template's **Review.** bullet. Leave out the **QC.** line
+  of a stage that adds no code. The size rule of `qc/SKILL.md` then picks
+  a light shift. Write a **QC.** line only to add a specialty.
 - **Consultants.** The subjects that the stage relies on, by their keys in
   `binc consult list`. The Machinists and the QC shift get each subject's
   digest.
@@ -78,9 +80,9 @@ Read the template and the conventions again after a compaction.
    Add one path for each other file that the brief tells the Architect
    to write. Start the Architect with the brief, the plan path, and its
    personnel file path. Run `binc hr bound <worker>`, then start
-   `binc hr watch` in the background. Act on each `STRIKE` and `BREACH`
-   line as `/binc:hr` describes. On a `BREACH` line, fire the Architect
-   without `--tree`: the plan file is the handoff. For a task that only
+   `binc hr watch` in the background. Act on each `STRIKE`, `NOTICE`,
+   `RESET`, and `BREACH` line as `/binc:hr` describes. On a `RESET` line,
+   reset the Architect without `--tree`: the plan file is the handoff. For a task that only
    folds answers or findings into the plan, start the Architect with
    `effort: medium`. For each other task, use its effort of
    `finance.json`.

@@ -6,6 +6,7 @@ Each command maps to one script in the plugin, which gets the remaining
 arguments. Run `binc` alone to list the commands.
 """
 
+import os
 import runpy
 import sys
 from pathlib import Path
@@ -31,6 +32,13 @@ def main() -> None:
     argv = sys.argv[1:]
     for words in sorted(COMMANDS, key=len, reverse=True):
         if tuple(argv[:len(words)]) == words:
+            sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
+            from binc_state import stray_project
+            folder = stray_project(Path.cwd(), os.environ.get("BINC_SESSION"))
+            if folder is not None:
+                print(f"binc: {Path.cwd()} is not in a git repository, and this session works for the project in "
+                      f"{folder}. Run the command from the repository of that project.", file=sys.stderr)
+                sys.exit(1)
             script = PLUGIN_DIR / COMMANDS[words]
             sys.argv = [f"binc {' '.join(words)}"] + argv[len(words):]
             runpy.run_path(str(script), run_name="__main__")

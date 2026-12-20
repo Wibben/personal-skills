@@ -22,7 +22,7 @@ When the Chief Engineer runs, it does every step in this skill. When
 
 | Role | Job | Count |
 |---|---|---|
-| **Chief Inspector** | Judges each crew's edits when the crew reports, applies the edits that pass, and measures before and after | 1 worker: 1 judging call per crew, plus 1 merge |
+| **Chief Inspector** | Judges each crew's edits when the crew reports, applies the edits that pass, and measures before and after | 1 worker: 1 judging call per crew, plus 1 merge, and 1 Green call in a stage shift |
 | **Line Inspectors** | Review the whole change, each from a different starting point: the scope, the diff, or the callers | 3 |
 | **Specialist pair** | Two inspectors who review through one specialty, so the Chief Inspector can compare them | 2 per specialty |
 | **Surveyor** | Reads the report of `binc qc survey`, and proposes reuse edits and design findings. The Chief Inspector judges its edits like a crew's | 1, in a branch shift and in the integration shift |
@@ -36,10 +36,12 @@ does not need.
 
 ## Specialties
 
-Wiring Inspectors, Labellers, and Parts Clerks work every shift unless the
-plan turns them off. A `specialties` list adds crews to them, and a
-`without` list turns them off. A shift has at most six specialties. The
-keys and crew names are also in `workflow.js`, so change both together.
+Wiring Inspectors, Labellers, and Parts Clerks work every shift. A
+`specialties` list adds crews to them. A `without` list turns off the
+Labellers or the Parts Clerks. The Wiring Inspectors work every shift: the
+workflow refuses `readability` in `without`. A shift has at most six
+specialties. The keys and crew names are also in `workflow.js`, so change
+both together.
 
 | Key | Crew | Looks at |
 |---|---|---|
@@ -51,7 +53,7 @@ keys and crew names are also in `workflow.js`, so change both together.
 | `concurrency` | Timekeepers | races, shared state, re-entrancy, interrupts |
 | `firmware` | Millwrights | `volatile`, registers, endianness, alignment, stack |
 | `security` | Gate Guards | injection, secrets, untrusted input |
-| `reuse` | Parts Clerks | helpers not used, copied blocks, values built twice, thin wrappers |
+| `reuse` | Parts Clerks | helpers not used, copied blocks, values built twice, thin wrappers, a new library where the repository has its own way, new functions and tables against their siblings, helpers with one caller |
 | `api` | Fitters | signatures, caller compatibility, unread fields |
 | `performance` | Efficiency Engineers | hot-path allocations, quadratic loops, memory |
 | `observability` | Gauge Readers | log and error messages, log strings that scripts search for |
@@ -269,7 +271,10 @@ the tree of the session:
 
    In the tree, `git status --porcelain` must show nothing, so that the QC
    edits are the only uncommitted change afterwards. If it shows changes,
-   tell the Client that QC needs them committed, and stop.
+   tell the Client that QC needs them committed, and stop. The tree stays
+   clean for the whole shift. For a stage shift, no Toolmaker and no
+   Machinist of the next stage starts before the QC edits are in the stage
+   commit.
 2. **Find the base.**
    - A plan stage: the commit before the stage commit.
    - An MR or PR: `git merge-base <target branch> <branch>`. The target
@@ -303,7 +308,7 @@ the tree of the session:
    Count the lines with `git diff --numstat <base> <branch>`. `diffLines`
    is the sum of the added column and the deleted column, so a line that
    the change modifies counts as 2. `diffFiles` is the number of files.
-   The workflow refuses a diff of more than 400 lines in more than one
+   The workflow refuses a diff of more than 500 lines in more than one
    file. One file of more than 400 lines cannot split by file, so it is
    one part. To split a diff:
    - Write each part with `git diff <base> <branch> -- <files>` to
@@ -317,6 +322,10 @@ the tree of the session:
      them one after the other, in the order of the parts. So no call
      reads the tree while a merge changes it.
 
+   Keep a code file and its test file in one part. For that reason only,
+   a part can hold up to 500 lines. The workflow refuses a larger part in
+   more than one file.
+
    The `scope.md` of a part is the scope of step 3, plus the heading "This
    part" with the files of the part. These are the files that a shift
    names.
@@ -327,6 +336,15 @@ the tree of the session:
    agent for each part. The reviews run at the same time, and the merges
    run one after the other. A history shift needs 1 inspector and no Chief
    Inspector.
+   - **Size the shift to the change,** when the stage has no **QC.** line.
+     A light shift has the Line Inspectors and the Wiring Inspectors: give
+     `without` as `docs` and `reuse`. Run a light shift when the diff adds
+     no line to a code file: the added column of `git diff --numstat` is 0
+     for each code file. Keep the Labellers when the diff changes prose
+     that the plan does not dictate: give `without` as `reuse` only. In
+     each other case, run a full shift: each default crew, and the crews
+     of the next bullet. The integration shift and the history shift do
+     not change.
    - Add crews from the files in the diff. Add `firmware` for a C or C++
      file under a firmware path that the project rules name. Add
      `validation` and `errors` for a file that decides pass or fail: a
@@ -361,7 +379,8 @@ the tree of the session:
      `scopeFile`, `diffLines`, and `diffFiles` for a split diff
    - `specialties`: the keys to add to the defaults (`readability`, `docs`,
      and `reuse`), from the stage's **QC.** line and from step 5
-   - `without`: the default keys to turn off, from the stage's **QC.** line
+   - `without`: `docs`, `reuse`, or both, from the stage's **QC.** line,
+     or from the size rule of step 5. Never `readability`
    - `standardsDir`: the folder of the `coding-standards` skill, if you have it
    - `projectRules`: absolute paths of the project's `CLAUDE.md`, each
      file in `.claude/rules/`, and each `feedback` memory in the
@@ -373,6 +392,8 @@ the tree of the session:
      entries of step 5
    - `mode`: `"plan"` for the integration shift at the end of a plan, and
      `"history"` for a history shift. Omit it for a stage or a branch
+   - `green`: for a stage shift only, the command of the Green script, as
+     "A stage shift" describes
    - `digests`: `[{subject, path}]`, from `binc consult brief` for each
      subject that the scope names, and for each subject whose sources
      cover a path in the diff. Compare the diff paths with the sources
@@ -394,6 +415,9 @@ the tree of the session:
    base is the output of `binc qc cleanup --print-base --repo <tree>`. The
    scope holds the commit messages and each source that the Client gives,
    with no "Change metrics".
+
+   The workflow gives an edit that several Inspectors propose to one
+   judging call, and credits each of them.
 
    A shift with N specialties uses 5 + 3N agents. The Surveyor and the
    Record Clerk add 3: the Surveyor, its judging call, and the Record
@@ -466,6 +490,31 @@ the tree of the session:
      last report. Then run `binc hr review inspector` and
      `binc hr review chief-inspector`, and act on each line as
      `/binc:hr` describes.
+
+## A stage shift
+
+`/binc:execute` runs a stage shift on the stage commit, as soon as the
+commit exists. So the review runs while the Green check runs. A stage
+shift follows "Run a shift", with these differences:
+
+- **`green`** is one more argument of step 6: the command that runs the
+  Green script. The workflow runs it once, in one call of the Chief
+  Inspector, while the Inspectors review. No judging call starts before
+  that call returns. When the command fails, the workflow judges and
+  applies nothing. It returns `green.passed` as false, and the last lines
+  of the output in `green.output`.
+- **The check** of step 7 is the Green script. It is the step "Green
+  again" of the build loop. Skip it when the shift applied no edit and
+  the tree check changed no file, because the Green call ran on the same
+  tree.
+- **The record** of step 9 waits for step 8 of the build loop, so that
+  `commit` is the hash of the stage commit after the amend. The tokens of
+  the label `Chief Inspector: Green` belong to the Chief Inspector's
+  entry, and with `parts` to its entry of part 1. For a shift whose Green
+  failed, record no `escaped` and no `commit`.
+- **The commit** of the QC edits is step 7 of the build loop, which
+  amends them into the stage commit. The sentence of step 8 of "Run a
+  shift" that keeps the QC edits uncommitted does not apply.
 
 ## Run alone
 

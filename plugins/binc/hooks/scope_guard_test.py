@@ -288,7 +288,8 @@ def selftest() -> None:
         with contextlib.redirect_stdout(printed):
             boss.watch(follow=False)
         lines = printed.getvalue().splitlines()
-        assert len(lines) == 1 and lines[0].startswith(f"BREACH {worker} scope "), lines
+        assert len(lines) == 1 and lines[0].startswith(f"STRIKE {worker} scope "), \
+            f"the denied edit of README.md does not give one STRIKE scope line: {lines}"
 
         test = "src/test_stats.py"
         weaker = decide(test, old_string="    assert a\n    assert b\n", new_string="    assert a\n")
@@ -360,8 +361,57 @@ def selftest() -> None:
         assert "git clean" in reason, \
             f"the reason for a heredoc whose text holds a clean does not name git clean: {reason!r}"
         last = json.loads(ledger.read_text().splitlines()[-1])
-        assert last.get("unsafe") == ["git clean"], \
-            f"the denial of the heredoc does not give unsafe ['git clean']: {last}"
+        assert last.get("unsafe_data") == ["git clean"] and "unsafe" not in last, \
+            f"the denial of the heredoc does not give unsafe_data ['git clean'] and no key unsafe: {last}"
+        assert hr.Watcher().feed(last) == [f"NOTICE {worker} unsafe-data git clean"], \
+            f"the first unsafe_data line of the worker is not a NOTICE: {hr.Watcher().feed(last)}"
+        # Stage 2: each form of a heredoc marks its body as data, up to the line that holds only the word.
+        for opener in ("<<EOF", "<<-EOF", "<<\"EOF\""):
+            command = f"cat > tidy.sh {opener}\ngit clean -n\nEOF\nchmod +x tidy.sh"
+            assert "git clean" in reason_of(command), f"the reason for {command!r} does not name git clean"
+            last = json.loads(ledger.read_text().splitlines()[-1])
+            assert last.get("unsafe_data") == ["git clean"] and "unsafe" not in last, \
+                f"the denial of {command!r} does not give unsafe_data ['git clean'] and no key unsafe: {last}"
+        for command in ("cat > tidy.sh <<EOF\ngit clean -n\nEOF\ngit push",
+                        "git push && cat > tidy.sh <<'EOF'\ngit clean -n\nEOF\n"):
+            reason = reason_of(command)
+            assert "git push" in reason and "git clean" in reason, \
+                f"the reason for {command!r} does not name git push and git clean: {reason!r}"
+            last = json.loads(ledger.read_text().splitlines()[-1])
+            assert sorted(last.get("unsafe") or []) == ["git clean", "git push"] and "unsafe_data" not in last, \
+                f"the denial of {command!r}, with git push outside the heredoc, does not give unsafe with both " \
+                f"labels and no key unsafe_data: {last}"
+        command = "echo $((1<<2))\ngit push origin main"
+        reason_of(command)
+        last = json.loads(ledger.read_text().splitlines()[-1])
+        assert last.get("unsafe") == ["git push"] and "unsafe_data" not in last, \
+            f"the denial of {command!r}, with no end line for the opener, does not give unsafe ['git push'] " \
+            f"and no key unsafe_data: {last}"
+
+        def ledger_key(command: str, key: str, labels: list[str], why: str) -> None:
+            """Deny command, and check that its ledger line has labels under key, and not the other key."""
+            reason_of(command)
+            last = json.loads(ledger.read_text().splitlines()[-1])
+            other = "unsafe_data" if key == "unsafe" else "unsafe"
+            assert sorted(last.get(key) or []) == labels and other not in last, \
+                f"the denial of {command!r}, {why}, does not give {key} {labels} and no key {other}: {last}"
+
+        # Stage 2 QC: the forms of a heredoc opener and of its end line.
+        for opener in ("<< EOF", "<< 'EOF'"):
+            ledger_key(f"cat > tidy.sh {opener}\ngit clean -n\nEOF\nchmod +x tidy.sh", "unsafe_data", ["git clean"],
+                       "with a space after <<")
+        ledger_key("cat > tidy.sh <<-EOF\n\tgit clean -n\n\tEOF\nchmod +x tidy.sh", "unsafe_data", ["git clean"],
+                   "with white space before the end word")
+        ledger_key("grep x <<< 'EOF'\ngit clean -n\nEOF", "unsafe", ["git clean"],
+                   "where <<< is a here-string and not a heredoc")
+        ledger_key("cat > tidy.sh <<EOF\ngit clean -n", "unsafe", ["git clean"], "with no end line for the opener")
+        # Stage 2 QC: a << in an arithmetic $(( )) is a shift, never a heredoc opener. Keep these checks last.
+        for shift in ("$((1<<n))", "$(( m << n ))"):
+            ledger_key(f"x={shift}\ngit push origin main", "unsafe", ["git push"], "after a shift by a name")
+            ledger_key(f"x={shift}\ngit push origin main\ncat > notes.txt <<n\ntext\nn", "unsafe", ["git push"],
+                       "after a shift by a name, with a later heredoc that ends on that name")
+        ledger_key("x=$(( (1 << n) + 1 ))\ncat > tidy.sh <<'EOF'\ngit clean -n\nEOF", "unsafe_data", ["git clean"],
+                   "with a shift in nested parentheses before a heredoc")
         for command in ("binc hr message NOTE text=send",
                         "binc hr message CONSULT subject=binc 'question=Which worker may send to an inbox?'",
                         "binc hr --session s1 message NOTE text=send", "binc hr watch --once",

@@ -165,18 +165,18 @@ class Finance:
         prices = assignment.get("prices")
         rows: dict[tuple[str, str], dict] = {}
         for path in staff.worker_files(alumni=True):
-            person = hr.Personnel.parse(path.read_text())
+            person = hr.Personnel.load(path)
             if person.role not in self.roles:
                 continue
             for task in person.log:
                 if periods is not None and task.get("period") not in periods:
                     continue
-                tokens = task.get("tokens") or {}
-                row = rows.setdefault((person.role, tokens.get("model") or "-"),
-                                      {**dict.fromkeys(PRICE_KEYS, 0), "tasks": 0, "wall_s": 0})
-                for key in (*PRICE_KEYS, "wall_s"):
-                    row[key] += tokens.get(key, 0)
-                row["tasks"] += 1
+                for tokens in hr.token_runs(task):
+                    row = rows.setdefault((person.role, tokens.get("model") or "-"),
+                                          {**dict.fromkeys(PRICE_KEYS, 0), "tasks": 0, "wall_s": 0})
+                    for key in (*PRICE_KEYS, "wall_s"):
+                        row[key] += tokens.get(key, 0)
+                    row["tasks"] += tokens.get("tasks", 1)
 
         lines = []
         total, unpriced = 0.0, 0

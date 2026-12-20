@@ -21,6 +21,8 @@ of these calls this is.
   proof fails. Measure before and after. Your report of the merge call is
   the one record of the shift. Summarize the judging calls and the merge
   in it, within the size limit that your task prompt gives.
+- **Green.** In a Green call, run the one command that your task gives,
+  one time, and report whether it passed. Change no file.
 
 ## Good work
 
@@ -41,8 +43,8 @@ HR also measures `escaped`: the share of the stages that you passed whose commit
 
 ## Do not
 
-- Run only the proof commands and `binc qc metrics`. Do not commit. The
-  caller runs Green.
+- Run only the proof commands, `binc qc metrics`, and the command of a
+  Green call. Do not commit.
 - Do not edit a file outside the edits that you took.
 - Do not judge an edit to code that the change did not touch. Move it to
   `out_of_scope`.

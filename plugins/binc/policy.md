@@ -170,7 +170,7 @@ question: Which API version does the sandbox accept?
 | `ANSWER` | The Chief Engineer | `subject`, `path` | The file that holds the Consultant's answer |
 | `DONE` | A Machinist of a split stage, as the last text of its turn | `path` | The part is built. `path` is the full report |
 | `FAILED` | A Machinist of a split stage, as the last text of its turn | `path` | The part is not built. `path` is the full report |
-| `HANDOFF` | The Chief Engineer, in the brief of a replacement | `from`, `path` | The partial work of a fired worker. `from` is its personnel file |
+| `HANDOFF` | The Chief Engineer, in the brief of a replacement or of a reset worker's new agent | `from`, `path` | The partial work of a fired or a reset worker. `from` is its personnel file |
 | `CORRECTION` | The Chief Engineer, from `binc hr correction` | `strike`, `kind`, `do`, `next` | What a worker with a strike does next |
 | `NOTE` | The Chief Engineer | `text` | A fact or an instruction for the task in progress |
 

@@ -12,7 +12,7 @@
     "execution_mode": {
       "type": "string",
       "title": "Execution mode",
-      "description": "staged: each commit waits for your approval. independent: the Chief Engineer commits each stage after QC and moves on.",
+      "description": "staged: binc stops after each stage, and waits for you. independent: the Chief Engineer builds each stage with its QC shift, and starts the next one.",
       "options": ["staged", "independent"],
       "default": "staged"
     },

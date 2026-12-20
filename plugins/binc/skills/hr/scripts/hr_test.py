@@ -62,20 +62,6 @@ def selftest() -> None:
         assert outside_scope(["/repo/src/a/b.py"], ["src/*.py"], root) == ["/repo/src/a/b.py"]
         assert outside_scope(["/state/h/x.md"], ["/state/h/*.md"], root) == []
 
-        watcher = Watcher()
-        fail = {"event": "PostToolUseFailure", "worker": "W", "command": "make"}
-        printed = [watcher.feed(fail) for _ in range(6)]
-        assert [len(p) for p in printed] == [0, 0, 1, 0, 0, 1], printed
-        assert printed[2][0].startswith("STRIKE W repeat-fail") and printed[5][0].startswith("BREACH W"), printed
-        watcher.feed({"event": "PeriodEnd"})
-        printed = [watcher.feed(fail) for _ in range(3)]
-        assert printed[2] and printed[2][0].startswith("STRIKE W repeat-fail"), printed
-        watcher = Watcher()
-        assert watcher.feed({"event": "PostToolUse", "worker": "W", "paths": ["/x"], "outside": ["/x"]}) \
-            == ["BREACH W scope /x"]
-        assert watcher.feed({"event": "PostToolUseFailure", "command": "make"}) == []
-        assert watcher.feed({"event": "PostToolUse", "worker": "W", "paths": ["/t"], "tests": ["/t"]}) \
-            == ["BREACH W tests /t"]
         assert is_test_file("src/test_stats.py") and is_test_file("tests/data.json") and is_test_file("a/b.spec.ts")
         assert not is_test_file("src/stats.py") and not is_test_file("src/contest.py")
         assert test_markers("def test_a():\n    assert x\n    assert y\n") == 3
@@ -86,7 +72,7 @@ def selftest() -> None:
         hr.period("start", "plan-1")
         for _ in range(2):
             hr.report(str(second), json.dumps(task))
-        person = Personnel.parse(second.read_text())
+        person = Personnel.load(second)
         assert person.tokens == {"input": 10, "cache_write": 2, "cache_read": 4, "output": 6}, person.tokens
         assert person.log[0]["period"] == "plan-1"
         assert f"- **Policy:** {PLUGIN_DIR / 'policy.md'}" in second.read_text(), "the file does not name the policy"
@@ -138,12 +124,16 @@ def selftest() -> None:
                      directives_test, directive_command_test, correction_test, state_folder_cli_test,
                      correction_message_test, message_cli_test, message_check_cli_test, take_inbox_test,
                      send_cli_test, send_limit_test, remap_test, remap_cli_test, ledger_tokens_test,
-                     ledger_unbound_test, bind_space_test):
+                     ledger_unbound_test, bind_space_test, forgive_test, reset_test, reset_missing_test,
+                     reset_unbound_tree_test, report_whole_test, report_fault_test, report_type_test,
+                     log_file_test, report_chars_test, drop_lesson_test, no_lessons_drop_test,
+                     compact_period_end_test, compact_logs_test, compact_no_period_test):
             run_case(case, Path(temp))
         for case in (stall_window_case, stall_line_case, stall_distinct_case, stall_repeat_case,
                      stall_newest_case, special_data_case, architect_stall_case, architect_glob_case,
                      message_table_case, message_format_case, message_round_trip_case, message_parse_case,
-                     delivered_watch_case, test_of_test_case):
+                     delivered_watch_case, test_of_test_case, strike_limit_case, unsafe_data_case,
+                     forgive_zero_case, reset_idle_case, period_fail_case):
             run_case(case)
     if failed:
         sys.exit(f"hr: selftest failed: {', '.join(failed)}")
@@ -223,7 +213,7 @@ def agent_id_test(base: Path) -> None:
             hr.report(str(worker), json.dumps({"did": "d", "learned": "", "blockers": "", "agent_id": "a7f3"}))
     except SystemExit:
         raise AssertionError(f"binc hr report refused the agent_id key: {errors.getvalue().strip()}") from None
-    entry = Personnel.parse(worker.read_text()).log[-1]
+    entry = Personnel.load(worker).log[-1]
     assert entry.get("agent_id") == "a7f3", f"the log entry does not keep agent_id: {entry}"
 
 
@@ -261,25 +251,25 @@ def ledger_tokens_test(base: Path) -> None:
         append_ledger(hr.state, "s1", line)
     given = usage((5, 6, 7, 8), "given", 30)
     hr.report(str(worker), json.dumps({**task, "tokens": given, "agent_id": "agent-given"}))
-    entry = Personnel.parse(worker.read_text()).log[-1]
+    entry = Personnel.load(worker).log[-1]
     assert (entry.get("tokens"), entry.get("agent_id")) == (given, "agent-given"), \
         f"a report with tokens and agent_id does not keep both as given: {entry}"
     # A stop line at the same second as the last record is not after it.
     append_ledger(hr.state, "s1", stop_line(entry["recorded_timestamp"], str(worker), "agent-same",
                                             usage((10 ** 4,) * 4, "same", 10 ** 4)))
     hr.report(str(worker), json.dumps(task))
-    entry = Personnel.parse(worker.read_text()).log[-1]
+    entry = Personnel.load(worker).log[-1]
     filled = usage((11, 22, 33, 44), "m3", 60)
     assert entry.get("tokens") == filled, \
         f"a report with no tokens does not get the sum of the worker's stop lines after its last record " \
         f"{filled}: {entry.get('tokens')}"
     assert entry.get("agent_id") == "agent-t2", \
         f"a report with no agent_id does not get the agent of the worker's last stop line, agent-t2: {entry}"
-    person = Personnel.parse(worker.read_text())
+    person = Personnel.load(worker)
     assert (person.tokens, person.wall_s) == ({"input": 16, "cache_write": 28, "cache_read": 40, "output": 52}, 90), \
         f"the header does not add the given and the filled tokens and time: {person.tokens}, {person.wall_s} s"
     hr.report(str(fresh), json.dumps(task))
-    tokens = Personnel.parse(fresh.read_text()).log[-1].get("tokens")
+    tokens = Personnel.load(fresh).log[-1].get("tokens")
     assert tokens == usage((7, 0, 0, 9), "mf", 5), \
         f"a worker with an empty log does not get the tokens of its stop line of 2020: {tokens}"
 
@@ -289,7 +279,7 @@ def ledger_tokens_test(base: Path) -> None:
     append_ledger(cli_hr.state, "s9", stop_line(ledger_future(1), str(cli_worker), "agent-c1", line_tokens))
     out = run_binc(project, "report", str(cli_worker), json.dumps(task))
     assert out.returncode == 0, f"binc hr report with no tokens exits {out.returncode}: {out.stderr.strip()}"
-    tokens = Personnel.parse(cli_worker.read_text()).log[-1].get("tokens")
+    tokens = Personnel.load(cli_worker).log[-1].get("tokens")
     assert tokens == line_tokens, \
         f"binc hr report with no tokens does not record the tokens of the stop line in ledger/current: {tokens}"
 
@@ -302,13 +292,548 @@ def ledger_unbound_test(base: Path) -> None:
     append_ledger(hr.state, "s1", stop_line(ledger_future(1), None, "agent-u1", line_tokens))
     task = {"did": "d", "learned": "", "blockers": ""}
     hr.report(str(named), json.dumps({**task, "agent_id": "agent-u1"}))
-    tokens = Personnel.parse(named.read_text()).log[-1].get("tokens")
+    tokens = Personnel.load(named).log[-1].get("tokens")
     assert tokens == line_tokens, \
         f"a report with agent_id agent-u1 and no tokens does not get the tokens of the stop line of agent-u1: {tokens}"
     hr.report(str(unnamed), json.dumps(task))
-    entry = Personnel.parse(unnamed.read_text()).log[-1]
+    entry = Personnel.load(unnamed).log[-1]
     assert entry.get("tokens") is None and "agent_id" not in entry, \
         f"a report with no agent_id gets the tokens or the agent of a stop line with no worker: {entry}"
+
+
+def report_whole_test(base: Path) -> None:
+    """Stage 3: a report with one bad fact records nothing. The same report with the fact fixed records all of it."""
+    project, hr = cli_project(base, "report-whole-project")
+    worker = hr.hire("machinist")
+    claims = ["The build host is hw1.", "x" * 314, "The tests run with python3."]
+
+    def report() -> subprocess.CompletedProcess:
+        facts = [{"claim": claim, "source": {"ref": "README.md"}} for claim in claims]
+        return run_binc(project, "report", str(worker),
+                        json.dumps({"did": "d", "learned": "", "blockers": "", "facts": facts}))
+
+    out = report()
+    assert out.returncode == 1 and "fact 2" in out.stderr and "300" in out.stderr, \
+        f"a report whose fact 2 has a claim of 314 characters exits {out.returncode} with no message that names " \
+        f"fact 2 and the limit 300: {out.stderr.strip()[-300:]!r}"
+    log = Personnel.load(worker).log
+    assert log == [], f"a report with a bad fact 2 writes the task to the log: {log}"
+    written = sorted(str(path.relative_to(hr.state)) for path in hr.state.rglob("facts.jsonl"))
+    assert not written, f"a report with a bad fact 2 writes facts: {written}"
+    text = json.dumps({"did": "d", "learned": "", "blockers": "",
+                       "facts": [{"claim": "A claim.", "source": "README.md"}]})
+    out = run_binc(project, "report", str(worker), text)
+    assert out.returncode == 1 and "fact 1" in out.stderr, \
+        f"a report whose fact 1 has a string source exits {out.returncode} with no message that names fact 1: " \
+        f"{out.stderr.strip()[-300:]!r}"
+
+    claims[1] = "y" * 300
+    out = report()
+    assert out.returncode == 0, \
+        f"the same report with a claim of 300 characters exits {out.returncode}: {out.stderr.strip()[-300:]}"
+    log = Personnel.load(worker).log
+    assert len(log) == 1, f"the fixed report does not record one task: {len(log)} tasks"
+    facts_file = hr.state / "consultants" / PROJECT_FACTS / "facts.jsonl"
+    recorded = [json.loads(line).get("claim") for line in facts_file.read_text().splitlines()] \
+        if facts_file.is_file() else []
+    assert recorded == claims, \
+        f"the fixed report does not record its three facts in {facts_file}: {[c[:30] for c in recorded]}"
+    text = json.dumps({"did": "d", "learned": "", "blockers": "",
+                       "facts": [{"claim": None, "source": {"ref": "README.md"}}]})
+    out = run_binc(project, "report", str(worker), text)
+    assert out.returncode == 1 and "fact 1" in out.stderr, \
+        f"a report whose fact 1 has a null claim exits {out.returncode} with no message that names fact 1: " \
+        f"{out.stderr.strip()[-300:]!r}"
+
+
+def refused_report(project: Path, hr: Hr, worker: Path, facts: object, why: str, words: str) -> None:
+    """Send a report with facts through `binc hr report`. It must exit 1 with words on stderr and record nothing."""
+    out = run_binc(project, "report", str(worker),
+                   json.dumps({"did": "d", "learned": "", "blockers": "", "facts": facts}))
+    assert out.returncode == 1 and words in out.stderr and "Traceback" not in out.stderr, \
+        f"a report with {why} exits {out.returncode} with no line {words!r}, or with a traceback: " \
+        f"{out.stderr.strip()[-300:]!r}"
+    log = Personnel.load(worker).log
+    assert log == [], f"a report with {why} writes the task to the log: {log}"
+    written = sorted(str(path.relative_to(hr.state)) for path in hr.state.rglob("facts.jsonl"))
+    assert not written, f"a report with {why} writes facts: {written}"
+
+
+def report_fault_test(base: Path) -> None:
+    """Stage 3 QC: a report whose fact 2 has no source.ref or no seen date records nothing."""
+    project, hr = cli_project(base, "report-fault-project")
+    worker = hr.hire("machinist")
+    good = {"claim": "The build host is hw1.", "source": {"ref": "README.md"}}
+    for fault, why in (({"claim": "B.", "source": {"locator": "line 4"}}, "a fact 2 with no source.ref"),
+                       ({"claim": "B.", "source": {"ref": ""}}, "a fact 2 with an empty source.ref"),
+                       ({"claim": "B.", "source": {"ref": "README.md"}, "seen": ""}, "a fact 2 with no seen date"),
+                       ({"claim": "B.", "source": {"ref": "README.md"}, "seen": None}, "a fact 2 with a null seen")):
+        refused_report(project, hr, worker, [good, fault, good], why, "fact 2")
+
+
+def report_type_test(base: Path) -> None:
+    """Stage 3 QC: a fact that is not an object, or facts that are not a list, exit 1 with no traceback."""
+    project, hr = cli_project(base, "report-type-project")
+    worker = hr.hire("machinist")
+    good = {"claim": "The build host is hw1.", "source": {"ref": "README.md"}}
+    for fault in ("The tests run with python3.", 7, [good]):
+        refused_report(project, hr, worker, [good, fault], f"the fact 2 {fault!r}, not an object",
+                       "fact 2 of the report was refused")
+    for facts in ("The tests run with python3.", good, 5):
+        refused_report(project, hr, worker, facts, f"the facts {facts!r}, not a list", "facts must be a list")
+
+
+def log_file(path: Path) -> Path:
+    """Return the log file of a personnel file, by the name that hr/SKILL.md gives: <ROLE>-<Name>.log.jsonl."""
+    return path.with_suffix(".log.jsonl")
+
+
+def log_lines(path: Path) -> list[dict]:
+    """Return the JSON object of each line of the log file of a personnel file."""
+    return [json.loads(line) for line in log_file(path).read_text().splitlines() if line.strip()]
+
+
+def old_form(path: Path, dids: list[str]) -> list[dict]:
+    """Add a performance log block of the old form, with one task for each did, to a personnel file. Return the tasks."""
+    tasks = [{"recorded_timestamp": f"2026-12-01T00:00:0{n}+00:00", "period": None, "metrics": {},
+              "tokens": {"input": n, "cache_write": 0, "cache_read": 0, "output": n, "model": "m", "wall_s": n},
+              "did": did, "learned": "", "blockers": ""} for n, did in enumerate(dids, 1)]
+    path.write_text(path.read_text().rstrip() + "\n\n## Performance log\n\n"
+                    "One JSON object for each task. HR writes it from the task's report.\n\n```jsonl\n"
+                    + "".join(json.dumps(task) + "\n" for task in tasks) + "```\n")
+    return tasks
+
+
+def log_file_test(base: Path) -> None:
+    """Stage 4: HR writes each task record to the log file of the worker, and reads a personnel file of the old form."""
+    hr = hr_for(base, "log-file-000000")
+    worker = hr.hire("machinist")
+    tokens = {"input": 1, "cache_write": 2, "cache_read": 3, "output": 4, "model": "m"}
+    dids = ["Built the parser of task one.", "Built the writer of task two."]
+    for did in dids:
+        hr.report(str(worker), json.dumps({"did": did, "learned": "", "blockers": "", "tokens": tokens}))
+    text = worker.read_text()
+    assert "```jsonl" not in text and not any(did in text for did in dids), \
+        f"after two reports, the personnel file holds a jsonl block or the did text of a task:\n{text}"
+    assert "- **Tokens:** input 2, cache_write 4, cache_read 6, output 8" in text.splitlines(), \
+        f"the header of the personnel file does not hold the tokens of both tasks:\n{text}"
+    assert Personnel.log_path(worker) == log_file(worker), \
+        f"Personnel.log_path gives {Personnel.log_path(worker)}, not {log_file(worker)}"
+    assert log_file(worker).is_file(), f"two reports write no log file {log_file(worker)}"
+    assert [line.get("did") for line in log_lines(worker)] == dids, \
+        f"the log file does not hold one JSON object with its did for each of the two tasks: " \
+        f"{log_file(worker).read_text()!r}"
+    person = Personnel.load(worker)
+    assert [task.get("did") for task in person.log] == dids, f"Personnel.load does not give the two tasks: {person.log}"
+    assert person.tokens == {"input": 2, "cache_write": 4, "cache_read": 6, "output": 8}, person.tokens
+
+    # A personnel file of the old form holds its log in a jsonl block.
+    old = hr.hire("machinist")
+    assert not log_file(old).exists(), f"a new hire with an empty log has a log file {log_file(old)}"
+    old_dids = ["Old task one.", "Old task two."]
+    old_form(old, old_dids)
+    assert [task.get("did") for task in Personnel.load(old).log] == old_dids, \
+        f"Personnel.load does not give the two tasks of a file of the old form: {Personnel.load(old).log}"
+    review = hr.review("machinist", None)
+    for path, form in ((worker, "a log file"), (old, "the old form")):
+        lines = [line for line in review if line.strip().startswith(f"tokens {path} ")]
+        assert len(lines) == 2, f"review does not print a tokens line for each task of a file with {form}: {lines}"
+    stopped = old.read_text()
+    hr.report(str(old), json.dumps({"did": "New task three.", "learned": "", "blockers": "", "tokens": tokens}))
+    assert [line.get("did") for line in log_lines(old)] == [*old_dids, "New task three."], \
+        f"a report to a file of the old form does not give a log file of three tasks: {log_file(old).read_text()!r}"
+    assert "```jsonl" not in old.read_text(), f"a report to a file of the old form keeps its jsonl block:\n" \
+                                              f"{old.read_text()}"
+    # A save that stops after the log file keeps the old block. The log file wins, and no task counts twice.
+    old.write_text(stopped)
+    count = len(Personnel.load(old).log)
+    assert count == 3, f"a file with a jsonl block and a log file of 3 tasks loads {count} tasks, not 3"
+
+    target = hr.fire(str(worker))
+    assert target.is_file() and log_file(target).is_file(), \
+        f"after fire, alumni/ does not hold the personnel file and the log file: {sorted(target.parent.iterdir())}"
+    assert [line.get("did") for line in log_lines(target)] == dids, "the log file in alumni/ lost a task"
+    assert not worker.exists() and not log_file(worker).exists(), \
+        f"after fire, personnel/ still holds a file of the worker: {sorted(worker.parent.iterdir())}"
+    assert not [path for path in hr.worker_files(alumni=True) if path.name.endswith(".jsonl")], \
+        f"worker_files gives a log file: {hr.worker_files(alumni=True)}"
+
+    # binc hr move-logs moves the log of each file of the old form, in personnel/ and in alumni/.
+    project, cli_hr = cli_project(base, "log-file-project")
+    staff, gone = cli_hr.hire("machinist"), cli_hr.hire("toolmaker")
+    staff_tasks = old_form(staff, ["Staff task one.", "Staff task two."])
+    gone_tasks = old_form(gone, ["Alumnus task one."])
+    alumnus = cli_hr.state / "alumni" / gone.name
+    alumnus.parent.mkdir(parents=True, exist_ok=True)
+    alumnus.write_text(gone.read_text())
+    gone.unlink()
+    before = {path: Personnel.load(path) for path in (staff, alumnus)}
+    out = run_binc(project, "move-logs")
+    assert out.returncode == 0, f"binc hr move-logs exits {out.returncode}: {out.stderr.strip()[-300:]}"
+    lines = out.stdout.splitlines()
+    assert lines[-1:] == ["moved the logs of 2 files"], \
+        f"the last line of binc hr move-logs is not 'moved the logs of 2 files': {out.stdout!r}"
+    assert sorted(Path(line).resolve() for line in lines[:-1]) == sorted([staff.resolve(), alumnus.resolve()]), \
+        f"binc hr move-logs does not print the path of the file in personnel/ and in alumni/: {out.stdout!r}"
+    for path, tasks in ((staff, staff_tasks), (alumnus, gone_tasks)):
+        assert log_file(path).is_file() and log_lines(path) == tasks, \
+            f"binc hr move-logs does not write the tasks of {path.name} to its log file"
+        assert "```jsonl" not in path.read_text(), f"binc hr move-logs leaves the jsonl block in {path}"
+        assert Personnel.load(path) == before[path], f"binc hr move-logs changed the header, notes, or log of {path}"
+    out = run_binc(project, "move-logs")
+    assert (out.returncode, out.stdout.splitlines()) == (0, ["moved the logs of 0 files"]), \
+        f"a second binc hr move-logs is not exit 0 with only 'moved the logs of 0 files': {out.returncode} " \
+        f"{out.stdout!r} {out.stderr.strip()[-300:]!r}"
+
+
+def report_chars_test(base: Path) -> None:
+    """Stage 4: binc hr report refuses a did, a learned, or a blockers text longer than REPORT_CHARS."""
+    limit = vars(script_module).get("REPORT_CHARS")
+    assert isinstance(limit, int), "hr.py has no int REPORT_CHARS"
+    project, hr = cli_project(base, "report-chars-project")
+    worker = hr.hire("machinist")
+    for key in ("learned", "did", "blockers"):
+        report = {"did": "d", "learned": "", "blockers": "", key: "x" * (limit + 1)}
+        out = run_binc(project, "report", str(worker), json.dumps(report))
+        assert out.returncode == 1 and key in out.stderr and str(limit) in out.stderr \
+            and "Traceback" not in out.stderr, \
+            f"a report whose {key} has {limit + 1} characters exits {out.returncode} with no message that names " \
+            f"{key} and the limit {limit}, or with a traceback: {out.stderr.strip()[-300:]!r}"
+        assert not log_file(worker).exists() and Personnel.load(worker).log == [], \
+            f"a report whose {key} has {limit + 1} characters records a task"
+    out = run_binc(project, "report", str(worker),
+                   json.dumps({"did": "d", "learned": "y" * limit, "blockers": ""}))
+    assert out.returncode == 0, \
+        f"a report whose learned has {limit} characters exits {out.returncode}: {out.stderr.strip()[-300:]}"
+    log = Personnel.load(worker).log
+    assert [task.get("learned") for task in log] == ["y" * limit], \
+        f"a report whose learned has {limit} characters does not record one task with the whole text: {log}"
+
+
+def state_files(state: Path) -> dict[str, bytes]:
+    """Return the bytes of each file of a state folder, by its path in the folder."""
+    return {str(path.relative_to(state)): path.read_bytes() for path in sorted(state.rglob("*")) if path.is_file()}
+
+
+def changed_files(before: dict[str, bytes], after: dict[str, bytes]) -> list[str]:
+    return sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+
+
+def lesson_bullets(path: Path) -> list[str]:
+    return [line for line in path.read_text().splitlines() if line.startswith("- ")] if path.is_file() else []
+
+
+def bullet_text(bullet: str) -> str:
+    """Return the text of a bullet of a lessons file, without its "(last supported ...)" tail."""
+    return re.sub(r" \(last supported [^()]*\)$", "", bullet[2:])
+
+
+def lesson_texts(path: Path) -> list[str]:
+    return [bullet_text(bullet) for bullet in lesson_bullets(path)]
+
+
+def dropped_path(hr: Hr, role: str) -> Path:
+    """Return the file of the dropped lessons of role: _dropped-<ROLE>.md, next to its lessons file."""
+    return hr.lessons_path(role).parent / f"_dropped-{role.upper()}.md"
+
+
+def refused_drop(project: Path, hr: Hr, numbers: list[str], why: str) -> None:
+    """Check that `binc hr drop-lesson inspector <numbers>` exits 1 with no traceback, and changes no file."""
+    before = state_files(hr.state)
+    out = run_binc(project, "drop-lesson", "inspector", *numbers, timeout_s=CLI_TIMEOUT_S)
+    assert out.returncode == 1 and "Traceback" not in out.stderr, \
+        f"drop-lesson with {why} exits {out.returncode}, not 1 with no traceback: {out.stderr.strip()[-300:]!r}"
+    changed = changed_files(before, state_files(hr.state))
+    assert not changed, f"drop-lesson with {why} changed the files {changed}"
+
+
+# The lessons of the drop-lesson case. The first two are near-duplicates.
+NEAR_DUPLICATE = "With no edits, skip `binc qc metrics`."
+DROPPED = "Skip `binc qc metrics` when the crew has no edits."
+FOUR_JOBS = "Run the build with 4 jobs."
+KEPT = ("Compare the task file with the part diff.", "Name each caller of a changed function.")
+
+
+def drop_lesson_test(base: Path) -> None:
+    """T6: binc hr drop-lesson drops lessons for good, with their near-duplicates. The other lessons stay."""
+    project, hr = cli_project(base, "drop-lesson-project")
+    reviewer = hr.hire("inspector")
+    for learned in (NEAR_DUPLICATE, KEPT[0], DROPPED, FOUR_JOBS, KEPT[1]):
+        hr.report(str(reviewer), json.dumps({"did": "d", "learned": learned, "blockers": ""}))
+    hr.rebuild_lessons("inspector")
+    lessons = hr.lessons_path("inspector")
+    bullets = lesson_bullets(lessons)
+    texts = lesson_texts(lessons)
+    assert texts == [KEPT[1], FOUR_JOBS, DROPPED, KEPT[0]], f"the fixture does not give 4 lessons: {bullets}"
+
+    refused_drop(project, hr, ["0"], "the number 0")
+    refused_drop(project, hr, ["5"], "the number 5 of 4 bullets")
+    refused_drop(project, hr, ["3", "5"], "a bullet number and the number 5 of 4 bullets")
+
+    numbers = [str(texts.index(DROPPED) + 1), str(texts.index(FOUR_JOBS) + 1)]
+    out = run_binc(project, "drop-lesson", "inspector", *numbers, timeout_s=CLI_TIMEOUT_S)
+    assert out.returncode == 0,f"drop-lesson inspector {' '.join(numbers)} exits {out.returncode}: " \
+                                f"{out.stderr.strip()[-300:]}"
+    assert "dropped 2 lessons of inspector" in out.stdout.splitlines(), \
+        f"drop-lesson of 2 bullets does not print 'dropped 2 lessons of inspector': {out.stdout!r}"
+    kept = [bullet for bullet in bullets if bullet_text(bullet) in KEPT]
+    assert lesson_bullets(lessons) == kept, \
+        f"after drop-lesson, the lessons file does not hold only the 2 other bullets, unchanged: " \
+        f"{lesson_bullets(lessons)}"
+    dropped = dropped_path(hr, "inspector")
+    assert dropped.is_file() and {f"- {DROPPED}", f"- {FOUR_JOBS}"} <= set(lesson_bullets(dropped)), \
+        f"{dropped.name} does not hold a bullet with the text of each dropped lesson, with no tail: " \
+        f"{dropped.read_text() if dropped.is_file() else 'no file'!r}"
+    refused_drop(project, hr, ["3"], "the number 3 of 2 bullets")
+
+    # Later reports give each dropped text again, a near-duplicate of one, and a lesson with other numbers.
+    # The Client adds a dropped text to the file by hand.
+    by_hand = "Keep each fixture under one second."
+    other_numbers = "Run the build with 8 jobs."
+    for learned in (DROPPED, FOUR_JOBS, "Skip `binc qc metrics` if a crew has no edits.", other_numbers, by_hand):
+        hr.report(str(reviewer), json.dumps({"did": "d", "learned": learned, "blockers": ""}))
+    dropped.write_text(dropped.read_text() + f"- {by_hand}\n")
+    hr.review("inspector", None)
+    texts = lesson_texts(lessons)
+    assert sorted(texts) == sorted([other_numbers, *KEPT]), \
+        f"after later reports and a review, the lessons are not the 2 kept lessons and the lesson with other " \
+        f"numbers: a dropped text, a near-duplicate of one, or a text that the Client added came back: " \
+        f"{lesson_bullets(lessons)}"
+
+
+def no_lessons_drop_test(base: Path) -> None:
+    """T6: drop-lesson for a role with no lessons file, or for an unknown role, exits 1 and writes no file.
+
+    The message names the role.
+    """
+    project, hr = cli_project(base, "no-lessons-project")
+    hr.hire("toolmaker")
+    for role, what in (("toolmaker", "a role with no lessons"), ("no-such-role", "an unknown role")):
+        before = state_files(hr.state)
+        out = run_binc(project, "drop-lesson", role, "1", timeout_s=CLI_TIMEOUT_S)
+        assert out.returncode == 1 and role in out.stderr and "Traceback" not in out.stderr, \
+            f"drop-lesson 1 for {what} exits {out.returncode}, not 1 with a message that names {role} and no " \
+            f"traceback: {out.stderr.strip()[-300:]!r}"
+        changed = changed_files(before, state_files(hr.state))
+        assert not changed, f"drop-lesson 1 for {what} changed the files {changed}"
+
+
+# The periods of the compaction cases, oldest first. p1 ended more than 3 periods before p5 ends.
+# No record is in p2. It stays whole in both cases, because it is one of the last 4 ended periods.
+OLD_PERIOD = "p1"
+LATER_PERIODS = ("p3", "p4", "p5")
+COMPACTED_LINE = re.compile(r"compacted (\d+) records of (\d+) workers")
+
+
+def task_record(number: int, period: str | None, model: str, metrics: dict | None = None,
+                learned: str = "") -> dict:
+    """Return a task record as binc hr report writes it. Each number gives other tokens and a later time."""
+    return {"recorded_timestamp": f"2026-11-01T00:{number:02d}:00+00:00", "period": period,
+            "metrics": metrics or {}, "tokens": usage((number, 2 * number, 3 * number, 4 * number), model, 10 * number),
+            "did": f"Did task {number}.", "learned": learned, "blockers": f"Blocker of task {number}.",
+            "agent_id": f"agent-{number}"}
+
+
+def compaction_project(base: Path, name: str, open_period: str) -> tuple[Path, Hr, dict[Path, list[dict]]]:
+    """Make a project with 4 workers and their log files, and open_period open after the ended periods before it.
+
+    Return the project, its Hr, and the records of each log file. One worker is an alumnus, and one has
+    records of the later periods only.
+    """
+    project, hr = cli_project(base, name)
+    machinist, inspector, alumnus, recent = (hr.hire(role) for role in ("machinist", "inspector", "toolmaker",
+                                                                         "machinist"))
+    alumnus = hr.fire(str(alumnus))
+    logs = {
+        machinist: [task_record(1, "p1", "sonnet", {"green_first_try": [1, 1]}),
+                    task_record(2, "p1", "opus", {"green_first_try": [0, 1]}),
+                    task_record(3, "p1", "sonnet", learned="A lesson of p1."),
+                    task_record(4, None, "sonnet", learned="A lesson of no period."),
+                    task_record(5, "p3", "sonnet", {"green_first_try": [1, 1]}, "A lesson of p3."),
+                    task_record(6, "p4", "opus"), task_record(7, "p5", "sonnet")],
+        inspector: [task_record(11, "p1", "sonnet", {"edit_taken": [2, 3]}),
+                    task_record(12, "p1", "sonnet", {"edit_taken": [1, 1], "escaped": [1, 1]}),
+                    task_record(13, "p3", "haiku", {"edit_taken": [0, 2]})],
+        alumnus: [task_record(21, "p1", "opus", learned="A lesson of the alumnus."), task_record(22, "p4", "opus")],
+        recent: [task_record(31, "p4", "sonnet"), task_record(32, "p5", "sonnet")],
+    }
+    if open_period == "p6":
+        logs[machinist].append(task_record(8, "p6", "sonnet"))
+    for path, records in logs.items():
+        Personnel.log_path(path).write_text("".join(json.dumps(entry) + "\n" for entry in records))
+    periods = ["p1", "p2", "p3", "p4", "p5", "p6"]
+    (hr.state / "period.json").write_text(json.dumps(
+        {"name": open_period, "start_timestamp": "2026-11-02T00:00:00+00:00", "end_timestamp": None,
+         "ended": periods[:periods.index(open_period)]}, indent=2) + "\n")
+    return project, hr, logs
+
+
+def compaction_measures(hr: Hr) -> dict:
+    """Return what a compaction must not change.
+
+    These are the lines of binc finance cost for each period and for all, and the token sums of the review lines
+    by period and personnel file. They are also the roster lines, with the task count of each worker, and the
+    KPI verdict lines of a review of the open period.
+    """
+    sys.path.insert(0, str(PLUGIN_DIR / "skills" / "finance" / "scripts"))
+    import finance  # noqa: E402  # the finance module imports this one, so it loads only when a case needs it
+    periods = ["p1", "p3", "p4", "p5"]
+    staff = finance.Finance(finance.FinanceParams(state=hr.state))
+    measures: dict = {"cost of all": staff.cost(periods), "roster lines": hr.roster(),
+                      "verdict lines of the open period": verdicts(hr.review_all(None))}
+    for period in periods:
+        measures[f"cost of {period}"] = staff.cost([period])
+        sums: dict[str, dict[str, int]] = {}
+        for line in hr.review_all(period):
+            found = re.match(r"\s*tokens (\S+) ", line)
+            if found:
+                total = sums.setdefault(found.group(1), {})
+                for key, value in re.findall(r"\b(input|cache_write|cache_read|output|wall_s) (\d+)", line):
+                    total[key] = total.get(key, 0) + int(value)
+        measures[f"review tokens of {period}"] = sums
+    return measures
+
+
+def verdicts(lines: list[str]) -> list[str]:
+    """Return the KPI verdict lines of review lines: each line that is not a tokens line."""
+    return [line for line in lines if not line.startswith("  tokens ")]
+
+
+def check_summary_not_task(hr: Hr, where: str) -> None:
+    """Check that the KPI judge takes no summary record as a task: a review of OLD_PERIOD judges 0 tasks."""
+    lines = verdicts(hr.review_all(OLD_PERIOD))
+    judged = [line for line in lines if not re.fullmatch(r"NOT JUDGED \S+ \S+: 0 of \d+ tasks", line)]
+    assert lines and not judged, \
+        f"{where}: a review of {OLD_PERIOD} takes a summary record as a task for a KPI: {judged or 'no verdict line'}"
+
+
+def summed_tokens(entries: list[dict]) -> dict[str, dict[str, int]]:
+    """Return the tokens and the wall_s of the entries, summed for each model."""
+    out: dict[str, dict[str, int]] = {}
+    for tokens in entries:
+        total = out.setdefault(tokens.get("model"), {})
+        for key in (*TOKEN_KEYS, "wall_s"):
+            total[key] = total.get(key, 0) + tokens.get(key, 0)
+    return out
+
+
+def check_compacted(logs: dict[Path, list[dict]], where: str) -> None:
+    """Check that each worker's records of OLD_PERIOD are one summary record, and that each other record stays whole."""
+    for path, before in logs.items():
+        after = log_lines(path)
+        kept = [entry for entry in before if entry.get("period") != OLD_PERIOD]
+        assert [entry for entry in after if entry.get("period") != OLD_PERIOD] == kept, \
+            f"{where}: the records of {path.name} of the periods {', '.join(LATER_PERIODS)}, of the open period, " \
+            f"or of no period did not stay whole: {after}"
+        old = [entry for entry in before if entry.get("period") == OLD_PERIOD]
+        summaries = [entry for entry in after if entry.get("period") == OLD_PERIOD]
+        if not old:
+            continue
+        assert len(summaries) == 1, f"{where}: {path.name} has {len(summaries)} records of {OLD_PERIOD}, not one " \
+                                    f"summary: {summaries}"
+        summary = summaries[0]
+        metrics: dict[str, list[int]] = {}
+        for entry in old:
+            for metric, (hits, total) in entry["metrics"].items():
+                sums = metrics.setdefault(metric, [0, 0])
+                sums[0], sums[1] = sums[0] + hits, sums[1] + total
+        tokens = summary.get("tokens")
+        models = [entry.get("model") for entry in tokens] if isinstance(tokens, list) else None
+        assert summary.get("summary") is True and summary.get("tasks") == len(old) \
+            and summary.get("metrics") == metrics \
+            and summary.get("recorded_timestamp") == old[-1]["recorded_timestamp"], \
+            f"{where}: the record of {OLD_PERIOD} of {path.name} is not a summary with tasks {len(old)}, the metrics " \
+            f"{metrics}, and the last recorded_timestamp: {summary}"
+        assert models is not None and len(models) == len(set(models)) \
+            and summed_tokens(tokens) == summed_tokens([entry["tokens"] for entry in old]), \
+            f"{where}: the tokens of the summary of {path.name} are not one entry for each model with the tokens " \
+            f"and the wall_s of its {len(old)} records summed: {tokens}"
+        text = [key for key in ("did", "learned", "blockers", "facts") if key in summary]
+        assert not text, f"{where}: the summary of {path.name} keeps the keys {text}"
+
+
+def compacted_line(out: subprocess.CompletedProcess, what: str) -> tuple[int, int]:
+    """Return the numbers of the 'compacted <records> records of <workers> workers' line of a run."""
+    assert out.returncode == 0, f"{what} exits {out.returncode}: {out.stderr.strip()[-300:]}"
+    lines = [COMPACTED_LINE.fullmatch(line) for line in out.stdout.splitlines()]
+    found = [line for line in lines if line]
+    assert len(found) == 1, f"{what} does not print one line 'compacted <records> records of <workers> workers': " \
+                            f"{out.stdout!r}"
+    return int(found[0].group(1)), int(found[0].group(2))
+
+
+def old_records(logs: dict[Path, list[dict]]) -> int:
+    """Return the count of the records of OLD_PERIOD."""
+    return sum(entry.get("period") == OLD_PERIOD for records in logs.values() for entry in records)
+
+
+def compact_period_end_test(base: Path) -> None:
+    """T7: binc hr period end compacts the records of each period that ended more than 3 periods before.
+
+    The measures of compaction_measures stay the same, and the KPI judge takes no summary as a task.
+    """
+    project, hr, logs = compaction_project(base, "compact-end-project", "p5")
+    before = compaction_measures(hr)
+    out = run_binc(project, "period", "end", timeout_s=CLI_TIMEOUT_S)
+    records, workers = compacted_line(out, "binc hr period end")
+    assert (records, workers) == (old_records(logs), 3), \
+        f"binc hr period end prints 'compacted {records} records of {workers} workers', not the " \
+        f"{old_records(logs)} records of {OLD_PERIOD} of 3 workers"
+    check_compacted(logs, "binc hr period end")
+    after = compaction_measures(hr)
+    for key, value in before.items():
+        assert after[key] == value, f"binc hr period end changed the {key}: {value} before, {after[key]} after"
+    check_summary_not_task(hr, "binc hr period end")
+
+
+def compact_logs_test(base: Path) -> None:
+    """T7: binc hr compact-logs compacts now, --dry-run changes no file, and a second run changes nothing.
+
+    The measures of compaction_measures stay the same, and the KPI judge takes no summary as a task.
+    """
+    project, hr, logs = compaction_project(base, "compact-logs-project", "p6")
+    before = compaction_measures(hr)
+    files = state_files(hr.state)
+    dry = compacted_line(run_binc(project, "compact-logs", "--dry-run", timeout_s=CLI_TIMEOUT_S),
+                         "binc hr compact-logs --dry-run")
+    changed = changed_files(files, state_files(hr.state))
+    assert not changed, f"binc hr compact-logs --dry-run changed the files {changed}"
+    real = compacted_line(run_binc(project, "compact-logs", timeout_s=CLI_TIMEOUT_S), "binc hr compact-logs")
+    assert real == (old_records(logs), 3), \
+        f"binc hr compact-logs prints 'compacted {real[0]} records of {real[1]} workers', not the " \
+        f"{old_records(logs)} records of {OLD_PERIOD} of 3 workers"
+    assert dry == real, f"compact-logs --dry-run prints {dry}, and compact-logs prints {real}"
+    check_compacted(logs, "binc hr compact-logs")
+    after = compaction_measures(hr)
+    for key, value in before.items():
+        assert after[key] == value, f"binc hr compact-logs changed the {key}: {value} before, {after[key]} after"
+    check_summary_not_task(hr, "binc hr compact-logs")
+    files = state_files(hr.state)
+    again = compacted_line(run_binc(project, "compact-logs", timeout_s=CLI_TIMEOUT_S),
+                           "a second binc hr compact-logs")
+    assert again == (0, 0), f"a second binc hr compact-logs prints 'compacted {again[0]} records of {again[1]} " \
+                            f"workers', not 0 records of 0 workers"
+    changed = changed_files(files, state_files(hr.state))
+    assert not changed, f"a second binc hr compact-logs changed the files {changed}"
+
+
+def compact_no_period_test(base: Path) -> None:
+    """T7: binc hr compact-logs with no period.json prints 0 records of 0 workers, and creates or changes no file.
+
+    The one worker has records of no period.
+    """
+    project, hr = cli_project(base, "compact-no-period-project")
+    worker = hr.hire("machinist")
+    Personnel.log_path(worker).write_text("".join(
+        json.dumps(task_record(number, None, "sonnet", {"green_first_try": [1, 1]})) + "\n" for number in (1, 2)))
+    assert not (hr.state / "period.json").exists(), "the fixture has a period.json"
+    files = state_files(hr.state)
+    out = run_binc(project, "compact-logs", timeout_s=CLI_TIMEOUT_S)
+    assert (out.returncode, out.stdout.splitlines()) == (0, ["compacted 0 records of 0 workers"]), \
+        f"binc hr compact-logs with no period.json is not exit 0 with only 'compacted 0 records of 0 workers': " \
+        f"{out.returncode} {out.stdout!r} {out.stderr.strip()[-300:]!r}"
+    changed = changed_files(files, state_files(hr.state))
+    assert not changed, f"binc hr compact-logs with no period.json created or changed the files {changed}"
 
 
 def bind_space_test(base: Path) -> None:
@@ -395,6 +920,124 @@ def restart_cli_test(base: Path) -> None:
     assert again.stdout.splitlines() == ["restart 1 of 2 for stage-1"], f"after --reset: {again.stdout!r}"
 
 
+def watch_word(count: int) -> str:
+    """Return the first word of the watch line of a worker's strike number count in a period."""
+    return "STRIKE" if count < STRIKE_LIMIT else "RESET"
+
+
+def strike_limit_case() -> None:
+    # Stage 2: strikes under STRIKE_LIMIT print STRIKE, and each later one RESET. A weakened test stays a BREACH
+    # and counts no strike. A WorkerReset line clears only its worker, and a PeriodEnd line clears each worker.
+    watcher = Watcher()
+    fail = {"event": "PostToolUseFailure", "worker": "W", "command": "make"}
+
+    def fails(count: int) -> list[str]:
+        return [line for _ in range(count) for line in watcher.feed(fail)]
+
+    printed = [watcher.feed(fail) for _ in range(3)]
+    assert printed == [[], [], ["STRIKE W repeat-fail make"]], f"the first three failures of make print {printed}"
+    assert watcher.feed({"event": "PostToolUseFailure", "command": "make"}) == [], "a failure with no worker prints"
+    printed = watcher.feed({"event": "PostToolUse", "worker": "W", "paths": ["/t"], "tests": ["/t"]})
+    assert printed == ["BREACH W tests /t"], f"a weakened test of W prints {printed}"
+    for count in range(2, STRIKE_LIMIT + 2):
+        printed = fails(3)
+        assert printed == [f"{watch_word(count)} W repeat-fail make"], \
+            f"failures {3 * count - 2} to {3 * count} of make print {printed}, so strike {count} of W, " \
+            f"after a BREACH tests line that counts no strike, is not a {watch_word(count)} line"
+    other = {"event": "PostToolUse", "worker": "V", "paths": ["/x"], "outside": ["/x"]}
+    printed = watcher.feed(other)
+    assert printed == ["STRIKE V scope /x"], f"an edit of V outside its scope prints {printed}"
+    for count in range(2, STRIKE_LIMIT):
+        assert watcher.feed(other) == ["STRIKE V scope /x"], f"strike {count} of V is not a STRIKE line"
+    assert fails(2) == [], "two failures of make after a strike print a line"
+    printed = watcher.feed({"event": "WorkerReset", "worker": "W"})
+    assert printed == [], f"a WorkerReset line prints {printed}"
+    assert fails(1) == [], "after a WorkerReset line, one failure of make strikes: it kept the failures before"
+    printed = fails(2)
+    assert printed == ["STRIKE W repeat-fail make"], \
+        f"the third failure of make after a WorkerReset line prints {printed}, not a first STRIKE line"
+    printed = watcher.feed(other)
+    assert printed == ["RESET V scope /x"], f"a WorkerReset line of W cleared V: strike {STRIKE_LIMIT} of V prints " \
+                                            f"{printed}"
+    watcher.feed({"event": "PeriodEnd"})
+    printed = watcher.feed(other)
+    assert printed == ["STRIKE V scope /x"], f"the first strike of V after a PeriodEnd line prints {printed}"
+
+
+def unsafe_data_case() -> None:
+    # Stage 2: the first unsafe_data line of a worker in a period is a NOTICE, and no strike. Each later one is an
+    # unsafe strike. A WorkerReset or a PeriodEnd line gives the worker a NOTICE again.
+    watcher = Watcher()
+    record = {"event": "ScopeDenied", "worker": "W", "tool": "Bash", "unsafe_data": ["git clean"]}
+    printed = watcher.feed(record)
+    assert printed == ["NOTICE W unsafe-data git clean"], f"the first unsafe_data line of W prints {printed}"
+    for count in range(1, STRIKE_LIMIT + 1):
+        printed = watcher.feed(record)
+        assert printed == [f"{watch_word(count)} W unsafe git clean"], \
+            f"unsafe_data line {count + 1} of W prints {printed}, not strike {count}, a {watch_word(count)} line"
+    printed = watcher.feed({**record, "worker": "V"})
+    assert printed == ["NOTICE V unsafe-data git clean"], f"the first unsafe_data line of V prints {printed}"
+    assert watcher.feed({**record, "worker": None}) == [], "an unsafe_data line with no worker prints a line"
+    assert watcher.feed({"event": "WorkerReset", "worker": "W"}) == [], "a WorkerReset line prints a line"
+    printed = watcher.feed(record)
+    assert printed == ["NOTICE W unsafe-data git clean"], \
+        f"the first unsafe_data line of W after a WorkerReset line prints {printed}"
+    printed = watcher.feed(record)
+    assert printed == ["STRIKE W unsafe git clean"], \
+        f"the second unsafe_data line of W after a WorkerReset line prints {printed}"
+    watcher.feed({"event": "PeriodEnd"})
+    printed = watcher.feed(record)
+    assert printed == ["NOTICE W unsafe-data git clean"], \
+        f"the first unsafe_data line of W after a PeriodEnd line prints {printed}"
+
+
+def forgive_zero_case() -> None:
+    # Stage 2 QC: a StrikeForgiven line of a worker with no strike keeps its count at 0, not below 0.
+    watcher = Watcher()
+    assert watcher.feed({"event": "StrikeForgiven", "worker": "W"}) == [], "a StrikeForgiven line prints a line"
+    record = {"event": "PostToolUse", "worker": "W", "paths": ["/x"], "outside": ["/x"]}
+    printed = [line for _ in range(STRIKE_LIMIT) for line in watcher.feed(record)]
+    expected = ["STRIKE W scope /x"] * (STRIKE_LIMIT - 1) + ["RESET W scope /x"]
+    assert printed == expected, \
+        f"after a StrikeForgiven line of W with no strike, {STRIKE_LIMIT} strikes print {printed}, not {expected}"
+
+
+def reset_idle_case() -> None:
+    # Stage 2 QC: a WorkerReset line clears the count of the calls with no file change of its worker only.
+    watcher = Watcher()
+    idle = {"event": "PostToolUse", "tool": "Bash", "paths": [], "call": "c"}
+    for worker in ("W", "V"):
+        printed = [line for _ in range(39) for line in watcher.feed({**idle, "worker": worker})]
+        assert printed == [], f"39 equal calls of {worker} with no file change print {printed}"
+    watcher.feed({"event": "WorkerReset", "worker": "W"})
+    printed = watcher.feed({**idle, "worker": "W"})
+    assert printed == [], f"the first idle call of W after a WorkerReset line prints {printed}: the reset kept " \
+                          "the 39 calls before it"
+    printed = [line for _ in range(38) for line in watcher.feed({**idle, "worker": "W"})]
+    assert printed == [], f"idle calls 2 to 39 of W after a WorkerReset line print {printed}"
+    expected = ["STRIKE W stalled 40 tool calls with no file change in 20 minutes, 1 different"]
+    printed = watcher.feed({**idle, "worker": "W"})
+    assert printed == expected, f"idle call 40 of W after a WorkerReset line prints {printed}, not {expected}"
+    expected = ["STRIKE V stalled 40 tool calls with no file change in 20 minutes, 1 different"]
+    printed = watcher.feed({**idle, "worker": "V"})
+    assert printed == expected, f"a WorkerReset line of W cleared the idle calls of V: call 40 of V prints {printed}"
+
+
+def period_fail_case() -> None:
+    # Stage 2 QC: after a PeriodEnd line, the count of the repeated failures of a command starts again from 0.
+    watcher = Watcher()
+    fail = {"event": "PostToolUseFailure", "worker": "W", "command": "make"}
+    printed = [line for _ in range(2) for line in watcher.feed(fail)]
+    assert printed == [], f"two failures of make print {printed}"
+    watcher.feed({"event": "PeriodEnd"})
+    printed = [line for _ in range(2) for line in watcher.feed(fail)]
+    assert printed == [], f"after two failures, a PeriodEnd line, and two more failures of make, the watch " \
+                          f"prints {printed}: the PeriodEnd line kept the failures before it"
+    printed = watcher.feed(fail)
+    assert printed == ["STRIKE W repeat-fail make"], \
+        f"the third failure of make after a PeriodEnd line prints {printed}, not a first STRIKE line"
+
+
 def stall_lines(gap_s: int, calls: list[str]) -> dict[int, list[str]]:
     """Feed one tool call with no file change for each call, gap_s seconds apart.
 
@@ -466,10 +1109,12 @@ def architect_stall_case() -> None:
     printed = watcher.feed(fail)
     assert printed == ["STRIKE A repeat-fail make"], \
         f"the third failure of make in a row after a write is not one repeat-fail line: {printed}"
-    assert watcher.feed({"event": "PostToolUse", "paths": ["/x"], "outside": ["/x"], **architect}) \
-        == ["BREACH A scope /x"], "an Architect's edit outside its scope is not a BREACH"
-    assert watcher.feed({"event": "ScopeDenied", "tool": "Bash", "unsafe": ["git push"], **architect}) \
-        == ["BREACH A unsafe git push"], "an Architect's second strike, an unsafe command, is not a BREACH"
+    printed = watcher.feed({"event": "PostToolUse", "paths": ["/x"], "outside": ["/x"], **architect})
+    assert printed == [f"{watch_word(2)} A scope /x"], \
+        f"an Architect's edit outside its scope is not its second strike, a scope line: {printed}"
+    printed = watcher.feed({"event": "ScopeDenied", "tool": "Bash", "unsafe": ["git push"], **architect})
+    assert printed == [f"{watch_word(3)} A unsafe git push"], \
+        f"an Architect's third strike, an unsafe command, is not a {watch_word(3)} line: {printed}"
     assert watcher.feed({"event": "PostToolUse", "paths": ["/t"], "tests": ["/t"], **architect}) \
         == ["BREACH A tests /t"], "an Architect's deleted test is not a BREACH"
     # Step 8f: the Foreman and the Machinist still stall, at 40 and at 80.
@@ -515,9 +1160,9 @@ def escaped_test(base: Path) -> None:
     hr.report(str(judge), json.dumps({**task, "commit": "abc1234def"}))
     hr.report(str(other), json.dumps({**task, "commit": "9999999aaa"}))
     assert sorted(hr.escaped("abc1234", "off-by-one in the total")) == sorted([builder, judge])
-    entry = Personnel.parse(builder.read_text()).log[-1]
+    entry = Personnel.load(builder).log[-1]
     assert entry["metrics"]["escaped"] == [1, 1] and entry["escaped_reason"].startswith("off-by-one"), entry
-    assert Personnel.parse(other.read_text()).log[-1]["metrics"]["escaped"] == [0, 1], "another commit was charged"
+    assert Personnel.load(other).log[-1]["metrics"]["escaped"] == [0, 1], "another commit was charged"
 
 
 FOLD_OLD_A, FOLD_OLD_B, FOLD_OLD_D, FOLD_OTHER, FOLD_NEW = "1a" * 20, "2b" * 20, "5e" * 20, "3c" * 20, "4d" * 20
@@ -553,25 +1198,25 @@ def remap_test(base: Path) -> None:
     hr = Hr(HrParams(state=base / "remap-000000"))
     a, b, c, map_file = folded_workers(hr, hr.state)
     b = hr.fire(str(b))
-    untouched = c.read_text()
+    untouched = Personnel.load(c)
     with contextlib.redirect_stdout(io.StringIO()):
         hr.remap(map_file)
-    entry_a, entry_b = Personnel.parse(a.read_text()).log[-1], Personnel.parse(b.read_text()).log[-1]
+    entry_a, entry_b = Personnel.load(a).log[-1], Personnel.load(b).log[-1]
     assert (entry_a.get("commit"), entry_a.get("folded_from")) == (FOLD_NEW, [FOLD_OLD_A]), \
         f"the task of the full old hash is not commit <new hash>, folded_from [<recorded hash>]: {entry_a}"
     assert (entry_b.get("commit"), entry_b.get("folded_from")) == (FOLD_NEW, [FOLD_OLD_B[:7]]), \
         f"the task of the 7-character old hash in alumni is not remapped to the new hash: {entry_b}"
-    assert c.read_text() == untouched, "remap changed a task of another commit, or a commit of 6 characters"
-    remapped = {path: path.read_text() for path in (a, b)}
+    assert Personnel.load(c) == untouched, "remap changed a task of another commit, or a commit of 6 characters"
+    remapped = {path: Personnel.load(path) for path in (a, b)}
     with contextlib.redirect_stdout(io.StringIO()):
         hr.remap(map_file)
-    assert {path: path.read_text() for path in (a, b)} == remapped, "a second remap with the same map changed a file"
+    assert {path: Personnel.load(path) for path in (a, b)} == remapped, "a second remap with the same map changed a file"
     assert "folded_from" in exits(hr.report, str(c), json.dumps({"did": "d", "learned": "", "blockers": "",
                                                                  "folded_from": [FOLD_OLD_A]})), \
         "report accepts folded_from, which only HR writes"
     assert charged(hr, FOLD_NEW[:7]) == sorted([a, b]), \
         "escaped with the new hash does not charge each task of the folded commit"
-    assert all(e["metrics"]["escaped"] == [0, 1] for e in Personnel.parse(c.read_text()).log), \
+    assert all(e["metrics"]["escaped"] == [0, 1] for e in Personnel.load(c).log), \
         "escaped with the new hash charged a task of another commit"
 
     hr = Hr(HrParams(state=base / "remap-old-000000"))
@@ -579,7 +1224,7 @@ def remap_test(base: Path) -> None:
     with contextlib.redirect_stdout(io.StringIO()):
         hr.remap(map_file)
     assert charged(hr, FOLD_OLD_A) == [a], "escaped with old hash A does not charge only A"
-    assert Personnel.parse(b.read_text()).log[-1]["metrics"]["escaped"] == [0, 1], "old hash A charged the task of B"
+    assert Personnel.load(b).log[-1]["metrics"]["escaped"] == [0, 1], "old hash A charged the task of B"
     assert charged(hr, FOLD_OLD_B) == [b], \
         "escaped with the full old hash B does not find the task that recorded 7 characters of B"
 
@@ -706,7 +1351,7 @@ def swapped(**values: object) -> Iterator[None]:
 
 def worker_name(path: Path) -> str:
     """Return the name in the header of a personnel file."""
-    return Personnel.parse(path.read_text()).name
+    return Personnel.load(path).name
 
 
 def special_names() -> dict:
@@ -746,10 +1391,21 @@ def cli_project(base: Path, name: str) -> tuple[Path, Hr]:
     return project, Hr(HrParams(state=state_dir(project)))
 
 
-def run_binc(project: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
-    """Run `binc hr` in project, with the BINC_HOME of the self-test. stdin, when given, goes to its stdin."""
-    return subprocess.run([sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "hr", *args], cwd=project,
-                          input=stdin, capture_output=True, text=True)
+# The longest time that one `binc hr` run of the drop-lesson and compaction cases can take.
+CLI_TIMEOUT_S = 10
+
+
+def run_binc(project: Path, *args: str, stdin: str | None = None,
+             timeout_s: float | None = None) -> subprocess.CompletedProcess:
+    """Run `binc hr` in project, with the BINC_HOME of the self-test. stdin, when given, goes to its stdin.
+
+    A run that does not end in timeout_s seconds, when given, fails the case.
+    """
+    try:
+        return subprocess.run([sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "hr", *args], cwd=project,
+                              input=stdin, capture_output=True, text=True, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        raise AssertionError(f"binc hr {' '.join(args)} did not end in {timeout_s} s") from None
 
 
 def today() -> str:
@@ -914,7 +1570,7 @@ def roster_test(base: Path) -> None:
             hr.report(str(striker), json.dumps(report))
     except SystemExit:
         raise AssertionError(f"binc hr report refused the strikes key: {errors.getvalue().strip()}") from None
-    assert Personnel.parse(striker.read_text()).log[-1].get("strikes") == ["stalled"], "the log does not keep strikes"
+    assert Personnel.load(striker).log[-1].get("strikes") == ["stalled"], "the log does not keep strikes"
     hr.bind(str(idle), "binc:machinist", ["src/**"])
     out = run_binc(project, "roster")
     assert out.returncode == 0, f"binc hr roster exits {out.returncode}: {out.stderr.strip()}"
@@ -922,7 +1578,7 @@ def roster_test(base: Path) -> None:
 
     def line_of(path: Path) -> tuple[str, str]:
         """Return the worker's line and the department line above it."""
-        prefix = f"  {Personnel.parse(path.read_text()).role.upper()} {worker_name(path)} "
+        prefix = f"  {Personnel.load(path).role.upper()} {worker_name(path)} "
         found = [i for i, line in enumerate(lines) if line.startswith(prefix)]
         assert len(found) == 1, f"the roster has {len(found)} lines that start with {prefix!r}: {lines}"
         group = next(line for line in reversed(lines[:found[0]]) if line and not line.startswith(" "))
@@ -953,10 +1609,10 @@ def fire_reason_test(base: Path) -> None:
     gone, plain = hr.hire("inspector"), hr.hire("inspector")
     out = run_binc(project, "fire", str(gone), "--reason", "FAIL edit_taken")
     assert out.returncode == 0, f"binc hr fire --reason exits {out.returncode}: {out.stderr.strip()}"
-    status = Personnel.parse((hr.state / "alumni" / gone.name).read_text()).status
+    status = Personnel.load(hr.state / "alumni" / gone.name).status
     assert status == f"fired {today()}: FAIL edit_taken", f"the status of a fire with a reason is {status!r}"
     assert run_binc(project, "fire", str(plain)).returncode == 0
-    status = Personnel.parse((hr.state / "alumni" / plain.name).read_text()).status
+    status = Personnel.load(hr.state / "alumni" / plain.name).status
     assert status == f"fired {today()}", f"the status of a fire with no reason is {status!r}"
     out = run_binc(project, "roster", "--alumni")
     assert out.returncode == 0, f"binc hr roster --alumni exits {out.returncode}: {out.stderr.strip()}"
@@ -1048,7 +1704,7 @@ def restaff_test(base: Path) -> None:
     for path in (first, second, judge):
         alumnus = hr.state / "alumni" / path.name
         assert not path.exists() and alumnus.is_file(), f"restaff --yes did not move {path.name} to alumni/"
-        status = Personnel.parse(alumnus.read_text()).status
+        status = Personnel.load(alumnus).status
         assert status == f"fired {today()}: restaff", f"the status after restaff is {status!r}"
     assert chief.is_file(), "restaff --yes fired the Chief Engineer"
     assert lessons.is_file(), "restaff deleted the lessons file"
@@ -1092,7 +1748,7 @@ def directives_test(base: Path) -> None:
     lessons.parent.mkdir(parents=True, exist_ok=True)
     lessons.write_text("# Lessons\n\n" + "".join(f"- lesson {i}\n" for i in range(50)))
     rules = ["- Project rule: Run the unit tests first.", "- Project rule: Keep a commit small."]
-    notes = Personnel.parse(hr.hire("technician").read_text()).notes
+    notes = Personnel.load(hr.hire("technician")).notes
     assert len(notes) == STANDING_NOTES_LINES and notes[:3] == [*rules, "- lesson 0"], \
         f"2 directives and 50 lessons do not give 40 notes with the 2 project rules first: {notes[:3]}, {len(notes)}"
     assert hr.directives("technician") == rules, f"Hr.directives gives {hr.directives('technician')}"
@@ -1117,7 +1773,7 @@ def directive_command_test(base: Path) -> None:
     out = run_binc(project, "directive", "technician", texts[2])
     assert out.returncode == 0 and out.stdout.splitlines() == [str(rules_file), str(worker)], \
         f"a directive with a worker on staff does not print the file and the worker: {out.stdout!r}"
-    notes = Personnel.parse(worker.read_text()).notes
+    notes = Personnel.load(worker).notes
     assert notes[:4] == [*(f"- Project rule: {text}" for text in texts), "- lesson 0"] \
         and len(notes) == STANDING_NOTES_LINES, \
         f"the worker on staff does not have the 3 project rules as its first notes, of 40: {notes[:4]}, {len(notes)}"
@@ -1135,35 +1791,189 @@ def directive_command_test(base: Path) -> None:
 def correction_test(base: Path) -> None:
     """Step 4g: binc hr correction prints the numbered correction of a STRIKE.
 
-    It refuses a worker with no strike, and a worker with a BREACH.
+    It refuses a worker with no strike, and a worker with a RESET. A first
+    unsafe_data line, a NOTICE, gets the unsafe-data correction at strike 0.
     """
-    assert CORRECTIONS == {
-        "repeat-fail": "Find the cause of the failure before you run the command again.",
-        "stalled": "Change a file that your task names, or report what blocks you.",
-        "unsafe": "Do not run the command again. The guard reads the whole command, heredoc text included. "
-                  "Write each file with the Edit or the Write tool. Report what you need as a blocker.",
-    }, f"CORRECTIONS is not the text of each kind: {CORRECTIONS}"
-    assert STRIKE_LIMIT == 2, f"STRIKE_LIMIT is {STRIKE_LIMIT}, not 2"
     project, hr = cli_project(base, "correction-project")
     hr = Hr(HrParams(state=hr.state, session="s1"))
-    worker, clean = hr.hire("machinist"), hr.hire("machinist")
+    worker, clean, noticed = hr.hire("machinist"), hr.hire("machinist"), hr.hire("machinist")
     fail = {"event": "PostToolUseFailure", "worker": str(worker), "command": "make test"}
     for _ in range(3):
         append_ledger(hr.state, "s1", fail)
     lines = hr.correction(str(worker), "repeat-fail")
-    expected = ["CORRECTION", "strike: 1 of 2", "kind: repeat-fail",
-                "do: Find the cause of the failure before you run the command again.",
-                "next: Strike 2 in this period is a firing."]
-    assert lines == expected, f"the correction of a first repeat-fail is {lines}"
+    expected = ["CORRECTION", f"strike: 1 of {STRIKE_LIMIT}", "kind: repeat-fail",
+                f"do: {CORRECTIONS['repeat-fail']}"]
+    assert lines[:4] == expected and len(lines) == 5 and lines[4].startswith("next: ") \
+        and "is a reset" in lines[4], f"the correction of a first repeat-fail is {lines}"
     out = run_binc(project, "correction", str(worker), "repeat-fail")
-    assert out.returncode == 0 and out.stdout.splitlines() == expected, \
+    assert out.returncode == 0 and out.stdout.splitlines() == lines, \
         f"binc hr correction: exit {out.returncode}, stdout {out.stdout!r}, stderr {out.stderr.strip()!r}"
     message = exits(hr.correction, str(clean), "repeat-fail")
     assert f"the watch shows no strike for {clean}" in message, f"a worker with no strike gives {message!r}"
-    for _ in range(3):
+    for _ in range(3 * (STRIKE_LIMIT - 1)):
         append_ledger(hr.state, "s1", fail)
     message = exits(hr.correction, str(worker), "repeat-fail")
-    assert f"{worker} has a BREACH. Fire it." in message, f"a worker with a BREACH gives {message!r}"
+    assert f"{worker} has a RESET. Reset it." in message, f"a worker with a RESET gives {message!r}"
+    assert "unsafe-data" in CORRECTIONS, f"CORRECTIONS has no kind unsafe-data: {list(CORRECTIONS)}"
+    append_ledger(hr.state, "s1", {"event": "ScopeDenied", "worker": str(noticed), "tool": "Bash",
+                                   "unsafe_data": ["git clean"]})
+    message = exits(hr.correction, str(noticed), "repeat-fail")
+    assert f"the watch shows no strike for {noticed}" in message, \
+        f"a repeat-fail correction of a worker with only a NOTICE gives {message!r}"
+    lines = hr.correction(str(noticed), "unsafe-data")
+    assert f"strike: 0 of {STRIKE_LIMIT}" in lines and f"do: {CORRECTIONS['unsafe-data']}" in lines, \
+        f"the unsafe-data correction of a worker with only a NOTICE is {lines}"
+
+
+def outside_line(worker: Path) -> dict:
+    """Return the ledger line of an edit of worker outside its scope, of the file /x."""
+    return {"event": "PostToolUse", "worker": str(worker), "tool": "Edit", "paths": ["/x"], "outside": ["/x"]}
+
+
+def watch_lines(project: Path, worker: Path) -> list[str]:
+    """Run `binc hr watch --once` in project, and return its lines that name worker."""
+    out = run_binc(project, "watch", "--once")
+    assert out.returncode == 0, f"binc hr watch --once exits {out.returncode}: {out.stderr.strip()}"
+    return [line for line in out.stdout.splitlines() if line.split()[1:2] == [str(worker)]]
+
+
+def forgive_test(base: Path) -> None:
+    """Stage 2: binc hr forgive takes one strike back, and the watch and Hr.correction count the same strikes."""
+    project, hr = cli_project(base, "forgive-project")
+    hr = Hr(HrParams(state=hr.state, session="s1"))
+    worker = hr.hire("machinist")
+    ledger = hr.state / "ledger" / "s1.jsonl"
+    append_ledger(hr.state, "s1", {"event": "PostToolUse", "worker": str(worker), "tool": "Edit", "paths": ["/s"]})
+    exits(hr.forgive, str(worker))
+    assert len(ledger.read_text().splitlines()) == 1, "a refused forgive of a worker with no strike wrote a line"
+    for _ in range(STRIKE_LIMIT - 1):
+        append_ledger(hr.state, "s1", outside_line(worker))
+    out = run_binc(project, "forgive", str(worker))
+    expected = f"strikes of {worker}: {STRIKE_LIMIT - 2} of {STRIKE_LIMIT}"
+    assert out.returncode == 0 and out.stdout.splitlines() == [expected], \
+        f"binc hr forgive after {STRIKE_LIMIT - 1} strikes is not exit 0 with {expected!r}: exit {out.returncode}, " \
+        f"stdout {out.stdout!r}, stderr {out.stderr.strip()!r}"
+    last = json.loads(ledger.read_text().splitlines()[-1])
+    assert {key: last.get(key) for key in ("event", "worker")} == {"event": "StrikeForgiven", "worker": str(worker)}, \
+        f"the last ledger line after a forgive is not the StrikeForgiven line of the worker: {last}"
+    append_ledger(hr.state, "s1", outside_line(worker))
+    lines = hr.correction(str(worker), "scope")
+    assert f"strike: {STRIKE_LIMIT - 1} of {STRIKE_LIMIT}" in lines, \
+        f"Hr.correction after a forgive and one more strike does not count {STRIKE_LIMIT - 1} strikes: {lines}"
+    append_ledger(hr.state, "s1", outside_line(worker))
+    printed = watch_lines(project, worker)
+    expected_lines = [f"STRIKE {worker} scope /x"] * STRIKE_LIMIT + [f"RESET {worker} scope /x"]
+    assert printed == expected_lines, \
+        f"after {STRIKE_LIMIT - 1} strikes, a forgive, and 2 strikes, the watch prints {printed}, not {expected_lines}"
+
+
+def reset_test(base: Path) -> None:
+    """Stage 2: binc hr reset saves the partial work to handoffs/reset/, drops the binding, and clears the strikes.
+
+    The worker keeps its personnel file. With no tree, reset writes no handoff.
+    """
+    repo = base / "reset-repo"
+    (repo / "src").mkdir(parents=True)
+    run = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q")
+    (repo / "src" / "a.py").write_text("x = 1\n")
+    (repo / "notes.md").write_text("n\n")
+    run("add", "-A")
+    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    (repo / "src" / "a.py").write_text("x = 2\n")
+    (repo / "notes.md").write_text("changed outside the scope\n")
+    hr = Hr(HrParams(state=state_dir(repo), session="s1"))
+    worker, other = hr.hire("machinist"), hr.hire("machinist")
+    for bound, paths, agent in ((worker, ["src/**"], "agent-r1"), (other, ["docs/**"], "agent-r2")):
+        hr.bind(str(bound), "binc:machinist", paths)
+        claim_binding(hr.state, agent, "binc:machinist")
+    for _ in range(STRIKE_LIMIT):
+        append_ledger(hr.state, "s1", outside_line(worker))
+    message = exits(hr.correction, str(worker), "scope")
+    assert "has a RESET" in message, f"the correction of a worker at strike {STRIKE_LIMIT} gives {message!r}"
+    out = run_binc(repo, "reset", str(worker), "--tree", str(repo))
+    handoff = hr.state / "handoffs" / "reset" / worker.name
+    assert out.returncode == 0 and [Path(line).resolve() for line in out.stdout.splitlines()] == [handoff.resolve()], \
+        f"binc hr reset --tree is not exit 0 with the one line {handoff}: exit {out.returncode}, " \
+        f"stdout {out.stdout!r}, stderr {out.stderr.strip()!r}"
+    text = handoff.read_text()
+    assert "+x = 2" in text and "src/a.py" in text, f"the reset handoff does not hold the diff of src/a.py: {text!r}"
+    assert "notes.md" not in text, "the reset handoff holds a file outside the binding"
+    assert worker.is_file(), f"binc hr reset moved the personnel file {worker}"
+    assert not (hr.state / "alumni" / worker.name).exists(), "binc hr reset wrote the worker to alumni/"
+    assert not (hr.state / "handoffs" / "fired" / worker.name).exists(), "binc hr reset wrote to handoffs/fired/"
+    assert not [b for b in load_bindings(hr.state) if b["worker"] == str(worker)], "the reset worker has a binding"
+    assert [b["worker"] for b in load_bindings(hr.state)] == [str(other)], \
+        f"binc hr reset changed the binding of another worker: {load_bindings(hr.state)}"
+    append_ledger(hr.state, "s1", outside_line(worker))
+    printed = watch_lines(repo, worker)
+    expected = [f"STRIKE {worker} scope /x"] * (STRIKE_LIMIT - 1) + [f"RESET {worker} scope /x"]
+    assert printed[:-1] == expected and printed[-1:] == [f"STRIKE {worker} scope /x"], \
+        f"the watch does not print one STRIKE line of the worker after its reset: {printed}"
+    with contextlib.redirect_stdout(io.StringIO()):
+        hr.reset(str(other), None)
+    assert not (hr.state / "handoffs" / "reset" / other.name).exists(), "a reset with no tree wrote a handoff"
+    assert not load_bindings(hr.state), f"a reset with no tree kept a binding: {load_bindings(hr.state)}"
+    records = [json.loads(line) for line in (hr.state / "ledger" / "s1.jsonl").read_text().splitlines()]
+    assert any(r.get("event") == "WorkerReset" and r.get("worker") == str(other) for r in records), \
+        "the ledger holds no WorkerReset line of a worker reset with no tree"
+
+
+def reset_missing_test(base: Path) -> None:
+    """Stage 2 QC: binc hr reset of a worker with no personnel file fails as binc hr bind does, and writes no line."""
+    project, hr = cli_project(base, "reset-missing-project")
+    hr = Hr(HrParams(state=hr.state, session="s1"))
+    append_ledger(hr.state, "s1", {"event": "PeriodStart", "period": "p"})
+    missing = str(hr.state / "personnel" / "execution" / "MACHINIST-Nobody.md")
+    bind = run_binc(project, "bind", missing, "binc:machinist", "--paths", "src/**")
+    reset = run_binc(project, "reset", missing)
+    assert bind.returncode == 1 and "no personnel file" in bind.stderr, \
+        f"binc hr bind of a worker with no file: exit {bind.returncode}, stderr {bind.stderr.strip()!r}"
+    assert (reset.returncode, reset.stderr, reset.stdout) == (bind.returncode, bind.stderr, ""), \
+        f"binc hr reset of a worker with no file is not exit {bind.returncode} with the bind error " \
+        f"{bind.stderr.strip()!r}: exit {reset.returncode}, stdout {reset.stdout!r}, stderr {reset.stderr.strip()!r}"
+    records = [json.loads(line) for line in (hr.state / "ledger" / "s1.jsonl").read_text().splitlines()]
+    assert not [r for r in records if r.get("event") == "WorkerReset"], \
+        f"a refused reset of a worker with no file wrote a WorkerReset line: {records}"
+
+
+def reset_unbound_tree_test(base: Path) -> None:
+    """Stage 2 QC: binc hr reset --tree of a worker with no binding prints one line, and goes on with the reset.
+
+    The line says that no handoff was saved. A reset with no tree prints nothing.
+    """
+    repo = base / "reset-unbound-repo"
+    (repo / "src").mkdir(parents=True)
+    run = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q")
+    (repo / "src" / "a.py").write_text("x = 1\n")
+    run("add", "-A")
+    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    (repo / "src" / "a.py").write_text("x = 2\n")
+    hr = Hr(HrParams(state=state_dir(repo), session="s1"))
+    worker, other = hr.hire("machinist"), hr.hire("machinist")
+    for _ in range(STRIKE_LIMIT - 1):
+        append_ledger(hr.state, "s1", outside_line(worker))
+    out = run_binc(repo, "reset", str(worker), "--tree", str(repo))
+    expected = [f"no binding: no handoff saved for {worker}"]
+    printed = out.stdout.splitlines() + out.stderr.splitlines()
+    assert out.returncode == 0 and printed == expected, \
+        f"binc hr reset --tree of a worker with no binding is not exit 0 with the one line {expected[0]!r}: " \
+        f"exit {out.returncode}, stdout {out.stdout!r}, stderr {out.stderr!r}"
+    assert not (hr.state / "handoffs" / "reset" / worker.name).exists(), \
+        "binc hr reset --tree of a worker with no binding wrote a handoff"
+    assert worker.is_file(), f"binc hr reset --tree of a worker with no binding moved {worker}"
+    records = [json.loads(line) for line in (hr.state / "ledger" / "s1.jsonl").read_text().splitlines()]
+    assert any(r.get("event") == "WorkerReset" and r.get("worker") == str(worker) for r in records), \
+        "binc hr reset --tree of a worker with no binding wrote no WorkerReset line: it did not go on with the reset"
+    append_ledger(hr.state, "s1", outside_line(worker))
+    lines = watch_lines(repo, worker)
+    assert lines[-1:] == [f"STRIKE {worker} scope /x"], \
+        f"after a reset --tree with no binding, the next strike of the worker is not a first STRIKE: {lines}"
+    out = run_binc(repo, "reset", str(other))
+    assert out.returncode == 0 and out.stdout == "" and out.stderr == "", \
+        f"binc hr reset with no tree of a worker with no binding prints: exit {out.returncode}, " \
+        f"stdout {out.stdout!r}, stderr {out.stderr!r}"
 
 
 def message_lines(kind: str, fields: dict) -> list[str]:
@@ -1258,9 +2068,11 @@ def correction_message_test(base: Path) -> None:
         append_ledger(hr.state, "s1", {"event": "PostToolUseFailure", "worker": str(worker), "command": "make"})
     lines = hr.correction(str(worker), "stalled")
     got = parsed("\n".join(lines) + "\n")
-    expected = ("CORRECTION", {"strike": "1 of 2", "kind": "stalled", "do": CORRECTIONS["stalled"],
-                               "next": "Strike 2 in this period is a firing."})
-    assert got == expected, f"the text of Hr.correction parses as {got}"
+    expected = ("CORRECTION", {"strike": f"1 of {STRIKE_LIMIT}", "kind": "stalled", "do": CORRECTIONS["stalled"]})
+    kind, fields = got
+    assert (kind, {key: value for key, value in fields.items() if key != "next"}) == expected \
+        and list(fields) == ["strike", "kind", "do", "next"] and "is a reset" in fields["next"], \
+        f"the text of Hr.correction parses as {got}"
 
 
 def message_cli_test(base: Path) -> None:

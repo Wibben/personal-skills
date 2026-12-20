@@ -47,6 +47,16 @@ def today() -> str:
     return date.today().isoformat()
 
 
+def check_fact(fact: dict) -> None:
+    """Raise ValueError for a fact with no source.ref, no seen date, or a claim of the wrong length."""
+    source = fact.get("source")
+    if not isinstance(source, dict) or not source.get("ref") or not fact.get("seen"):
+        raise ValueError("a fact needs source.ref and a seen date")
+    claim = fact.get("claim")
+    if not isinstance(claim, str) or not 0 < len(claim) <= CLAIM_CHARS:
+        raise ValueError(f"a claim has 1 to {CLAIM_CHARS} characters")
+
+
 @dataclass
 class ConsultParams:
     """Inputs of Consult.
@@ -112,11 +122,8 @@ class Consult:
 
     def add_fact(self, key: str, fact: dict, added_by: str, status: str) -> tuple[str, str]:
         """Add one fact, or refresh `seen` of a matching active claim. Return (ID, what happened)."""
-        source = fact.get("source") or {}
-        if not source.get("ref") or not fact.get("seen"):
-            raise ValueError("a fact needs source.ref and a seen date")
-        if len(fact.get("claim", "")) > CLAIM_CHARS or not fact.get("claim"):
-            raise ValueError(f"a claim has 1 to {CLAIM_CHARS} characters")
+        check_fact(fact)
+        source = fact["source"]
         folder, _, overlay = self.subject(key)
         target = overlay if fact.get("overlay") and overlay else folder
         facts = self.read_log(target)

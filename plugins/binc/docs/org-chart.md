@@ -78,9 +78,9 @@ Work items list tickets.
 ```mermaid
 flowchart LR
     hire[Hire or keep<br/>a Machinist] --> tools[Toolmaker:<br/>failing tests]
-    tools --> build[Build + Green<br/>HR watches]
+    tools --> build[Build<br/>HR watches]
     build --> commit([Cold read, then<br/>commit by mode])
-    commit --> shift[QC shift]
+    commit --> shift[QC shift<br/>with Green]
     shift --> green[Green again]
     green --> amend([Commit QC edits:<br/>by mode])
     amend --> ticket[Ticket update]
@@ -90,9 +90,11 @@ flowchart LR
 
 The Client picks the mode when execution starts:
 
-- **`staged`** (the default): each commit waits for the Client's approval.
-- **`independent`**: the Chief Engineer commits each stage after its QC
-  shift and second Green run, and starts the next stage. It never pushes.
+- **`staged`** (the default): the Chief Engineer builds one stage with
+  its QC shift, and then waits for the Client before the next stage.
+- **`independent`**: the Chief Engineer commits each stage when the
+  Machinist reports, amends the QC edits into that commit, and starts the
+  next stage. It never pushes.
   It pauses for the Client in the five cases of
   [Modes](../skills/execute/SKILL.md#modes).
 
@@ -125,6 +127,7 @@ stateDiagram-v2
     Reviewed --> Working: pass, keeps the role
     Reviewed --> Fired: fail
     Working --> Fired: BREACH
+    Working --> Working: third strike, reset
     Fired --> [*]: file to alumni/,<br/>lessons from passed periods kept
 ```
 
@@ -137,18 +140,9 @@ stateDiagram-v2
   its watch keep each bound worker inside its scope.
   [Watch](../skills/hr/SKILL.md#watch) and
   [Review](../skills/hr/SKILL.md#review) hold the rules and the limits.
-- HR watches the live roles
-  (Architect, Machinist, Foreman, Toolmaker, and Technician) for five
-  events:
-  - an edit outside the worker's scope is a `BREACH` at once
-  - a weakened test, or a test file that a Bash command deletes, is a
-    `BREACH` at once
-  - the same command failing 3 times in a row is a `STRIKE`
-  - 40 tool calls with no file change inside 20 minutes is a `STRIKE`,
-    when fewer than 20 of them are different, except for the Architect
-  - a command that the guard blocked is a `STRIKE`
-
-  A second `STRIKE` in a period is a `BREACH`.
+- HR watches the live roles (Architect, Machinist, Foreman, Toolmaker,
+  and Technician). [Watch](../skills/hr/SKILL.md#watch) holds the
+  events, the strikes, and the reset.
 - A Debug root cause can trace a defect to a commit that binc made. Then
   HR charges it to the workers of that stage, with `binc hr escaped`.
 - Workers report facts about the project. HR keeps each one in the
@@ -172,7 +166,7 @@ The company keeps its state outside every repository:
     ├── pm/<plan>/                comments.json, and the last body of each progress comment
     ├── period.json
     ├── made.json                 the worktrees that the cleanup removes
-    ├── handoffs/                 fired/, consult/, and <stage>/
+    ├── handoffs/                 fired/, reset/, consult/, and <stage>/
     ├── inbox/                    messages for bound workers
     ├── ledger/<session>.jsonl
     ├── ledger/current
@@ -180,6 +174,7 @@ The company keeps its state outside every repository:
     │   ├── office/CHIEF-ENGINEER-Ada.md
     │   ├── design/ARCHITECT-Juniper.md
     │   ├── execution/MACHINIST-Oswin.md
+    │   ├── execution/MACHINIST-Oswin.log.jsonl   its performance log
     │   ├── execution/_lessons-MACHINIST.md
     │   └── qc/INSPECTOR-Wren.md
     └── alumni/

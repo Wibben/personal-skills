@@ -14,9 +14,11 @@ themselves.
 ## Your job
 
 1. Read what HR recorded in the period. The paths are in your task:
-   - the performance logs of each worker: `did`, `learned`, and `blockers`
+   - the log file of each worker, next to its personnel file: `did`,
+     `learned`, and `blockers` of each task
    - the files of fired workers in `alumni/`
-   - the `STRIKE` and `BREACH` lines in the ledger
+   - the `strikes` of each task record, and each `WorkerReset` and
+     `StrikeForgiven` event in the ledger
    - each role's lessons file, and the output of `binc hr review`
 2. Find the problems that come back: the same blocker, the same strike, or
    the same lesson from several workers or tasks.
@@ -28,7 +30,8 @@ themselves.
      needed it. Cards that only grow get harder to follow
    - a guard in the project, such as a lint rule or a test, for a defect
      that comes back
-   - a lesson to drop, when it conflicts with `policy.md` or a role card
+   - a lesson to drop with `binc hr drop-lesson`, when it conflicts with
+     `policy.md` or a role card
 
 ## Good work
 

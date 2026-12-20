@@ -328,6 +328,116 @@ def instance_cases(base: Path, repo: Path, root: Path) -> list[str]:
     return failed
 
 
+def stray_folder_case(base: Path, repo: Path, root: Path) -> None:
+    """Stage 3: a folder outside git, in a session whose ledger is in another project, gives that project.
+
+    BINC_HOME is base/home. root is the primary state folder of repo, and
+    root-review is its secondary instance from instance_cases.
+    """
+    from binc_state import project_dir, stray_project
+    home = base / "home"
+    stray = base / "stray"
+    stray.mkdir()
+    own = project_dir(stray)
+    review = root.with_name(root.name + "-review")
+    for folder, session in ((root, "s7"), (review, "s12"), (own, "s9")):
+        (folder / "ledger").mkdir(parents=True, exist_ok=True)
+        (folder / "ledger" / f"{session}.jsonl").write_text(json.dumps({"event": "SessionStart"}) + "\n")
+
+    def gives(path: Path, session: str | None) -> Path | None:
+        got = stray_project(path, session)
+        return None if got is None else Path(got).resolve()
+
+    def check(label: str) -> None:
+        assert gives(stray, "s7") == root.resolve(), \
+            f"{label}: stray_project(<stray>, 's7') gives {gives(stray, 's7')}, not {root}, which holds ledger/s7.jsonl"
+        assert gives(stray, "s12") == root.resolve(), \
+            f"{label}: stray_project(<stray>, 's12') gives {gives(stray, 's12')}, not the primary {root} of " \
+            f"{review}, which holds ledger/s12.jsonl"
+        for path, session, why in ((repo / "sub", "s7", "a path inside git"),
+                                   (repo / "sub", "s9", "a path inside git, in a session of another project"),
+                                   (root / "personnel", "s7", "a path inside BINC_HOME"),
+                                   (stray, "s8", "a session with no ledger"),
+                                   (stray, None, "no session"),
+                                   (stray, "s9", "a session whose ledger is in the project of the path")):
+            got = stray_project(path, session)
+            assert got is None, f"{label}: stray_project({path}, {session!r}) gives {got}, not None for {why}"
+
+    check(f"with BINC_HOME {home}")
+    link = base / "stray-link"
+    link.symlink_to(home, target_is_directory=True)
+    os.environ["BINC_HOME"] = str(link)
+    try:
+        check(f"with BINC_HOME through the link {link}")
+    finally:
+        os.environ["BINC_HOME"] = str(home)
+
+    binc = Path(__file__).resolve().parents[1] / "tools" / "binc"
+
+    def run(session: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["python3", str(binc), "state"], cwd=stray, capture_output=True, text=True,
+                              env={**os.environ, "BINC_HOME": str(home), "BINC_SESSION": session}, timeout=60)
+
+    stopped, allowed = run("s7"), run("s8")
+    assert stopped.returncode == 1, \
+        f"binc state in <stray> with BINC_SESSION s7 exits {stopped.returncode}, not 1: {stopped.stderr.strip()[-300:]}"
+    assert str(root) in stopped.stderr, \
+        f"binc state in <stray> with BINC_SESSION s7 does not name {root} on stderr: {stopped.stderr.strip()[-300:]!r}"
+    assert allowed.returncode == 0, \
+        f"binc state in <stray> with BINC_SESSION s8 exits {allowed.returncode}, not 0: {allowed.stderr.strip()[-300:]}"
+
+
+def stray_own_wins_case(base: Path, repo: Path, root: Path) -> None:
+    """Stage 3 QC: a session whose ledger is in the own project of a stray folder, and in others, gives None."""
+    from binc_state import project_dir, stray_project
+    home = base / "home"
+    stray = base / "stray-own"
+    stray.mkdir(exist_ok=True)
+    own, later = project_dir(stray), home / "zz-later-000000"
+    for folder in (root, own, later):
+        (folder / "ledger").mkdir(parents=True, exist_ok=True)
+        (folder / "ledger" / "s10.jsonl").write_text(json.dumps({"event": "SessionStart"}) + "\n")
+
+    def check(label: str) -> None:
+        got = stray_project(stray, "s10")
+        assert got is None, \
+            f"{label}: stray_project(<stray-own>, 's10') gives {got}, not None. ledger/s10.jsonl is in its own " \
+            f"project {own}, which wins over {root} and {later}"
+
+    check(f"with BINC_HOME {home}")
+    link = base / "stray-own-link"
+    link.symlink_to(home, target_is_directory=True)
+    os.environ["BINC_HOME"] = str(link)
+    try:
+        check(f"with BINC_HOME through the link {link}")
+    finally:
+        os.environ["BINC_HOME"] = str(home)
+
+
+def stray_help_case(base: Path, repo: Path, root: Path) -> None:
+    """Stage 3 QC: in a stray folder, binc with no command or an unknown command prints the help and exits 2."""
+    home = base / "home"
+    stray = base / "stray-help"
+    stray.mkdir(exist_ok=True)
+    (root / "ledger").mkdir(parents=True, exist_ok=True)
+    (root / "ledger" / "s13.jsonl").write_text(json.dumps({"event": "SessionStart"}) + "\n")
+    binc = Path(__file__).resolve().parents[1] / "tools" / "binc"
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["python3", str(binc), *args], cwd=stray, capture_output=True, text=True,
+                              env={**os.environ, "BINC_HOME": str(home), "BINC_SESSION": "s13"}, timeout=60)
+
+    for args, why in (((), "with no command"), (("no-such-command",), "with an unknown command")):
+        out = run(*args)
+        assert out.returncode == 2 and "Commands:" in out.stderr and "not in a git repository" not in out.stderr, \
+            f"binc {why} in <stray-help> with BINC_SESSION s13 exits {out.returncode}, not 2 with the help and " \
+            f"no refusal: {out.stderr.strip()[-300:]!r}"
+    stopped = run("state")
+    assert stopped.returncode == 1 and str(root) in stopped.stderr, \
+        f"binc state in <stray-help> with BINC_SESSION s13 exits {stopped.returncode}, not 1 with {root} on " \
+        f"stderr: {stopped.stderr.strip()[-300:]!r}"
+
+
 def selftest() -> None:
     def git(*args: str, cwd: Path) -> None:
         subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
@@ -347,6 +457,13 @@ def selftest() -> None:
         assert state_dir(base / "demo-linked") == root, "a linked worktree gives another folder"
         state_folder_case(base, root)
         failed = instance_cases(base, repo, root)
+        for case in (stray_folder_case, stray_own_wins_case, stray_help_case):
+            try:
+                case(base, repo, root)
+            except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
+                failed.append(case.__name__)
+                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
+                print(f"binc_state: FAIL {case.__name__}: {detail}", file=sys.stderr)
         os.environ["BINC_HOME"] = str(base / "other")
         assert state_dir(repo).parent == base / "other", "BINC_HOME does not move the folder"
 

@@ -127,6 +127,25 @@ def primary_dir(path: Path | str = ".") -> Path:
     return primary_of(inside) if inside is not None else project_dir(path)
 
 
+def stray_project(path: Path | str, session: str | None) -> Path | None:
+    """Return the primary state folder of the project that a session works for, when path is outside it.
+
+    Only a path outside git and outside BINC_HOME can be stray. The session's
+    project holds ledger/<session>.jsonl in a state folder of BINC_HOME.
+    Return None when there is no session, when no project other than the
+    project of path holds the ledger, or when the project of path holds it
+    too (the own project wins).
+    """
+    if not session or folder_in_home(path) is not None or git_common_dir(Path(path)) is not None:
+        return None
+    home, own = binc_home(), project_dir(path).resolve()
+    holders = [primary_of(folder) for folder in (sorted(home.iterdir()) if home.is_dir() else [])
+               if (folder / "ledger" / f"{session}.jsonl").is_file()]
+    if any(holder.resolve() == own for holder in holders):
+        return None
+    return holders[0] if holders else None
+
+
 def session_record(primary: Path, session: str | None) -> Path | None:
     """Return the record file of a session in a primary folder, or None for no session or an unsafe ID."""
     if not session or session in (".", "..") or "/" in session or "\0" in session:

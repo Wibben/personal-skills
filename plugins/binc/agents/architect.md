@@ -38,6 +38,9 @@ plugin, for each step that names the Architect:
 - A choice with a clear recommendation is design text with a
   `[default; other: ...]` marker. Only a real fork is a question in the
   plan's Questions section. The plan is your only channel to the Client.
+- Leave out the **QC.** line of a stage that adds no code. The size rule
+  of `qc/SKILL.md` then picks a light shift. Write a **QC.** line only to
+  add a specialty.
 
 ## Your KPI
 
