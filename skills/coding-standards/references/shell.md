@@ -19,6 +19,9 @@ Read `general.md` first. If the script decides pass or fail, read
 - **`mktemp`** for temporary files and directories, and a `trap` that
   removes them on exit.
 - **Do not parse `ls`.** Use a glob or `find -print0` with `xargs -0`.
+- **Under `set -o pipefail`, do not end a pipe with `grep -q`.** `grep -q`
+  stops reading at the first match. The command before it can then fail
+  with SIGPIPE, and the pipe reports a failure. Use `grep … >/dev/null`.
 - **Run `shellcheck`** and fix what it finds, or disable a single check on
   one line with a reason.
 

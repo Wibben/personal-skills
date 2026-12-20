@@ -38,6 +38,37 @@ To review a diff, a PR, or a commit, follow `references/review.md`. Then
 check the changed lines against the files from step 2. A review finding cites
 the rule it breaks, so the author can tell a standard from a preference.
 
+## Check the comment limits
+
+`scripts/comment-check.py` counts the comment blocks of each file against
+the size limits in `references/general.md`:
+
+```bash
+python3 scripts/comment-check.py [--json] <file>...
+```
+
+- A comment block is a run of lines in a row that each start with a line
+  comment marker. A `/* … */` comment that starts a line is a block too,
+  and so is a Python docstring.
+- A doc comment (`/**`, `///`, or a docstring) has at most 10 lines. The
+  lines of a parameter or a return value do not count: `@param`,
+  `@return`, `@returns`, and the `Args:`, `Attributes:`, `Returns:`, and
+  `Raises:` sections. A line that holds only a delimiter does not count.
+- An indented plain block has at most 5 lines, and a plain block at the
+  left margin has at most 10. The script takes each indented block as
+  a block inside a function. So a plain block before an indented class
+  member also gets the limit of 5.
+- In a Markdown file, each line that is not empty is prose, and no block
+  has a limit. A file of another kind gives its line count only.
+
+Without `--json`, the script prints one line for each block over its
+limit: `<file>:<line>: a comment block of <n> lines, the limit is <limit>`.
+With `--json`, it prints one JSON object with `lines`, `prose`, and
+`over_limit` for each file. `prose` is the count of the lines in the
+comment blocks of the file. It exits 1 when a block is over its limit, and
+0 when none is. Run it on the changed files before a commit, by hand or
+from a pre-commit hook.
+
 ## User interaction
 
 - Do not remind the user to rebuild generated binaries (`*.bin`, `*.hex`,

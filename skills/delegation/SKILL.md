@@ -33,7 +33,8 @@ on the report that it changed.
 ## Judge the work
 
 1. **A worker never judges its own work.** A separate reviewer decides.
-2. **The judge's model ranks above the crew's.** A judge on the same model
+2. **The judge ranks above the crew.** Use a more capable model, or the
+   same model at a higher effort. A judge on the crew's model and effort
    favours output like its own. When only one model is available, say so.
 3. **Vary the order.** Show a judge the items in a shuffled order. A judge
    favours the item that it reads first, and long reasons.

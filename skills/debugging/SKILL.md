@@ -15,8 +15,9 @@ evidence does not show moves the bug, or hides it.
 |---|---|
 | `templates/debug-plan.md` | The debug plan skeleton, with seven sections from the symptom to the fix handoff. Its comments say how to fill each one |
 
-Copy the template to `<id>_<topic>_debug_plan.md`, and keep it up to date
-as you work. A new session can continue from it.
+Copy the template to `<id>_<topic>_debug_plan.md`, in the
+current working directory, and keep it up to date as you work. A new
+session can continue from it.
 
 ## The rules
 

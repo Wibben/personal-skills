@@ -4,6 +4,15 @@ Use this procedure for every review: a PR, a branch, a commit, or a diff in
 the working tree. A partial review misses the regressions that matter, so do
 every step.
 
+## 0. Check the shape of a large change
+
+For a change over about 400 lines, do this before the line review. List
+each file with its lines before and after, and find each module that grew
+past its purpose, and each new module. Find each new function or class that
+has a namesake or a twin in the repository. Check that each new import goes
+down the layers. Compare the size of the change with the size of the
+request. Report each problem as a design finding, before the line findings.
+
 ## 1. Trace every logic path
 
 Walk each changed function branch by branch. Look for:
@@ -12,8 +21,11 @@ Walk each changed function branch by branch. Look for:
 - an error path that is dropped, swallowed, or now returns success
 - a new condition with no `else`, where the `else` case can happen
 - a loop whose first or last iteration behaves differently
+- a special-case branch that drops an attribute that the general branch
+  handles
+- an early return before a step that every path needs
 
-## 2. Find every site of a rename
+## 2. Find every site
 
 When the change renames or removes a name, search the whole repository for
 the old name. A name can be a function, a symbol, a field, a config key, or
@@ -24,6 +36,12 @@ a log string. Check each hit:
 - string-based references that the compiler does not check: dynamic
   dispatch, reflection, serialized keys, command-line flags, and grep
   patterns in scripts
+
+When the change fixes a defect, search the repository for the same pattern.
+List each site that the change does not fix.
+
+When the change adds or removes a file, a feature, or a symbol, check each
+list, doc, spec, and build file that names it.
 
 ## 3. Show every behaviour change in a refactor
 
@@ -47,6 +65,12 @@ Compare the documentation with what the code does:
   descriptions and return values
 - renamed symbols that docs still mention
 - behaviour that a doc describes and the code no longer has
+- a comment that the change adds, with no source for its claim, or true for
+  one case only
+- a comment that the change removes, which carried a reason, a constraint,
+  or a trap
+- a size, an index, a mapping, or a flag value that
+  disagrees with the design doc or the hardware source that the scope names
 
 Flag each mismatch, with the doc location and the code location.
 
@@ -60,6 +84,8 @@ Propose to remove:
 - error handling for cases that cannot happen
 - an abstraction, a helper, or a wrapper with one use
 - a comment that repeats the code
+- a new field, parameter, flag, type, or function that
+  an existing value could replace
 
 A removal that keeps the behaviour is a good finding. Dead code that the
 change did not touch is a note for the author, not a removal (see
@@ -93,10 +119,21 @@ suite. Never copy the evidence into a code comment: a comment describes
 behaviour, not history, as `general.md` says.
 
 - **A fix** comes with a test that fails before the fix and passes after
-  it. The failure must be the one that the finding's reason predicts. An
-  import error or a syntax error proves nothing.
+  it. The failure must be the one that the finding's reason predicts. A
+  syntax error proves nothing. An import error proves a fix only when the
+  defect is a broken import or a missing name.
+- **A fix that no host test can reach** comes with a trace: the input,
+  each `file:line` step, and the wrong result. So does a fix in a path
+  where the project rules forbid tests. A second reader writes its own
+  trace before it reads the first. Report the fix as unconfirmed, with the
+  test or the run that would prove it.
 - **A change that keeps the behaviour** comes with a command that passes
   before and after it.
+- **A change that makes the code meet a rule** names the rule by its file
+  and heading. Its command shows the rule broken before the change and met
+  after it.
+- **A change that does a task the way the repository already does it**
+  names two or more `file:line` sites as its precedent.
 - **Each test that the change adds or relies on:** imagine two wrong
   builds that look right. A test that passes on both is weak. Report it.
 - **A defect found once:** search the change for the same defect

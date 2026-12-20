@@ -21,6 +21,28 @@ first.
   that check *is* the whole proof, and a zero or empty value is a failure.
 - **Check that errors are absent too.** Search the output for known error
   messages, assertion failures, and warnings, and fail if any appear.
+- **An outer time limit is at least the sum of the inner timeouts that it wraps,**
+  plus a margin.
+- **Judge the device under test with its own time stamps and counters,**
+  not with host timing.
+- **An error classifier matches the narrowest signal.** A rule that matches
+  too much turns an unrelated error into a fatal one, and stops the run.
+- **A stimulus does not race the device's own scheduling.** Post requests
+  in the order that the device serves them, or the test fails at random.
+- **A test does not measure again what the device under test already records.**
+  Read the device's record.
+- **A step that the test depends on is an explicit step.** It is not an
+  effect of a default.
+- **Each variant that the ticket or the plan names has a regression entry.**
+  A disabled entry still exists.
+- **A test with several steps runs each step,** marks each result, and ends
+  with one table of all steps. It marks a step NOT RUN only when it cannot
+  restore the state that the step needs.
+- **Never write a test of a test.** A known-good case and a known-bad case
+  check a validation script. A second script that tests it is not a check.
+- **Do not commit the test of a script unless the project keeps such
+  tests.** A test that is not committed still decides pass or fail for the
+  change that it checks.
 
 ## Log lines that scripts read
 
@@ -40,6 +62,13 @@ first.
   existing test before you create a new test directory.
 - **Every wait has a timeout**, and a timeout is a failure with a message that
   says what the script was waiting for.
+
+## State
+
+**Restore each hardware or system state that the test changes** in a
+`finally` block, also on `KeyboardInterrupt`. A Ctrl-C ends the run as a
+failure, never as a pass. For a guard on hardware access, see
+`debug-scripts.md`.
 
 ## Failures
 

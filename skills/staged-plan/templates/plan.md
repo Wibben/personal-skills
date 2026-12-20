@@ -72,7 +72,8 @@ a viewer sees. → #41."
 
 <!--
 Existing functions, types, config keys, routes, components, files, and
-earlier work that solves a similar problem.
+earlier work that solves a similar problem. List each entry point and each
+caller of the code that the plan changes, also in other folders.
 
 Example: "The server's budget rollup is the only place costs are totalled.
 A viewer response drops the rollup's price fields. It does not compute
@@ -111,6 +112,8 @@ The summary is short enough to read and act on:
 - **Green:** comes last, with the exact result that a reader can see.
 - No reasons, background, or preconditions. They go in the Additional
   context.
+- Literal text of more than about 40 lines goes in a side file, and the
+  step names its section (see the conventions).
 - A user who reads only the summaries knows what each stage delivers
   and how to check it.
 
@@ -123,7 +126,9 @@ to say:
 - **Order.** When the order of the stages matters, the reason in one line.
 - **Design.** How the stage does the work. Add a one-line reason only where
   the approach is not obvious. Write the design as fact: no alternatives,
-  and no "we chose" or "instead of".
+  and no "we chose" or "instead of". A choice that the user did not make
+  gets a `[default; other: ...]` marker on the next line (see the
+  conventions).
 - **Details.** Each bullet names a real thing: a file, function, type,
   field, route, component, or config key. Not a vague intention.
 - **Assumptions.** Mark each untested assumption, and say where to stop and
@@ -251,8 +256,10 @@ Job: say how to write the code while the implementer builds the stages.
 ## Questions
 
 <!--
-Draft only. Collect the decisions that only the user can make.
-Number them in the order of the stages they affect. The rules for writing
-and folding questions are in references/conventions.md. When the last
-question goes, delete this section.
+Draft only. A question is for a real fork: a choice with no clear
+recommendation, or a fact that the code does not show. A choice with a
+clear recommendation is design text with a [default; other: ...] marker.
+Number the questions in the order of the stages they affect. The rules for
+writing and folding questions are in references/conventions.md. When the
+last question goes, delete this section.
 -->

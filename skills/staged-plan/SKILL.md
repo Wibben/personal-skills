@@ -16,6 +16,7 @@ plan and the repository can continue the work.
 |---|---|
 | `templates/plan.md` | The plan skeleton. Copy it to start a plan. Its comments say how to fill each section |
 | `references/conventions.md` | The rules for every plan: content, extension points, questions, style, and prose. Read it before you write or edit a plan |
+| `scripts/plan_tool.py` | Gives the stages, the steps, and the questions of a plan their numbers again after a change, and checks a plan for mechanical faults. Run it with `python3` |
 
 Read the template and the conventions again after a compaction.
 
@@ -35,19 +36,24 @@ Read the template and the conventions again after a compaction.
    low-confidence answer becomes another question, or a Question for the
    user.
 4. **Write.** Copy `templates/plan.md` to `<id>_<topic>_plan.md`, in the
-   project's plans folder or at the repository root. Fill each section,
-   delete each template comment, and list the files you read.
-5. **Answer.** The user answers the Questions in the file, one at a time.
-   Fold each answer into the section it changes, as
+   current working directory. Fill each section, delete each template
+   comment, and list the files you read. Write each choice that has a
+   clear recommendation as design, with a `[default` marker, as
+   `references/conventions.md` describes.
+5. **Answer.** The user answers the Questions in the file, one at a time,
+   or in the chat. Fold each answer into the section it changes, as
    `references/conventions.md` describes.
 6. **Iterate.** The user pushes back on sections that are too long, that
    repeat, or that disagree. This often changes the stages themselves.
-7. **Review in a fresh context**, once, before the first stage. Give the
-   plan and the repository to one or more subagents that did not see the
-   drafting. Ask for four lenses: order and preconditions, verification
-   that a reader can run, scope and simplicity, and a cold start. Check
-   each finding against the plan and the code before you act on it. Fix
-   each blocking finding, and tell the user what changed.
+   After you add, move, or delete a stage or a step, run
+   `python3 scripts/plan_tool.py renumber <plan>`.
+7. **Review in a fresh context**, once, before the first stage. Run
+   `python3 scripts/plan_tool.py check <plan>` first, and fix each problem.
+   Give the plan and the repository to one or more subagents that did not
+   see the drafting. Ask for four lenses: order and preconditions,
+   verification that a reader can run, scope and simplicity, and a cold
+   start. Check each finding against the plan and the code before you act
+   on it. Fix each blocking finding, and tell the user what changed.
 
 Steps 2 to 7 are discussion. Commit nothing during them.
 
@@ -55,7 +61,8 @@ Steps 2 to 7 are discussion. Commit nothing during them.
 
 1. **Build each stage in order** to its **Green:** check. "Execute stage
    N" allows one commit for that stage, after its green run. Follow-up
-   fixes stay uncommitted until the user asks.
+   fixes stay uncommitted until the user asks. A `[default` marker is a
+   note for the user: build the text before it.
 2. **Review each stage commit** in a fresh context, with the review
    procedure of the `coding-standards` skill if it is installed. Its edits
    stay uncommitted until the user asks.

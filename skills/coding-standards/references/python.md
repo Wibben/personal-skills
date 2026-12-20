@@ -133,6 +133,20 @@ Read `general.md` first.
 - **Call other Python code in-process.** Import the other script as a module
   and call its functions. Do not run it with `subprocess`. Use `subprocess`
   only for programs that are not Python, or when you need process isolation.
+- **Validate in the Params model, not only in argparse.** A Python caller
+  gets the same checks as the command line. Put choices, ranges, and
+  minimum lengths on the field.
+- **Read each value from the Params.** Do not read one input source, such
+  as `sys.argv`, to choose a class or a path.
+- **A shared Params class holds only the fields that each of its users has.**
+- **A function takes only the Params classes that it reads,** not the whole
+  Params. The `__init__` of a tool still takes the tool's Params.
+- **Pass a resolved value to the code that needs it.** Do not leave it only
+  on the caller.
+- **Copy a model with `model_copy(update=...)`.** Do not validate it again,
+  because validation can coerce a value.
+- **Call with keyword arguments** when two adjacent parameters have the
+  same type.
 - **Type hints** on every public function and method signature.
 - **`pathlib.Path`** for paths, not string concatenation.
 
@@ -141,8 +155,15 @@ Read `general.md` first.
 - **No bare `except:`**, and no `except Exception: pass`. Catch the exception
   you expect, and let the others propagate.
 - **Context managers** (`with`) for files, locks, sockets, and devices.
-- **Exit with a non-zero code on failure.** Raise, or call `sys.exit(1)`
-  after you print the reason.
+- **Library code raises. Only `main()` exits.** `main()` prints the reason
+  and exits with a non-zero code. A function that raises a usage error puts
+  the message in the exception.
+- **Assign state on an object only after every validation rule passes.**
+- **Write each attribute that a reader expects,** also when its value equals
+  the default.
+- **A helper does not change hidden global state.** If a library call must
+  change it, the caller saves and restores it.
+- **Check the return code of each child process.**
 
 ## Output
 
@@ -160,7 +181,8 @@ Read `general.md` first.
 
 - **Docstrings** in the format the project already uses (Google style if
   there is none). The limits in `general.md` apply: summary at most 5 lines,
-  each `Args:` entry at most 2 lines.
+  an `Args:` entry only when the name and the type hint
+  do not explain the parameter, at most 2 lines.
 - **A run of consecutive `#` lines is a block comment.** At most 10 lines
   before a function or class, and at most 5 lines inside a function body.
 - **Docstrings describe behaviour**, not attribute names or the helper calls
@@ -170,5 +192,7 @@ Read `general.md` first.
 
 - **f-strings** for formatting. `%` formatting only in `logging` calls,
   where the arguments stay lazy.
+- **A name that only its own module uses starts with `_`.** This applies to
+  a method and to a module-level name.
 - **Run the project's formatter and linter** (for example, `ruff` or `black`)
   at commit time, not before every run.

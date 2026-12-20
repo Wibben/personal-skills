@@ -37,5 +37,8 @@ registers, memory, counters, logs, or the state of a service. Read
   structure, import it. Do not copy the decoder.
 - **Take the target as an argument**: device, core, chip, host, or port. Do
   not hard-code it.
+- **A guard on register access lives in the access object, and checks hardware state,**
+  such as a reset bit. Do not guard on the firmware version, and do not
+  repeat the guard in each caller.
 - **A debug script that becomes useful stays.** Move it into the project's
   scripts folder with a usage message. Do not leave it in a scratch folder.

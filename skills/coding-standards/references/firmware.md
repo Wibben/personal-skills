@@ -27,6 +27,23 @@ code that runs without an operating system, or on a small one.
   on. Never spin forever.
 - **Read-modify-write on a shared register** happens in a critical section,
   or uses the hardware's set and clear registers.
+- **Set by name each register field that the behaviour depends on,** also
+  when the value is 0.
+- **Build a register value from its reset default or from a read.** Change
+  only the fields that differ, and write once. Do not keep one write path
+  per state.
+- **A read-modify-write reads and writes the same instance.** Do not read
+  one instance, such as one lane, and write the result to all of them.
+- **An encoded register value has a typed enum,** not a plain integer with
+  literal values.
+- **Keep the wait for the hardware to confirm a requested state.** Do not
+  remove it to make the code shorter.
+- **Request a state change while the block can still answer.** A block in
+  reset does not acknowledge.
+- **A cleanup step releases only what its own step acquired.**
+- **Read a counter that is wider than one register with the shared reader.**
+  The reader follows the latch order and handles the wrap of the low word.
+- **Do the initialization that every path needs before the first early return.**
 
 ## Interrupts and concurrency
 
@@ -47,6 +64,14 @@ code that runs without an operating system, or on a small one.
   `static_assert` on the firmware side.
 - **State byte order and packing** for every struct that crosses the
   boundary.
+- **Reject an out-of-range index from the host, and report it.** Do not
+  wrap it with `%`.
+- **Use `uint64_t` for a 64-bit field and a typed struct for a result.** Do
+  not split a value into hi and lo words by hand.
+- **The firmware does not write a block that the host owns as input.** Put
+  results in a result field.
+- **A linker script takes shared addresses from the header,** with
+  `--defsym` or a `cpp` pass, or checks them with `ASSERT`.
 
 ## Diagnostics
 

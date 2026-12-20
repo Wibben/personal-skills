@@ -9,10 +9,11 @@ microcontroller, read `firmware.md` too.
   header supplies, and the note goes stale.
 - **Include what you use.** Each file includes the headers for the symbols it
   uses. Do not rely on a transitive include.
-- **Doxygen for every function comment** (`/** … */` with `@brief`,
-  `@param`, `@return`, and `@note`), within the limits in `general.md`. Put
-  the comment on the declaration in the header for a public function, and on
-  the definition for a `static` function.
+- **Doxygen for every function comment** (`/** … */` with `@brief`, and
+  with `@param`, `@return`, and `@note` where `general.md` asks for them),
+  within the limits in `general.md`. Put the comment on the declaration in
+  the header for a public function, and on the definition for a `static`
+  function.
 - **Fixed-width types for anything with a layout**: registers, wire formats,
   file formats, shared memory, and ABI structs. Use `uint32_t`, not
   `unsigned long`.
@@ -45,6 +46,8 @@ microcontroller, read `firmware.md` too.
   the interface.**
 - **Bounded string functions.** `snprintf`, not `sprintf`. Check its return
   value for truncation where truncation matters.
+- **Do not restart with `setjmp` and `longjmp`.** Return through the
+  callers, so that each one can clean up.
 
 ## C++
 
