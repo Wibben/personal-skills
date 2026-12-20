@@ -73,6 +73,8 @@ For a trivial change, use judgement.
   project's validation hook. A symbol with one user stays next to that
   user. A new field, parameter, or configuration key goes next to the
   related ones, in the order of the sibling code.
+- **Put a lookup table inside the function that uses it,** unless several
+  functions share it.
 - **Do not regenerate or convert an artefact that the upstream build already gives.**
   Copy it. Follow the base branch's way unless a reason is written down.
 - **Register each new file** in each list that names files: install and
@@ -120,6 +122,9 @@ For a trivial change, use judgement.
   when extending the existing one cannot do the job.
   - A predicate that you use once or twice stays inline. A clear substring
     test or field read needs no helper function and no module-level set.
+  - Do not add a narrow predicate: an `is_<one_case>()` helper that tests
+    one case for one caller. Inline the test, or widen the helper to the
+    family of cases.
   - Configuration takes lists, not bitmasks. Compute the mask where the
     interface needs it.
   - Give new constants short names, and put each one next to the related
