@@ -18,7 +18,7 @@ defines. Every theme must have every key, and no other key.
 | `people` | `client`: a title. `chief-engineer`: a role entry |
 | `roles` | A role entry for each of the 13 keys of [`roles.json`](../roles.json) |
 | `lenses` | A singular title for each Tech Lead lens: `scheduler`, `auditor`, `pruner`, `new-hire` |
-| `crews` | A plural title for `line` (the Line Inspectors) and for each QC specialty: `readability`, `docs`, `logic`, `errors`, `concurrency`, `firmware`, `security`, `reuse`, `api`, `performance`, `observability`, `data` |
+| `crews` | A plural title for `line` (the Line Inspectors) and for each QC specialty: `readability`, `docs`, `logic`, `errors`, `validation`, `concurrency`, `firmware`, `security`, `reuse`, `api`, `performance`, `observability`, `data`. Also one for `survey` (the Surveyor) and one for `history` (the Record Clerk) |
 | `departments` | A name for `design`, `execution`, `qc`, `debug`, `pm`, `consulting`, `hr`, and `finance`, as written in a sentence |
 
 A role entry has two keys:
@@ -59,9 +59,10 @@ Rules for the titles:
 - Use no slurs, no real organizations, and no real people.
 
 The Chief Engineer has a personal name, like the workers. binc picks it
-once for each project, from the same list as the worker names, and keeps it
-in the project's state folder. A personal name never changes with the
-theme.
+once for each project, by the rules of a worker's name. A special name
+comes first, and then a name from the theme's optional `names` list, when
+the theme has one. binc keeps the name in the project's state folder. A
+personal name never changes with the theme.
 
 ## The built-in themes
 

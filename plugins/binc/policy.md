@@ -34,8 +34,29 @@ The user is the **Client**. The main session is the **Chief Engineer**.
 A worker gets the project's `CLAUDE.md`, and it can load the project's
 skills and the personal skills with the Skill tool. Follow them for how to
 build and test in the project. They never override binc's rules on
-commits, pushes, scope, and tests. When the two disagree, follow binc, and
-report the conflict as a blocker.
+commits, pushes, scope, and tests. The format of a commit message is not one
+of those rules: a project rule on the format wins over the `coding-standards`
+skill. When the two disagree, follow binc, and report the conflict as a
+blocker.
+
+## Tests
+
+- **A test has a file of its own,** such as `hr_test.py` next to `hr.py`.
+  So the binding of the worker that builds the code leaves out the test
+  that grades it.
+- **binc commits a test only where the project keeps tests of that
+  kind.** The plan's "Staging" section names the place. binc does not add
+  committed tests to the scripts of a project that keeps none.
+- **In each other case, the tests stay outside the repository.** The
+  Toolmaker writes them in the handoff folder of the stage, in the state
+  folder. They are the Green check of the stage, and binc commits none of
+  them.
+- **Never write a test of a test.** A known-good case and a known-bad case
+  check a test. The scope guard denies a bound worker a file whose name
+  marks a test of a test, such as `x_test_test.py`.
+- **Never write a test of the code's structure,** such as an AST check
+  that only `main()` exits. A coding rule gets one grep at Green, or a QC
+  check.
 
 ## The worker contract
 
@@ -64,5 +85,114 @@ with these binc rules.
    weaker,** unless the Client approved it. The scope guard denies such an
    edit.
 7. **Do not guess about a subject that has a Consultant.** Your brief names
-   those subjects. End your turn with `CONSULT <subject>: <question>`. The
-   Chief Engineer sends you the answer.
+   those subjects. End your turn with a `CONSULT` message, as "Messages"
+   describes. The Chief Engineer sends you the answer.
+
+## Files for the Client
+
+Each file that binc writes for the Client to read goes in `binc-out/` in
+the current working directory. A plan and a debug plan are such files.
+binc makes the folder. The current working directory is the folder where
+the session started. When it is a subfolder of the repository, the file
+still goes there.
+
+The state folder keeps binc's own files: the personnel files, the ledger,
+`finance.json`, and the handoffs between workers.
+
+In a git repository, binc adds the line `binc-out/` to the exclude file
+that the command below names, when the line is not there:
+
+```sh
+"$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+```
+
+This changes no tracked file, and needs no commit. Outside a git
+repository, binc adds nothing. binc does not change `.gitignore`.
+
+A secondary instance writes in `binc-out/<name>/`, as "Instances"
+describes.
+
+## What binc makes in a repository
+
+binc removes what it makes. `binc qc cleanup` does that, as "Clean up" in
+`/binc:qc` describes.
+
+- **binc makes a worktree only in the folder that holds the shift
+  folders of `/binc:qc`.** The one exception is the worktree that the
+  Agent tool makes for a part of a split stage. The Chief Engineer
+  records each one with `binc qc cleanup --made <path>`.
+
+## Instances
+
+One project can have more than one binc company at a time. Each one is an
+instance.
+
+- **The primary instance** is the one that a session uses when the Client
+  names no instance.
+- **A secondary instance** has a name that the Client gives, such as
+  `review`. The Client gives `--instance <name>` to a binc skill. A name
+  has lower-case letters, digits, and hyphens, and starts with a letter.
+- **Each instance has its own state folder,** with its own staff, ledger,
+  bindings, periods, and handoffs. A worker of one instance never works
+  for another instance.
+- **Each instance reads one `finance.json` and one store of project
+  subjects:** those of the primary instance. So a fact that a worker
+  reports reaches each instance.
+- **One session runs one instance, and one instance has one session at a
+  time.** Before any other `binc` command, the main session runs
+  `binc state --use <name>`. It runs the command again after each resume
+  of the session.
+- **A secondary instance writes each file for the Client in
+  `binc-out/<name>/`.**
+- **A secondary instance edits code only in a git worktree of its own.**
+  `binc state --use <name>` prints `tree: own` for such a worktree, and
+  `tree: shared` for the main worktree. With `tree: shared`, the instance
+  writes only plans, reports, and patches. The scope guard denies each
+  other edit of its agents in the main worktree. The tree
+  belongs to the session, so a session in another worktree does not
+  change it.
+
+## Messages
+
+A message between the Chief Engineer and a worker has one form. The first
+line is the type, alone and in capitals. Each line after it is one field,
+as `key: value`. A value stays on one line.
+
+```text
+CONSULT
+subject: payments-api
+question: Which API version does the sandbox accept?
+```
+
+| Type | Who writes it | Fields | Use |
+|---|---|---|---|
+| `CONSULT` | A worker, as the last text of its turn | `subject`, `question` | A question for the Consultant of a subject |
+| `ANSWER` | The Chief Engineer | `subject`, `path` | The file that holds the Consultant's answer |
+| `DONE` | A Machinist of a split stage, as the last text of its turn | `path` | The part is built. `path` is the full report |
+| `FAILED` | A Machinist of a split stage, as the last text of its turn | `path` | The part is not built. `path` is the full report |
+| `HANDOFF` | The Chief Engineer, in the brief of a replacement | `from`, `path` | The partial work of a fired worker. `from` is its personnel file |
+| `CORRECTION` | The Chief Engineer, from `binc hr correction` | `strike`, `kind`, `do`, `next` | What a worker with a strike does next |
+| `NOTE` | The Chief Engineer | `text` | A fact or an instruction for the task in progress |
+
+- A message can have more fields after the fields of the table.
+- Each `path` is an absolute path.
+- A worker writes nothing after a message that ends its turn.
+
+### The channel of a message
+
+A session can restart, and a worker can leave. So the content that the
+work needs later is always in a file.
+
+- **A file in the state folder holds what a restart must remember:** a
+  report, an answer, and partial work. The message gives only the path.
+- **The report file of a split stage starts with its `DONE` or `FAILED`
+  message.** So the files alone show the state of the stage.
+- **`SendMessage` and the last text of a turn carry only what is safe to
+  lose.** When a message is lost, write it again from the file.
+- **A `NOTE` is never the only place of a rule.** A rule that a later
+  task needs goes in the plan, or in a project directive of `/binc:hr`.
+- **The inbox reaches a bound worker that runs.** `binc hr send` puts a
+  message in the inbox file of the worker, and the worker gets it at its
+  next tool call. A worker that ended its turn gets nothing from its
+  inbox, so use `SendMessage` for it. Only the Chief Engineer sends. The
+  scope guard denies the command for a worker.

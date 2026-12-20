@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """Stop a bound binc worker before it edits a file outside its scope, or weakens a test.
 
-Runs as a PreToolUse hook on Edit, Write, NotebookEdit, and Bash. A bound
-worker's Bash command that pushes, resets hard, cleans, or deletes a folder
-tree is denied before it runs. It allows every
-call from the main session and from agents that no binding claims. An edit
+Runs as a PreToolUse hook on Edit, Write, NotebookEdit, and Bash. A Bash
+command of each binc agent, bound or not, that pushes, resets hard, cleans,
+deletes a folder tree, or sends to an inbox with binc hr send is denied
+before it runs. It allows each other call from the main session
+and from agents that no binding claims, except an edit in a shared
+secondary instance (see below). An edit
 that leaves a test file with fewer tests or assertions needs a binding that
 allows test changes. A denied call never reaches PostToolUse, so the guard
 writes its own ledger line.
+
+The guard uses the state folder of the instance that the event's session
+uses. For a secondary instance, the record of the session gives the tree
+of the session. When the tree is shared, each edit of its agents on a file
+of the main worktree is denied, bound or not. A session in another
+worktree does not change that tree. A file in binc-out/<name>/ and a file
+in the git folder stay allowed.
 
 Usage: scope_guard.py < hook input | scope_guard.py --selftest
 """
@@ -15,12 +24,8 @@ Usage: scope_guard.py < hook input | scope_guard.py --selftest
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import json
-import os
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,16 +36,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import re  # noqa: E402
 
 import hr  # noqa: E402
-from binc_state import state_dir  # noqa: E402
+from binc_state import instance_info, session_tree, state_dir  # noqa: E402
 from hr_ledger import worktree_root  # noqa: E402
 
 
-# Commands that a bound worker never runs. The Chief Engineer pushes and resets, with the Client's permission.
+# Commands that no binc agent runs, bound or not. The Chief Engineer pushes and resets, with the Client's permission.
+# Only the Chief Engineer sends to an inbox. A send is binc hr or hr.py, an optional --session and its value, and send.
 UNSAFE = [(re.compile(pattern), label) for pattern, label in (
     (r"\bgit\s+push\b", "git push"),
     (r"\bgit\s+reset\b[^;&|]*--hard\b", "git reset --hard"),
     (r"\bgit\s+clean\b", "git clean"),
     (r"\brm\s+(?:-\w*[rR]\w*|--recursive)\b", "rm -r"),
+    (r"\b(?:binc\s+hr|hr\.py)\s+(?:--ses\w*(?:\s+|=)\S+\s+)?send\b", "binc hr send"),
 )]
 
 
@@ -69,16 +76,25 @@ class ScopeGuard:
         if not agent_id or not target:
             return None
         cwd = Path(self.event.get("cwd") or ".")
-        state = state_dir(cwd)
+        state = state_dir(cwd, self.event.get("session_id"))
         binding = hr.binding_for_agent(state, agent_id)
+        path = str((cwd / target).resolve())
+        if self.outside_instance_tree(state, path, cwd):
+            name = instance_info(state)["name"]
+            reason = (f"binc: the instance `{name}` shares the main worktree with the primary instance. Its agents "
+                      f"edit only `binc-out/{name}/` there. Report the edit that you need as a blocker.")
+            return self.deny(state, binding, tool, path, reason, tree=[path])
         if binding is None:
             return None
-        path = str((cwd / target).resolve())
         outside = hr.outside_scope([path], binding["paths"], worktree_root(cwd))
         if outside:
             reason = (f"binc HR: {path} is outside your scope. You may edit only {', '.join(binding['paths'])}, "
                       "relative to your worktree root. Report the edit you need as a blocker.")
             return self.deny(state, binding, tool, path, reason, outside=outside)
+        if hr.is_test_of_test(path):
+            reason = (f"binc: `{path}` is a test of a test, by its name. binc never writes one. "
+                      "Test the script itself, or report what you need as a blocker.")
+            return self.deny(state, binding, tool, path, reason, test_of_test=[path])
         if hr.is_test_file(path) and not binding.get("allow_test_changes") and self.weakens(tool, path):
             reason = (f"binc HR: this edit leaves {path} with fewer tests or assertions. Deleting or weakening "
                       "a test needs the Client's approval. Fix the code instead, or report it as a blocker.")
@@ -86,19 +102,42 @@ class ScopeGuard:
         return None
 
     def check_command(self, agent_id: str) -> dict | None:
-        """Deny a bound worker's command that pushes, resets hard, cleans, or deletes a folder tree."""
+        """Deny a command of each binc agent, bound or not, that pushes, resets hard, cleans, deletes a tree, or sends.
+
+        A send is binc hr send, which puts a message in the inbox of a worker.
+        The guard reads the whole text of the command, heredoc text included.
+        """
         command = (self.event.get("tool_input") or {}).get("command", "")
         found = [label for pattern, label in UNSAFE if pattern.search(command)]
         if not found:
             return None
         cwd = Path(self.event.get("cwd") or ".")
-        state = state_dir(cwd)
+        state = state_dir(cwd, self.event.get("session_id"))
         binding = hr.binding_for_agent(state, agent_id)
-        if binding is None:
+        if binding is None and not (self.event.get("agent_type") or "").startswith("binc:"):
             return None
-        reason = (f"binc HR: a worker never runs {', '.join(found)}. The Chief Engineer does that, with the "
-                  "Client's permission. Report what you need as a blocker.")
+        labels = "`, `".join(found)
+        reason = (f"binc HR: the text of this command holds `{labels}`, and a worker never runs that. The guard reads "
+                  "the whole command, heredoc text included. Write a file with the Edit or the Write tool, never with "
+                  "a script inside a Bash command. Only the Chief Engineer runs such a command. Report what you need "
+                  "as a blocker.")
         return self.deny(state, binding, "Bash", command[:200], reason, unsafe=found)
+
+    def outside_instance_tree(self, state: Path, path: str, cwd: Path) -> bool:
+        """Return True for an edit by a session that shares the main worktree, of a file of that worktree.
+
+        The tree comes from the record of the event's session. The file is
+        outside the git folder and outside binc-out/<name>/. The two folders
+        come from instance.json, so the cwd of the agent does not count.
+        """
+        info = instance_info(state)
+        if not info or not info.get("git_dir") or not info.get("main_worktree") \
+                or session_tree(cwd, self.event.get("session_id")) != "shared":
+            return False
+        root, target = Path(info["main_worktree"]), Path(path)
+        if not target.is_relative_to(root) or target.is_relative_to(Path(info["git_dir"])):
+            return False
+        return bool(hr.outside_scope([path], [f"**/binc-out/{info['name']}/**"], root))
 
     def weakens(self, tool: str, path: str) -> bool:
         tool_input = self.event.get("tool_input") or {}
@@ -111,9 +150,11 @@ class ScopeGuard:
             return False
         return hr.test_markers(after) < hr.test_markers(before)
 
-    def deny(self, state: Path, binding: dict, tool: str, path: str, reason: str, **found: list) -> dict:
+    def deny(self, state: Path, binding: dict | None, tool: str, path: str, reason: str, **found: list) -> dict:
+        """Write the ScopeDenied ledger line, and return the denial. With no binding, the line has no worker."""
         record = {"event": "ScopeDenied", "agent_id": self.event.get("agent_id"),
-                  "agent_type": self.event.get("agent_type"), "worker": binding["worker"], "tool": tool, **found}
+                  "agent_type": self.event.get("agent_type"), "worker": binding["worker"] if binding else None,
+                  "tool": tool, **found}
         if tool == "Bash":
             record["command"] = path
         else:
@@ -123,81 +164,13 @@ class ScopeGuard:
                                        "permissionDecisionReason": reason}}
 
 
-def selftest() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        base = Path(temp).resolve()
-        os.environ["BINC_HOME"] = str(base / "home")
-        repo = base / "repo"
-        repo.mkdir()
-        state = state_dir(repo)
-        boss = hr.Hr(hr.HrParams(state=state, session="s1"))
-        worker = str(boss.hire("machinist"))
-        boss.bind(worker, "binc:machinist", ["src/**"])
-        hr.claim_binding(state, "a1", "binc:machinist")
-
-        def decide(path: str, agent_id: str | None = "a1", **tool_input: str) -> dict | None:
-            event = {"session_id": "s1", "cwd": str(repo), "hook_event_name": "PreToolUse",
-                     "tool_name": "Edit", "tool_input": {"file_path": path, **tool_input}}
-            if agent_id:
-                event.update(agent_id=agent_id, agent_type="binc:machinist")
-            return ScopeGuard(ScopeGuardParams(event=event)).decide()
-
-        ledger = state / "ledger" / "s1.jsonl"
-        assert decide("src/a/b.py") is None, "an edit inside the scope was denied"
-        assert not ledger.exists(), "an allowed edit wrote a ledger line"
-        denial = decide("README.md")
-        assert denial and denial["hookSpecificOutput"]["permissionDecision"] == "deny", denial
-        assert "src/**" in denial["hookSpecificOutput"]["permissionDecisionReason"], denial
-        assert len(ledger.read_text().splitlines()) == 1, "a denial must add exactly one ledger line"
-        assert decide("README.md", agent_id=None) is None, "a main-session edit was denied"
-        assert decide("README.md", agent_id="unbound") is None, "an unbound agent's edit was denied"
-
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            boss.watch(follow=False)
-        lines = printed.getvalue().splitlines()
-        assert len(lines) == 1 and lines[0].startswith(f"BREACH {worker} scope "), lines
-
-        test = "src/test_stats.py"
-        weaker = decide(test, old_string="    assert a\n    assert b\n", new_string="    assert a\n")
-        assert weaker and "fewer tests" in weaker["hookSpecificOutput"]["permissionDecisionReason"], weaker
-        assert decide(test, old_string="    assert a\n", new_string="    assert a\n    assert b\n") is None
-        assert decide("src/stats.py", old_string="assert a", new_string="") is None, "a non-test file was guarded"
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            boss.watch(follow=False)
-        assert printed.getvalue().splitlines()[-1].startswith(f"BREACH {worker} tests "), printed.getvalue()
-        boss.bind(worker, "binc:machinist", ["src/**"], allow_test_changes=True)
-        hr.claim_binding(state, "a1", "binc:machinist")
-        assert decide(test, old_string="assert a", new_string="") is None, "an allowed test change was denied"
-
-        def bash(command: str, agent_id: str | None = "a1") -> dict | None:
-            event = {"session_id": "s1", "cwd": str(repo), "hook_event_name": "PreToolUse",
-                     "tool_name": "Bash", "tool_input": {"command": command}}
-            if agent_id:
-                event.update(agent_id=agent_id, agent_type="binc:machinist")
-            return ScopeGuard(ScopeGuardParams(event=event)).decide()
-
-        for command in ("git push origin main", "git push --force", "git reset --hard HEAD~1",
-                        "git clean -fdx", "rm -rf build", "cd x && rm -r y"):
-            assert bash(command), f"{command} was allowed"
-        for command in ("ls -la", "git status", "rm notes.txt", "python3 -m unittest", "git reset HEAD file"):
-            assert bash(command) is None, f"{command} was denied"
-        assert bash("git push", agent_id=None) is None, "the main session was denied"
-        assert bash("git push", agent_id="unbound") is None, "an unbound agent was denied"
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            hr.Hr(hr.HrParams(state=state, session="s1")).watch(follow=False)
-        assert any(line.startswith(f"STRIKE {worker} unsafe") for line in printed.getvalue().splitlines()), \
-            printed.getvalue()
-    print("scope_guard: selftest passed")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--selftest", action="store_true", help="Run the self-test and exit.")
     if parser.parse_args().selftest:
-        selftest()
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import scope_guard_test
+        scope_guard_test.selftest()
         return
     decision = ScopeGuard(ScopeGuardParams(event=json.load(sys.stdin))).decide()
     if decision:

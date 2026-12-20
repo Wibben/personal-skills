@@ -9,8 +9,9 @@ A small validator walks the schema. It supports only the keywords that the
 schema uses, and stops with an error on any other keyword. The check also
 needs the schema's role keys to equal the keys of roles.json, each theme's
 key to equal its file name, each title to have three words or fewer, and
-the titles in a group to be different. check also prints the titles of
-two or three words, so a long title is easy to find.
+the titles in a group to be different, and the names of a theme's
+optional names list to be different. check also prints the titles of two
+or three words, so a long title is easy to find.
 
 Usage: binc themes check [FILE...] | list | new KEY [--from THEME] | --selftest
 """
@@ -19,10 +20,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -35,7 +34,7 @@ SCHEMA_NAME = "theme.schema.json"
 DEFAULT_THEME = "binc"
 KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 SUPPORTED = {"$schema", "$id", "$defs", "$ref", "title", "description", "type", "properties",
-             "required", "additionalProperties", "minLength", "maxLength", "pattern", "enum"}
+             "required", "additionalProperties", "minLength", "maxLength", "pattern", "enum", "items", "minItems"}
 MAX_WORDS = 3
 # Titles in one group must differ, so the Client can tell the holders apart.
 UNIQUE_GROUPS = (("people", "roles", "lenses"), ("crews",), ("departments",))
@@ -122,6 +121,10 @@ class Themes:
             repeated = sorted({title for title in group_titles if group_titles.count(title) > 1})
             if repeated:
                 self.problems.append(f"{path}: {', '.join(group)}: repeated title {', '.join(repeated)}")
+        names = theme.get("names", [])
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        if repeated:
+            self.problems.append(f"{path}: names: repeated name {', '.join(repeated)}")
 
     def titles(self, theme: dict[str, Any]) -> dict[str, str]:
         """Return every title that the Client reads, keyed by its key path."""
@@ -177,6 +180,14 @@ class Themes:
                 self.problems.append(f"{place}: longer than {schema['maxLength']} characters")
             if "pattern" in schema and not re.search(schema["pattern"], value):
                 self.problems.append(f"{place}: {value!r} does not match {schema['pattern']}")
+        elif kind == "array":
+            if not isinstance(value, list):
+                self.problems.append(f"{place}: must be an array")
+                return
+            if len(value) < schema.get("minItems", 0):
+                self.problems.append(f"{place}: fewer than {schema['minItems']} items")
+            for index, item in enumerate(value):
+                self.validate(item, schema["items"], path, f"{where}[{index}]")
         else:
             raise ValueError(f"{SCHEMA_NAME}: unsupported type {kind!r} at {place}")
 
@@ -212,100 +223,6 @@ class Themes:
         return target
 
 
-def selftest() -> None:
-    saved = os.environ.get("BINC_HOME")
-    with tempfile.TemporaryDirectory() as temp:
-        os.environ["BINC_HOME"] = temp
-        try:
-            run_selftest(Path(temp))
-        finally:
-            if saved is None:
-                os.environ.pop("BINC_HOME")
-            else:
-                os.environ["BINC_HOME"] = saved
-    print("check_themes: selftest passed")
-
-
-def run_selftest(home: Path) -> None:
-    themes = Themes()
-    assert themes.params.user_dir == home / "themes", "BINC_HOME does not move the user themes"
-    assert themes.check() == 3 and not themes.problems, themes.problems
-    assert [row[0] for row in themes.rows()] == ["binc", "kingdom", "mafia"]
-
-    path = themes.new("my-shop")
-    assert path == home / "themes" / "my-shop.json"
-    theme = json.loads(path.read_text())
-    assert theme["key"] == "my-shop" and theme["title"] == "My shop", theme
-    assert theme["roles"] == json.loads((THEMES_DIR / "binc.json").read_text())["roles"]
-    copied = Themes().new("royal", source="kingdom")
-    assert json.loads(copied.read_text())["people"]["chief-engineer"]["title"] == "King"
-    for key, source, expected in (("my-shop", "binc", "exists"), ("Bad_Key", "binc", "lower-case"),
-                                  ("-x", "binc", "lower-case"), ("other", "pirates", "no theme")):
-        try:
-            Themes().new(key, source)
-        except ValueError as error:
-            assert expected in str(error), error
-        else:
-            raise AssertionError(f"new {key} --from {source} did not refuse")
-
-    replaced = Themes().new("binc", source="mafia")
-    rows = {row[0]: row for row in Themes().rows()}
-    assert rows["my-shop"][2] == "user" and rows["binc"][2] == "user, replaces built-in, default", rows
-    replaced.unlink()
-    themes = Themes()
-    assert themes.check() == 5 and not themes.problems, themes.problems
-
-    good = json.loads((THEMES_DIR / "binc.json").read_text())
-    cases = {
-        "roles: missing key 'machinist'": lambda t: t["roles"].pop("machinist"),
-        "roles: extra key 'janitor'": lambda t: t["roles"].update(janitor=t["roles"]["machinist"]),
-        "top level: missing key 'crews'": lambda t: t.pop("crews"),
-        "top level: missing key 'departments'": lambda t: t.pop("departments"),
-        "departments: extra key 'places'": lambda t: t["departments"].update(places="Places"),
-        "top level: extra key 'events'": lambda t: t.update(events={}),
-        "roles.architect: missing key 'form'": lambda t: t["roles"]["architect"].pop("form"),
-        "roles.foreman.form: '<name> the <title>' is not one of":
-            lambda t: t["roles"]["foreman"].update(form="<name> the <title>"),
-        "crews.line: shorter than 1": lambda t: t["crews"].update(line=""),
-        "people.client: must be a string": lambda t: t["people"].update(client=3),
-        "roles.principal.title: ' Principal' does not match":
-            lambda t: t["roles"]["principal"].update(title=" Principal"),
-        "key: 'other' must equal the file name": lambda t: t.update(key="other"),
-        "repeated title Architect": lambda t: t["roles"]["principal"].update(title="Architect"),
-        "repeated title Client": lambda t: t["people"]["chief-engineer"].update(title="Client"),
-        "repeated title Design": lambda t: t["departments"].update(qc="Design"),
-        "people.client: 'Out-of-Town Boss' has more than 3 words":
-            lambda t: t["people"].update(client="Out-of-Town Boss"),
-        "roles.principal.title: 'Lord President of the Council' has more than 3 words":
-            lambda t: t["roles"]["principal"].update(title="Lord President of the Council"),
-    }
-    assert [word_count(t) for t in ("Don", "Tech Lead", "the Treasury", "Man-at-Arms",
-                                    "Shipping and Receiving", "the")] == [1, 2, 1, 3, 3, 1]
-    themes = Themes()
-    themes.check([THEMES_DIR / "binc.json"])
-    assert "Shipping and Receiving" in themes.long_titles[THEMES_DIR / "binc.json"]
-    assert "Machinist" not in themes.long_titles[THEMES_DIR / "binc.json"]
-
-    broken = home / "broken" / "binc.json"
-    broken.parent.mkdir()
-    for expected, change in cases.items():
-        theme = json.loads(json.dumps(good))
-        change(theme)
-        broken.write_text(json.dumps(theme))
-        themes = Themes()
-        assert themes.check([broken]) == 1, "check FILE checked other files"
-        assert any(p.startswith(f"{broken}: ") and expected in p for p in themes.problems), \
-            f"{expected!r} not in {themes.problems}"
-
-    roles_file = home / "roles.json"
-    roles = json.loads((THEMES_DIR.parent / "roles.json").read_text())
-    roles["janitor"] = roles["machinist"]
-    roles_file.write_text(json.dumps(roles))
-    themes = Themes(ThemesParams(roles_file=roles_file))
-    themes.check()
-    assert any("roles must equal" in p for p in themes.problems), "a new role in roles.json passed"
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(prog="binc themes", description=__doc__.split("\n\n")[0])
     parser.add_argument("--selftest", action="store_true",
@@ -320,7 +237,9 @@ def main() -> None:
                      help="The theme to copy. Default: binc.")
     args = parser.parse_args()
     if args.selftest:
-        selftest()
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import check_themes_test
+        check_themes_test.selftest()
         return
     if args.command is None:
         parser.error("give a command: check, list, or new")

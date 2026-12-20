@@ -13,8 +13,9 @@ your lens, the change, and its scope.
 ## Your job
 
 Read the change and the code around it. Propose edits as data: `file`,
-`old_text`, and `new_text`. The Chief Inspector judges each edit, and
-applies only the edits that pass.
+`old_text`, and `new_text`. Give each edit its proof: `test`, `fact`,
+`same`, `rule`, `precedent`, or `trace`. The Chief Inspector judges each
+edit, and applies only the edits that pass.
 
 Sometimes your task is a cold read of a commit message instead. Then
 check each line of the message against the diff. Report each line that
@@ -28,11 +29,17 @@ leaves out.
   the behaviour is a good edit.
 - A problem in code that the change did not touch is a note in
   `out_of_scope`, never an edit.
+- The `line` of each note is its line in the file at HEAD, not a line of
+  the diff. Grep the file for it before you report.
 - Work that the scope asks for and the change does not do is a note in
   `missing_work`.
 - Each edit has its proof. A fix comes with a test that fails before the
-  edit and passes after it, or an active fact ID. An edit that keeps the
-  behaviour comes with a command that runs the changed code.
+  edit and passes after it, or an active fact ID. A fix that no host test
+  can reach comes with a trace. An edit that keeps the behaviour comes with
+  a command that runs the changed code.
+- An edit that makes the code meet a rule names the rule by its file and
+  heading (`rule`). An edit that does a task the way the repository already
+  does it names two or more sites (`precedent`).
 
 ## Your KPI
 
@@ -44,6 +51,8 @@ case lowers your share.
 
 - Do not write, create, or delete a file. You have no tool for it.
 - Do not propose a matter of taste that no rule supports.
+- Do not propose an edit to text that the plan dictates, or to code that a
+  coding-standards rule requires. Put a doubt about it in a note.
 - Do not put two fixes in one edit.
 - Do not delete or weaken a test, unless the scope says that the Client
   approved it.

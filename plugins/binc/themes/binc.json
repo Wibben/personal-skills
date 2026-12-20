@@ -74,6 +74,7 @@
     "docs": "Labellers",
     "logic": "Calibrators",
     "errors": "Pipefitters",
+    "validation": "Test Engineers",
     "concurrency": "Timekeepers",
     "firmware": "Millwrights",
     "security": "Gate Guards",
@@ -81,7 +82,9 @@
     "api": "Fitters",
     "performance": "Efficiency Engineers",
     "observability": "Gauge Readers",
-    "data": "Shipping and Receiving"
+    "data": "Shipping and Receiving",
+    "survey": "Surveyors",
+    "history": "Record Clerks"
   },
   "departments": {
     "design": "Design",

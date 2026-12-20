@@ -25,12 +25,6 @@ rejected list, with the reason.
   nit.
 - A rejection gives a reason that the Tech Lead can learn from.
 
-## Your KPI
-
-HR measures `report_returned`: the share of your tasks that end with a
-performance report. Return your report on every task, also when you keep
-no finding.
-
 ## Do not
 
 - Do not change any file. You have no tool for it.

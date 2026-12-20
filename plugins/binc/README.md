@@ -50,7 +50,6 @@ cards name them, and `binc roles check` fails when one is missing:
 | `staged-plan` | The plan template and its conventions |
 | `debugging` | The debug plan and the rules of the lab |
 | `delegation` | How the Chief Engineer briefs, runs, and judges workers |
-| `config-cleanup` | The knowledge-hygiene rules for facts and lessons |
 
 Each skill works without binc, and none of them names binc. `setup-session`
 installs them on each machine. binc looks for each skill in this
@@ -84,12 +83,16 @@ Skills and workers run every script through `binc`, never by path.
 | Command | Does |
 |---|---|
 | `binc consult <command>` | Keeps each subject's knowledge store: subjects, sources, facts, and the digest that workers read. `binc consult --help` lists the commands |
-| `binc finance <command>` | Prints each role's tier and effort under a profile, and checks a model assignment. `binc finance --help` lists the commands |
-| `binc hr <command>` | Hires, binds, watches, reviews, and fires the named workers. `binc hr --help` lists the commands |
-| `binc pm vet <file>` | Checks a draft ticket comment: at most 5 lines, and the prose checks of the `asd-ste100` skill |
-| `binc qc metrics` | Measures the complexity of each function that a change touches, before and after. `--help` lists the options |
+| `binc finance <command>` | Prints each role's tier and effort under a profile, checks a model assignment, and reports the tokens and the cost of each role for a period. `binc finance --help` lists the commands |
+| `binc hr <command>` | Hires, binds, watches, reviews, and fires the named workers. Prints the roster, restaffs a team, and counts the restarts of a stage. Adds a project directive for a role, prints the correction for a strike, and writes and sends the messages for a worker. Links the task records to the new commits after a cleanup. `binc hr --help` lists the commands |
+| `binc pm vet <file>` | Checks a draft ticket comment: at most 5 lines outside the stage list, and the prose checks of the `asd-ste100` skill |
+| `binc pm comment get`, `binc pm comment set` | Keeps the comment ID and the last sent body of each ticket's progress comment, in one record folder for each plan. `get` prints both as JSON, and `set` stores them |
+| `binc qc cleanup` | Folds each group of commits that are not pushed into one commit, and can put the groups in a new order. It keeps the final tree, refuses a range that it must not change, and writes the map of the hashes. `--check` runs a command on each new commit before the branch moves. It also removes the worktrees, the branches, and the scratch folders that binc made. `--sweep` only removes, `--made` records a worktree, and `--dry-run` changes nothing. `--selftest` runs its self-test. `--help` lists the options |
+| `binc qc metrics` | Measures the complexity of each function that a change touches, before and after. Also counts the lines and the prose of each changed file, the comment blocks over a limit, and the lines of the diff. The prose counts come from `comment-check.py` of the `coding-standards` skill. `--selftest` runs its self-test. `--help` lists the options |
+| `binc qc survey` | Prints a structure report of a change. It lists each changed file with its lines at the base and at HEAD, and the new files. For each new function, it names the existing functions that have its name, or its first and last word. It also lists each import or include line that the change adds. `--selftest` runs its self-test. `--help` lists the options |
 | `binc roles check` | Checks `roles.json`, each role card against it, and the skills that each card preloads. It also checks the QC specialty table against `workflow.js`, each relative link in the plugin's Markdown, and the required skills. `--selftest` tests the check |
-| `binc state [PATH]` | Prints the project's state folder |
+| `binc state [PATH]` | Prints the state folder of the session's instance. `--primary` prints the folder of the primary instance, and `--use NAME` gives the session a secondary instance |
+| `binc tests freeze`, `binc tests check` | Freezes the test definitions of a Python file in a snapshot, and names each one that changed or went away since. Execution uses it when a stage's tests are in the file that the Machinist changes. `--selftest` runs its self-test. `--help` lists the options |
 | `binc themes <command>` | Checks, lists, and creates themes. See [themes](themes/README.md) |
 
 ## Run a department alone
@@ -108,6 +111,9 @@ Chief Engineer's part.
 | `/binc:qc [branch] [scope] [specialties]` | The QC shift report: the edits applied and dropped, per crew, and the metrics before and after |
 | `/binc:hr review <role>` | A `PASS`, `FAIL`, or `NOT JUDGED` line for each worker of the role and each KPI |
 
+Give `--instance <name>` to a skill to run it in a secondary instance,
+which has its own staff. "Instances" in `policy.md` has the rules.
+
 ## Roles
 
 `roles.json` lists the 13 roles. For each one it gives:
@@ -119,7 +125,8 @@ Chief Engineer's part.
 
 binc keeps its state outside every repository, in
 `~/.claude/binc/<project>/`. `<project>` is the repository's folder name
-and a short hash of its path. Set `BINC_HOME` to move it.
+and a short hash of its path. Set `BINC_HOME` to move it. A secondary
+instance uses `~/.claude/binc/<project>-<name>/`.
 
 ## Platform facts
 
@@ -133,3 +140,5 @@ docs and in a live session on Claude Code 2.1.352.
 | The Agent tool takes a per-call `model` and `effort` (v2.1.292 and later) | [Subagents](https://code.claude.com/docs/en/sub-agents.md) |
 | A subagent can start subagents, each in a worktree, up to three levels deep. It does not wait for them by default | [Subagents](https://code.claude.com/docs/en/sub-agents.md), and a live test |
 | A plugin linked into `~/.claude/skills/` loads as `<name>@skills-dir` | [Skills](https://code.claude.com/docs/en/skills.md), and a live test |
+| A `PostToolUse` hook returns `additionalContext`, and the subagent that made the tool call reads it | [Hooks](https://code.claude.com/docs/en/hooks.md), and a live test |
+| A SessionStart hook gets the session ID, and gives it to each Bash command of the session and of its subagents through `$CLAUDE_ENV_FILE` | [Hooks](https://code.claude.com/docs/en/hooks.md), and a live test |

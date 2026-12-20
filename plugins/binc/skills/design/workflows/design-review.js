@@ -15,7 +15,9 @@ const LENSES = [
 - a stage that depends on a later stage, or on work that no stage does
 - a precondition that a stage needs and its Additional context does not state
 - stages in the wrong order: groundwork and refactors go before the features that need them
-- a step that cannot run before an earlier step in the same stage`,
+- a step that cannot run before an earlier step in the same stage
+- an entry point or a caller of a changed function that no stage converts, or that a stage breaks until a later stage
+- a shared block or a base type that carries a field that most of its users do not have`,
   },
   {
     name: 'the Auditor',
@@ -24,7 +26,8 @@ const LENSES = [
 - a Green: line with no matching row in the verification table, or a row with no stage
 - a run that repeats N times where nothing checks that the count equals N
 - a check pattern that does not match the output that the plan says the code prints
-- a stage that does not keep the tests in "What passes today" passing`,
+- a stage that does not keep the tests in "What passes today" passing
+- a stage that removes duplicates with no Green line that counts the copies left`,
   },
   {
     name: 'the Pruner',
@@ -35,6 +38,7 @@ const LENSES = [
 - text that records how the plan changed, rejected options, or "Decision" labels
 - a reason given more than once, or a "do not" with no real temptation behind it
 - an Extension point bullet with a future use that names no source: a ticket, the Client's words, or code that already repeats the shape
+- a requirement to keep an incidental property of the old code, such as option order or exact output text, with no consumer named for it
 A structure that an Extension point bullet names, with a source for each use, is not over-engineering. Do not report it as one.`,
   },
   {
@@ -89,9 +93,10 @@ const CONFIRMED = {
         properties: {
           ...FINDING_ITEM.properties,
           found_by: { type: 'array', items: { type: 'string' } },
+          sources: { type: 'array', items: { type: 'string' }, description: 'The id of each finding that you merged into this one' },
           evidence: { type: 'string', description: 'What in the plan or the repository confirms it' },
         },
-        required: [...FINDING_ITEM.required, 'found_by', 'evidence'],
+        required: [...FINDING_ITEM.required, 'found_by', 'sources', 'evidence'],
       },
     },
     rejected: {
@@ -119,6 +124,17 @@ for (const [role, count] of Object.entries(planned)) {
 const techLeads = args.workers['tech-lead']
 const principal = args.workers.principal[0]
 const models = args.models || {}
+
+// The id of a finding: the lens number and the finding number, each from 1. So 4.2 is the second finding of the New Hire.
+function findingId(lensIndex, findingIndex) {
+  return `${lensIndex + 1}.${findingIndex + 1}`
+}
+
+// The count of the ids that are in the sources of one or more kept findings. So it is never more than ids.length.
+function keptCount(ids, kept) {
+  const sources = new Set(kept.flatMap(finding => finding.sources || []))
+  return ids.filter(id => sources.has(id)).length
+}
 
 function workerBrief(worker) {
   return `Your personnel file is ${worker}. Read it first. End with your performance report in the report field.\n\n`
@@ -154,7 +170,7 @@ const reviews = await parallel(LENSES.map((lead, index) => () =>
   runAs('tech-lead', reviewPrompt(lead, techLeads[index]), { label: `Tech Lead: ${lead.name}`, phase: 'Review', schema: REVIEW })))
 const missing = LENSES.filter((lead, index) => !reviews[index]).map(lead => lead.name)
 if (missing.length) log(`No review from: ${missing.join(', ')}.`)
-const all = LENSES.flatMap((lead, index) => (reviews[index] ? reviews[index].findings.map(finding => ({ found_by: lead.name, ...finding })) : []))
+const all = LENSES.flatMap((lead, index) => (reviews[index] ? reviews[index].findings.map((finding, number) => ({ found_by: lead.name, ...finding, id: findingId(index, number) })) : []))
 
 phase('Confirm')
 let confirmed = { findings: [], rejected: [], report: null }
@@ -165,7 +181,7 @@ ${CONTEXT}
 
 For each finding below:
 1. Check it against the plan text and the code. Keep it only if you can confirm it, and say what confirms it.
-2. Merge findings that describe the same problem, and list every Tech Lead who found it.
+2. Merge findings that describe the same problem, and list every Tech Lead who found it. In sources, give the id of each finding that you merged into it. Give each id in one kept finding at most.
 3. Correct the severity if it is wrong.
 Put every finding that you cannot confirm in rejected, with the reason. Order the kept findings: blocking first, then should_fix, then nit.
 
@@ -178,10 +194,10 @@ ${JSON.stringify(all, null, 1)}`
 // One performance report for each planned worker that ran, with the metrics that HR needs.
 const workerReports = LENSES.map((lead, index) => reviews[index] && {
   role: 'tech-lead', worker: techLeads[index], label: `Tech Lead: ${lead.name}`, report: reviews[index].report,
-  metrics: { finding_kept: [confirmed.findings.filter(finding => finding.found_by.includes(lead.name)).length, reviews[index].findings.length] },
+  metrics: { finding_kept: [keptCount(reviews[index].findings.map((finding, number) => findingId(index, number)), confirmed.findings), reviews[index].findings.length] },
 }).filter(Boolean)
 if (confirmed.report) {
-  workerReports.push({ role: 'principal', worker: principal, label: 'The Principal', report: confirmed.report, metrics: { report_returned: [1, 1] } })
+  workerReports.push({ role: 'principal', worker: principal, label: 'The Principal', report: confirmed.report, metrics: {} })
 }
 const { report, ...result } = confirmed
 return {

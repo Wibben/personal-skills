@@ -1,5 +1,5 @@
 {
-  "description": "binc: put the binc command on the PATH. HR: keep a ledger of each subagent's events, keep bound workers inside their scope, and block their unsafe commands",
+  "description": "binc: put the binc command on the PATH, and give each Bash command its session ID. HR: keep a ledger of each subagent's events, keep bound workers inside their scope, and block the unsafe commands of each binc worker, and give each bound worker its inbox",
   "hooks": {
     "SessionStart": [
       {
@@ -41,6 +41,11 @@
       {
         "hooks": [
           {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+        ]
+      },
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_inbox.py\"", "timeout": 10}
         ]
       }
     ],

@@ -1,0 +1,1436 @@
+#!/usr/bin/env python3
+"""Self-test of hr.py, which `binc hr --selftest` runs."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterator
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hr import (  # noqa: E402
+    PLUGIN_DIR, NAMES, STANDING_NOTES_LINES, LESSONS_LIMIT, PROJECT_FACTS, STRIKE_LIMIT, TOKEN_KEYS, CORRECTIONS,
+    MESSAGES, now_timestamp, append_ledger, load_bindings, claim_binding, binding_for_agent, take_inbox,
+    format_message, parse_message, outside_scope, is_test_file, test_markers, sum_transcript_usage, Personnel,
+    HrParams, Hr, Watcher,
+)
+import hr as script_module  # noqa: E402
+from binc_state import state_dir  # noqa: E402
+
+
+def selftest() -> None:
+    failed: list[str] = []
+
+    def run_case(case, *args: object) -> None:
+        """Run one case. Report its failure, and go on with the next case."""
+        try:
+            case(*args)
+        except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
+            failed.append(case.__name__)
+            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
+            print(f"hr: FAIL {case.__name__}: {detail}", file=sys.stderr)
+
+    with tempfile.TemporaryDirectory() as temp:
+        os.environ["BINC_HOME"] = temp
+        hr = Hr(HrParams(state=Path(temp) / "demo-000000", session="s1"))
+        first, second = hr.hire("machinist"), hr.hire("machinist")
+        assert first != second and first.is_file(), (first, second)
+        with swapped(NAMES=(first.stem.split("-")[-1], "Zed", "Yan"), SPECIAL_NAMES={}):
+            hr.fire(str(first))
+            third = hr.hire("machinist")
+        assert third.stem.endswith("Zed") or third.stem.endswith("Yan"), f"{third} reuses a fired name"
+
+        hr.bind(str(second), "binc:machinist", ["src/**"])
+        assert claim_binding(hr.state, "agent-a", "binc:machinist")["worker"] == str(second)
+        hr.bind(str(third), "binc:machinist", ["docs/**"])
+        assert claim_binding(hr.state, "agent-b", "binc:machinist")["worker"] == str(third)
+        assert binding_for_agent(hr.state, "agent-a")["worker"] == str(second)
+        assert claim_binding(hr.state, "agent-c", "binc:machinist") is None
+
+        root = Path("/repo")
+        assert outside_scope(["/repo/src/a/b.py", "/repo/docs/x.md"], ["src/**"], root) == ["/repo/docs/x.md"]
+        assert outside_scope(["/repo/src/b.py"], ["src/*.py"], root) == []
+        assert outside_scope(["/repo/src/a/b.py"], ["src/*.py"], root) == ["/repo/src/a/b.py"]
+        assert outside_scope(["/state/h/x.md"], ["/state/h/*.md"], root) == []
+
+        watcher = Watcher()
+        fail = {"event": "PostToolUseFailure", "worker": "W", "command": "make"}
+        printed = [watcher.feed(fail) for _ in range(6)]
+        assert [len(p) for p in printed] == [0, 0, 1, 0, 0, 1], printed
+        assert printed[2][0].startswith("STRIKE W repeat-fail") and printed[5][0].startswith("BREACH W"), printed
+        watcher.feed({"event": "PeriodEnd"})
+        printed = [watcher.feed(fail) for _ in range(3)]
+        assert printed[2] and printed[2][0].startswith("STRIKE W repeat-fail"), printed
+        watcher = Watcher()
+        assert watcher.feed({"event": "PostToolUse", "worker": "W", "paths": ["/x"], "outside": ["/x"]}) \
+            == ["BREACH W scope /x"]
+        assert watcher.feed({"event": "PostToolUseFailure", "command": "make"}) == []
+        assert watcher.feed({"event": "PostToolUse", "worker": "W", "paths": ["/t"], "tests": ["/t"]}) \
+            == ["BREACH W tests /t"]
+        assert is_test_file("src/test_stats.py") and is_test_file("tests/data.json") and is_test_file("a/b.spec.ts")
+        assert not is_test_file("src/stats.py") and not is_test_file("src/contest.py")
+        assert test_markers("def test_a():\n    assert x\n    assert y\n") == 3
+
+        task = {"did": "d", "learned": "keep the build warm", "blockers": "",
+                "metrics": {"green_first_try": [1, 1]},
+                "tokens": {"input": 5, "cache_write": 1, "cache_read": 2, "output": 3, "model": "m"}}
+        hr.period("start", "plan-1")
+        for _ in range(2):
+            hr.report(str(second), json.dumps(task))
+        person = Personnel.parse(second.read_text())
+        assert person.tokens == {"input": 10, "cache_write": 2, "cache_read": 4, "output": 6}, person.tokens
+        assert person.log[0]["period"] == "plan-1"
+        assert f"- **Policy:** {PLUGIN_DIR / 'policy.md'}" in second.read_text(), "the file does not name the policy"
+        lines = hr.review("machinist", None)
+        assert any(line.startswith(f"NOT JUDGED {second} green_first_try: 2 of 3") for line in lines), lines
+        hr.report(str(second), json.dumps({**task, "metrics": {"green_first_try": [0, 1]}}))
+        lines = hr.review("machinist", None)
+        assert any(line.startswith(f"PASS {second} green_first_try 0.67") for line in lines), lines
+        assert "- keep the build warm" in hr.lessons_path("machinist").read_text()
+        hr.period("end", None)
+
+        def chief_engineer_case() -> None:
+            chief = hr.chief_engineer()
+            assert chief == hr.chief_engineer(), "a second call named another Chief Engineer"
+            # Step 4a: the Chief Engineer's name comes from its name bank, not only from NAMES.
+            assert chief.parent.name == "office", chief
+            assert any(worker_name(chief) in group for group in hr.name_bank("chief-engineer")), \
+                f"{chief} has a name that is in no group of name_bank('chief-engineer')"
+            assert chief not in hr.worker_files("machinist"), "the Chief Engineer counts as a Machinist"
+
+        run_case(chief_engineer_case)
+
+        def tokens_case() -> None:
+            # Step 3a: the tokens of a label hold wall_s. A transcript with no timestamp gives 0.
+            run = Path(temp) / "run"
+            run.mkdir()
+            (run / "journal.jsonl").write_text(
+                json.dumps({"type": "started", "agentId": "x1", "label": "Inspector: logic"}) + "\n"
+                + json.dumps({"type": "started", "agentId": "x2", "label": "Chief Inspector"}) + "\n")
+            for agent, numbers in (("x1", (1, 2, 3, 4)), ("x2", (10, 20, 30, 40))):
+                usage = dict(zip(TOKEN_KEYS.values(), numbers))
+                lines_out = [{"message": {"id": f"{agent}-m1", "model": "m", "usage": usage}},
+                             {"message": {"id": f"{agent}-m1", "model": "m", "usage": usage}},
+                             {"message": {"id": f"{agent}-m2", "model": "m", "usage": usage}}]
+                (run / f"agent-{agent}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in lines_out))
+            totals = hr.tokens(run)
+            assert totals["Inspector: logic"] == {"input": 2, "cache_write": 4, "cache_read": 6, "output": 8,
+                                                  "model": "m", "wall_s": 0}, \
+                f"a transcript with no timestamp does not give wall_s 0: {totals}"
+            assert totals["Chief Inspector"]["output"] == 80, totals
+
+        run_case(tokens_case)
+        for case in (lessons_test, fire_test, escaped_test, wall_time_test, time_test, agent_id_test,
+                     restart_test, restart_cli_test,
+                     numeral_test, name_bank_test, both_lists_test, draw_order_test, architect_draw_test,
+                     chief_name_test, theme_names_test, theme_cli_test,
+                     roster_test, fire_reason_test, review_all_test, zero_total_test, restaff_test,
+                     restaff_refusal_test,
+                     directives_test, directive_command_test, correction_test, state_folder_cli_test,
+                     correction_message_test, message_cli_test, message_check_cli_test, take_inbox_test,
+                     send_cli_test, send_limit_test, remap_test, remap_cli_test, ledger_tokens_test,
+                     ledger_unbound_test, bind_space_test):
+            run_case(case, Path(temp))
+        for case in (stall_window_case, stall_line_case, stall_distinct_case, stall_repeat_case,
+                     stall_newest_case, special_data_case, architect_stall_case, architect_glob_case,
+                     message_table_case, message_format_case, message_round_trip_case, message_parse_case,
+                     delivered_watch_case, test_of_test_case):
+            run_case(case)
+    if failed:
+        sys.exit(f"hr: selftest failed: {', '.join(failed)}")
+    print("hr: selftest passed")
+
+
+def transcript_line(when: str | None, message_id: str | None) -> str:
+    """Return one transcript line: a message with usage 1, 2, 3, 4, or a user line when message_id is None."""
+    record: dict = {} if when is None else {"timestamp": when}
+    if message_id is None:
+        record.update(type="user", message={"role": "user", "content": "x"})
+    else:
+        record["message"] = {"id": message_id, "model": "m", "usage": dict(zip(TOKEN_KEYS.values(), (1, 2, 3, 4)))}
+    return json.dumps(record) + "\n"
+
+
+def wall_time_test(base: Path) -> None:
+    """Step 3a: wall_s is the time from the first to the last timestamp of a transcript, in whole seconds."""
+    one = base / "wall-one.jsonl"
+    one.write_text(transcript_line("2026-12-18T09:11:38.430Z", None)
+                   + transcript_line("2026-12-18T09:12:08.430Z", "m1")
+                   + transcript_line("2026-12-18T09:13:08.430Z", "m2"))
+    usage = sum_transcript_usage(one)
+    assert usage.get("wall_s") == 90, f"timestamps from 09:11:38 to 09:13:08 do not give wall_s 90: {usage}"
+    assert (usage["input"], usage["output"]) == (2, 8), f"the timestamps changed the token sums: {usage}"
+
+    run = base / "wall-run"
+    run.mkdir()
+    (run / "journal.jsonl").write_text(
+        json.dumps({"type": "started", "agentId": "y1", "label": "Machinist"}) + "\n"
+        + json.dumps({"type": "started", "agentId": "y2", "label": "Machinist"}) + "\n")
+    (run / "agent-y1.jsonl").write_text(transcript_line("2026-12-18T10:00:00.000Z", "y1-m1")
+                                        + transcript_line("2026-12-18T10:00:30.000Z", "y1-m2"))
+    (run / "agent-y2.jsonl").write_text(transcript_line("2026-12-18T11:00:00.000Z", "y2-m1")
+                                        + transcript_line("2026-12-18T11:01:00.000Z", "y2-m2"))
+    totals = hr_for(base, "wall-000000").tokens(run)
+    assert totals["Machinist"].get("wall_s") == 90, \
+        f"binc hr tokens does not add the wall_s of each agent of a label (30 + 60): {totals}"
+    assert totals["Machinist"]["input"] == 4, totals
+
+
+def hr_for(base: Path, folder: str) -> Hr:
+    return Hr(HrParams(state=base / folder))
+
+
+def time_test(base: Path) -> None:
+    """Step 3a: the personnel file holds the total time, and review prints the time of each task."""
+    hr = hr_for(base, "time-000000")
+    tokens = {"input": 1, "cache_write": 0, "cache_read": 0, "output": 1, "model": "m"}
+    task = {"did": "d", "learned": "", "blockers": ""}
+    worker = hr.hire("toolmaker")
+    for wall_s in (30, 60):
+        hr.report(str(worker), json.dumps({**task, "tokens": {**tokens, "wall_s": wall_s}}))
+    header = worker.read_text().split("## Standing notes", 1)[0].splitlines()
+    assert "- **Time:** 90 s" in header, f"two tasks of 30 s and 60 s give no header line '- **Time:** 90 s': {header}"
+    lines = [line for line in hr.review("toolmaker", None) if line.strip().startswith(f"tokens {worker} ")]
+    assert len(lines) == 2 and lines[0].endswith(", wall_s 30") and lines[1].endswith(", wall_s 60"), \
+        f"review does not end the task lines with ', wall_s 30' and ', wall_s 60': {lines}"
+
+    # A personnel file with no Time line parses as 0 s.
+    legacy = hr.hire("toolmaker")
+    legacy.write_text("".join(line for line in legacy.read_text().splitlines(keepends=True)
+                              if not line.startswith("- **Time:**")))
+    hr.report(str(legacy), json.dumps({**task, "tokens": {**tokens, "wall_s": 30}}))
+    hr.report(str(legacy), json.dumps(task))
+    assert "- **Time:** 30 s" in legacy.read_text().splitlines(), \
+        f"a file with no Time line and one task of 30 s has no line '- **Time:** 30 s':\n{legacy.read_text()}"
+
+
+def agent_id_test(base: Path) -> None:
+    """Step 3a: a report can name its agent, and the log keeps the agent ID."""
+    hr = hr_for(base, "agent-id-000000")
+    worker = hr.hire("machinist")
+    errors = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(errors):
+            hr.report(str(worker), json.dumps({"did": "d", "learned": "", "blockers": "", "agent_id": "a7f3"}))
+    except SystemExit:
+        raise AssertionError(f"binc hr report refused the agent_id key: {errors.getvalue().strip()}") from None
+    entry = Personnel.parse(worker.read_text()).log[-1]
+    assert entry.get("agent_id") == "a7f3", f"the log entry does not keep agent_id: {entry}"
+
+
+LEDGER_PAST = "2020-01-01T00:00:00+00:00"
+
+
+def ledger_future(second: int) -> str:
+    """Return a ledger time of the year 2099, which is after each record of the self-test."""
+    return f"2099-01-01T00:00:{second:02d}+00:00"
+
+
+def stop_line(when: str, worker: str | None, agent_id: str, tokens: dict | None) -> dict:
+    """Return a SubagentStop ledger line with a fixed time."""
+    return {"event_timestamp": when, "event": "SubagentStop", "agent_id": agent_id, "worker": worker,
+            "tokens": tokens}
+
+
+def usage(numbers: tuple[int, ...], model: str, wall_s: int | None = None) -> dict:
+    """Return the tokens of one run: the numbers in the order of TOKEN_KEYS, the model, and wall_s when given."""
+    tokens = {**dict(zip(TOKEN_KEYS, numbers)), "model": model}
+    return tokens if wall_s is None else {**tokens, "wall_s": wall_s}
+
+
+def ledger_tokens_test(base: Path) -> None:
+    """Step 2b: a report with no tokens gets the sum of the worker's stop lines after its last record."""
+    hr = Hr(HrParams(state=base / "ledger-tokens-000000", session="s1"))
+    worker, other, fresh = hr.hire("machinist"), hr.hire("machinist"), hr.hire("machinist")
+    task = {"did": "d", "learned": "", "blockers": ""}
+    for line in (stop_line(LEDGER_PAST, str(worker), "agent-t0", usage((1000,) * 4, "m0", 1000)),
+                 stop_line(ledger_future(1), str(worker), "agent-t1", usage((1, 2, 3, 4), "m1")),
+                 stop_line(ledger_future(2), str(worker), "agent-t3", usage((10, 20, 30, 40), "m3", 60)),
+                 stop_line(ledger_future(3), str(worker), "agent-t2", None),
+                 stop_line(ledger_future(4), str(other), "agent-o1", usage((10 ** 6,) * 4, "mo", 10 ** 6)),
+                 stop_line(LEDGER_PAST, str(fresh), "agent-f1", usage((7, 0, 0, 9), "mf", 5))):
+        append_ledger(hr.state, "s1", line)
+    given = usage((5, 6, 7, 8), "given", 30)
+    hr.report(str(worker), json.dumps({**task, "tokens": given, "agent_id": "agent-given"}))
+    entry = Personnel.parse(worker.read_text()).log[-1]
+    assert (entry.get("tokens"), entry.get("agent_id")) == (given, "agent-given"), \
+        f"a report with tokens and agent_id does not keep both as given: {entry}"
+    # A stop line at the same second as the last record is not after it.
+    append_ledger(hr.state, "s1", stop_line(entry["recorded_timestamp"], str(worker), "agent-same",
+                                            usage((10 ** 4,) * 4, "same", 10 ** 4)))
+    hr.report(str(worker), json.dumps(task))
+    entry = Personnel.parse(worker.read_text()).log[-1]
+    filled = usage((11, 22, 33, 44), "m3", 60)
+    assert entry.get("tokens") == filled, \
+        f"a report with no tokens does not get the sum of the worker's stop lines after its last record " \
+        f"{filled}: {entry.get('tokens')}"
+    assert entry.get("agent_id") == "agent-t2", \
+        f"a report with no agent_id does not get the agent of the worker's last stop line, agent-t2: {entry}"
+    person = Personnel.parse(worker.read_text())
+    assert (person.tokens, person.wall_s) == ({"input": 16, "cache_write": 28, "cache_read": 40, "output": 52}, 90), \
+        f"the header does not add the given and the filled tokens and time: {person.tokens}, {person.wall_s} s"
+    hr.report(str(fresh), json.dumps(task))
+    tokens = Personnel.parse(fresh.read_text()).log[-1].get("tokens")
+    assert tokens == usage((7, 0, 0, 9), "mf", 5), \
+        f"a worker with an empty log does not get the tokens of its stop line of 2020: {tokens}"
+
+    project, cli_hr = cli_project(base, "ledger-tokens-project")
+    cli_worker = cli_hr.hire("machinist")
+    line_tokens = usage((3, 1, 4, 1), "mc", 9)
+    append_ledger(cli_hr.state, "s9", stop_line(ledger_future(1), str(cli_worker), "agent-c1", line_tokens))
+    out = run_binc(project, "report", str(cli_worker), json.dumps(task))
+    assert out.returncode == 0, f"binc hr report with no tokens exits {out.returncode}: {out.stderr.strip()}"
+    tokens = Personnel.parse(cli_worker.read_text()).log[-1].get("tokens")
+    assert tokens == line_tokens, \
+        f"binc hr report with no tokens does not record the tokens of the stop line in ledger/current: {tokens}"
+
+
+def ledger_unbound_test(base: Path) -> None:
+    """Step 2b: a worker with no binding gets the tokens of the stop lines of the agent_id that its report gives."""
+    hr = Hr(HrParams(state=base / "ledger-unbound-000000", session="s1"))
+    named, unnamed = hr.hire("process-engineer"), hr.hire("process-engineer")
+    line_tokens = usage((2, 7, 1, 8), "mu", 12)
+    append_ledger(hr.state, "s1", stop_line(ledger_future(1), None, "agent-u1", line_tokens))
+    task = {"did": "d", "learned": "", "blockers": ""}
+    hr.report(str(named), json.dumps({**task, "agent_id": "agent-u1"}))
+    tokens = Personnel.parse(named.read_text()).log[-1].get("tokens")
+    assert tokens == line_tokens, \
+        f"a report with agent_id agent-u1 and no tokens does not get the tokens of the stop line of agent-u1: {tokens}"
+    hr.report(str(unnamed), json.dumps(task))
+    entry = Personnel.parse(unnamed.read_text()).log[-1]
+    assert entry.get("tokens") is None and "agent_id" not in entry, \
+        f"a report with no agent_id gets the tokens or the agent of a stop line with no worker: {entry}"
+
+
+def bind_space_test(base: Path) -> None:
+    """Step 2c: a bind refuses a path that holds white space, and writes no binding."""
+    hr = hr_for(base, "bind-space-000000")
+    worker = hr.hire("machinist")
+    message = exits(hr.bind, str(worker), "binc:machinist", ["src/** docs/**"])
+    assert "a path holds white space: src/** docs/**" in message and "Give each path as its own argument" in message, \
+        f"the refusal of the path 'src/** docs/**' does not name it and say to give each path as its own argument: " \
+        f"{message!r}"
+    exits(hr.bind, str(worker), "binc:machinist", ["src/**", "docs/**\nlib/**"])
+    assert load_bindings(hr.state) == [], f"a refused bind wrote a binding: {load_bindings(hr.state)}"
+    hr.bind(str(worker), "binc:machinist", ["src/**", "docs/**"])
+    bindings = [(b["worker"], b["paths"]) for b in load_bindings(hr.state)]
+    assert bindings == [(str(worker), ["src/**", "docs/**"])], \
+        f"a bind of the two paths src/** and docs/** does not write one binding with both: {bindings}"
+
+
+def restart_test(base: Path) -> None:
+    """Step 3c: Hr.restart counts the restarts of a stage in the open period, and refuses the third."""
+    hr = hr_for(base, "restart-000000")
+
+    def refused(stage: str) -> str:
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                count = hr.restart(stage)
+        except SystemExit as error:
+            assert error.code == 1, f"restart {stage} exits {error.code}, not 1"
+            return errors.getvalue()
+        raise AssertionError(f"restart {stage} did not exit. It returned {count}")
+
+    def counted(stage: str) -> int:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return hr.restart(stage)
+
+    assert "no period is open" in refused("stage-1"), "restart with no period does not fail with 'no period is open'"
+    hr.period("start", "r1")
+    counts = [counted("stage-1"), counted("stage-1")]
+    assert counts == [1, 2], f"two restarts of stage-1 return {counts}, not [1, 2]"
+    message = refused("stage-1")
+    assert "stage-1 reached the cap of 2 restarts. Stop and ask the Client." in message, \
+        f"the third restart does not say 'Stop and ask the Client': {message!r}"
+    assert counted("stage-2") == 1, "another stage does not start at 1"
+    restarts = hr.current_period().get("restarts")
+    assert restarts == {"stage-1": 2, "stage-2": 1}, f"period.json holds the restarts {restarts}"
+    with contextlib.redirect_stdout(io.StringIO()):
+        hr.restart("stage-1", reset=True)
+    assert counted("stage-1") == 1, "a restart after --reset does not return 1"
+    hr.period("end", None)
+    assert "no period is open" in refused("stage-1"), "restart after the period end does not fail"
+    hr.period("start", "r2")
+    assert counted("stage-1") == 1, "a new period kept the restarts of the old one"
+
+    # A period.json from before Step 3c has no restarts key.
+    record = hr.current_period()
+    record.pop("restarts", None)
+    (hr.state / "period.json").write_text(json.dumps(record, indent=2) + "\n")
+    assert counted("stage-3") == 1, "a period.json with no restarts key does not start at 1"
+
+
+def restart_cli_test(base: Path) -> None:
+    """Step 3c: binc hr restart <stage> [--reset] prints each count, and exits 1 at the cap."""
+    home, project = base / "restart-home", base / "restart-project"
+    project.mkdir()
+
+    def binc(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "hr", *args], cwd=project,
+                              env={**os.environ, "BINC_HOME": str(home)}, capture_output=True, text=True)
+
+    start = binc("period", "start", "demo")
+    assert start.returncode == 0, start.stderr
+    runs = [binc("restart", "stage-1") for _ in range(3)]
+    for n in (1, 2):
+        out = runs[n - 1]
+        assert out.returncode == 0 and out.stdout.splitlines() == [f"restart {n} of 2 for stage-1"], \
+            f"restart {n}: exit {out.returncode}, stdout {out.stdout!r}, stderr {out.stderr.strip()!r}"
+    assert runs[2].returncode == 1 and "Stop and ask the Client" in runs[2].stderr, \
+        f"restart 3: exit {runs[2].returncode}, stderr {runs[2].stderr.strip()!r}"
+    reset = binc("restart", "stage-1", "--reset")
+    assert reset.returncode == 0 and reset.stdout.splitlines() == ["restarts of stage-1 reset"], \
+        f"--reset: exit {reset.returncode}, stdout {reset.stdout!r}, stderr {reset.stderr.strip()!r}"
+    again = binc("restart", "stage-1")
+    assert again.stdout.splitlines() == ["restart 1 of 2 for stage-1"], f"after --reset: {again.stdout!r}"
+
+
+def stall_lines(gap_s: int, calls: list[str]) -> dict[int, list[str]]:
+    """Feed one tool call with no file change for each call, gap_s seconds apart.
+
+    Return the printed lines by the number of the record, from 1.
+    """
+    watcher = Watcher()
+    start = datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc).timestamp()
+    printed = {}
+    for i, call in enumerate(calls):
+        when = datetime.fromtimestamp(start + i * gap_s, timezone.utc).isoformat(timespec="seconds")
+        out = watcher.feed({"event_timestamp": when, "event": "PostToolUse", "worker": "W", "tool": "Bash",
+                            "paths": [], "call": call})
+        if out:
+            printed[i + 1] = out
+    return printed
+
+
+def stall_window_case() -> None:
+    # Step 3b: only the calls inside 20 minutes count.
+    printed = stall_lines(180, ["c"] * 40)
+    assert printed == {}, f"40 calls 180 s apart print a line: {printed}"
+    printed = stall_lines(31, ["c"] * 40)
+    assert printed == {}, f"40 calls 31 s apart (1209 s from first to last) print a line: {printed}"
+    printed = stall_lines(30, ["c"] * 40)
+    assert list(printed) == [40], f"40 calls 30 s apart (1170 s) do not print one line at the 40th: {printed}"
+
+
+def stall_line_case() -> None:
+    # Step 3b: 40 equal calls 10 s apart stall, and the line gives the window and the different calls.
+    printed = stall_lines(10, ["c"] * 40)
+    expected = "STRIKE W stalled 40 tool calls with no file change in 20 minutes, 1 different"
+    assert printed == {40: [expected]}, f"not one line {expected!r} at the 40th call: {printed}"
+
+
+def stall_distinct_case() -> None:
+    # Step 3b: 60 calls that are each different do not stall.
+    printed = stall_lines(10, [f"c{i}" for i in range(60)])
+    assert printed == {}, f"60 different calls print a line: {printed}"
+
+
+def stall_repeat_case() -> None:
+    # Step 3b: 40 calls of 5 values in turn stall.
+    printed = stall_lines(10, [f"c{i % 5}" for i in range(40)])
+    lines = printed.get(40, [])
+    assert list(printed) == [40] and len(lines) == 1, f"5 calls in turn do not print one line at the 40th: {printed}"
+    assert lines[0].startswith("STRIKE W stalled") and lines[0].endswith("5 different"), \
+        f"the line does not start with 'STRIKE W stalled' and end with '5 different': {lines[0]!r}"
+
+
+def stall_newest_case() -> None:
+    # Step 3b: with 20 different calls or more, the watch drops the oldest call and tests the newest 40.
+    printed = stall_lines(10, [f"d{i}" for i in range(20)] + ["c"] * 40)
+    assert list(printed) == [42], \
+        f"20 different calls and then 40 equal calls do not print one line at the 42nd: {printed}"
+    assert printed[42][0].endswith(", 19 different"), f"the line at the 42nd: {printed[42]}"
+
+
+def architect_stall_case() -> None:
+    # Step 8d: the stalled event does not apply to an agent of the type binc:architect. Each other event does.
+    watcher = Watcher()
+    architect = {"worker": "A", "agent_type": "binc:architect"}
+    read = {"event": "PostToolUse", "tool": "Read", "paths": [], **architect}
+    printed = [line for _ in range(80) for line in watcher.feed(read)]
+    assert printed == [], f"80 Reads of a binc:architect worker print lines, so STALL_EXEMPT does not apply: {printed}"
+    fail = {"event": "PostToolUseFailure", "tool": "Bash", "command": "make", **architect}
+    edit = {"event": "PostToolUse", "tool": "Write", "paths": ["/w/plan.md"], **architect}
+    printed = [line for record in (fail, fail, edit, fail, fail) for line in watcher.feed(record)]
+    assert printed == [], f"an Architect's write does not end its row of failures: {printed}"
+    printed = watcher.feed(fail)
+    assert printed == ["STRIKE A repeat-fail make"], \
+        f"the third failure of make in a row after a write is not one repeat-fail line: {printed}"
+    assert watcher.feed({"event": "PostToolUse", "paths": ["/x"], "outside": ["/x"], **architect}) \
+        == ["BREACH A scope /x"], "an Architect's edit outside its scope is not a BREACH"
+    assert watcher.feed({"event": "ScopeDenied", "tool": "Bash", "unsafe": ["git push"], **architect}) \
+        == ["BREACH A unsafe git push"], "an Architect's second strike, an unsafe command, is not a BREACH"
+    assert watcher.feed({"event": "PostToolUse", "paths": ["/t"], "tests": ["/t"], **architect}) \
+        == ["BREACH A tests /t"], "an Architect's deleted test is not a BREACH"
+    # Step 8f: the Foreman and the Machinist still stall, at 40 and at 80.
+    for agent_type in ("binc:foreman", "binc:machinist"):
+        record = {"event": "PostToolUse", "worker": "W", "agent_type": agent_type, "tool": "Read", "paths": []}
+        watcher = Watcher()
+        hits = [i + 1 for i in range(80) if watcher.feed(record)]
+        assert hits == [40, 80], f"80 Reads of a {agent_type} worker print lines at {hits}, not at [40, 80]"
+
+
+def architect_glob_case() -> None:
+    # Step 8d: an absolute glob with a star binds the Architect to the plan files of one stem, in the folder that the glob names.
+    globs, root = ["/work/plans/t7_bash*_plan.md"], Path("/repo")
+    plans = ["/work/plans/t7_bash_plan.md", "/work/plans/t7_bash_notes_plan.md"]
+    assert outside_scope(plans, globs, root) == [], \
+        f"the glob {globs[0]} leaves a plan file of its stem outside: {outside_scope(plans, globs, root)}"
+    others = ["/work/plans/other_plan.md", "/repo/src/a.py", "/work/plans/old/t7_bash_plan.md"]
+    assert outside_scope(others, globs, root) == others, \
+        f"the glob {globs[0]} takes in a file that is not a plan file of its stem: {outside_scope(others, globs, root)}"
+
+
+def state_folder_cli_test(base: Path) -> None:
+    # Step 8c: `binc hr hire` run in a state folder, or in a folder under it, uses that state folder.
+    state = base / "t8c-000000"
+    (state / "personnel" / "qc").mkdir(parents=True)
+    before = sorted(p.name for p in base.iterdir())
+    for cwd in (state, state / "personnel" / "qc"):
+        hired = run_binc(cwd, "hire", "machinist")
+        assert hired.returncode == 0, f"binc hr hire in {cwd} exits {hired.returncode}: {hired.stderr.strip()}"
+        path = Path(hired.stdout.strip())
+        assert path.resolve().parents[2] == state.resolve(), \
+            f"binc hr hire in {cwd} writes {path}, outside the state folder {state}"
+    after = sorted(p.name for p in base.iterdir())
+    assert after == before, \
+        f"binc hr hire in a state folder makes a second state folder: {sorted(set(after) - set(before))}"
+
+
+def escaped_test(base: Path) -> None:
+    hr = Hr(HrParams(state=base / "escaped-000000"))
+    builder, judge, other = hr.hire("machinist"), hr.hire("chief-inspector"), hr.hire("machinist")
+    task = {"did": "d", "learned": "", "blockers": "", "metrics": {"escaped": [0, 1]}}
+    hr.report(str(builder), json.dumps({**task, "commit": "abc1234def"}))
+    hr.report(str(judge), json.dumps({**task, "commit": "abc1234def"}))
+    hr.report(str(other), json.dumps({**task, "commit": "9999999aaa"}))
+    assert sorted(hr.escaped("abc1234", "off-by-one in the total")) == sorted([builder, judge])
+    entry = Personnel.parse(builder.read_text()).log[-1]
+    assert entry["metrics"]["escaped"] == [1, 1] and entry["escaped_reason"].startswith("off-by-one"), entry
+    assert Personnel.parse(other.read_text()).log[-1]["metrics"]["escaped"] == [0, 1], "another commit was charged"
+
+
+FOLD_OLD_A, FOLD_OLD_B, FOLD_OLD_D, FOLD_OTHER, FOLD_NEW = "1a" * 20, "2b" * 20, "5e" * 20, "3c" * 20, "4d" * 20
+
+
+def folded_workers(hr: Hr, project: Path) -> tuple[Path, Path, Path, Path]:
+    """Hire three workers with the commits A (full), B (7 characters), and C, and write a map that sends A and B to N.
+
+    The map also sends D to M. The third worker has a task with 6 characters of D. Return the files and the map.
+    """
+    a, b, c = hr.hire("machinist"), hr.hire("chief-inspector"), hr.hire("machinist")
+    task = {"did": "d", "learned": "", "blockers": "", "metrics": {"escaped": [0, 1]}}
+    hr.report(str(a), json.dumps({**task, "commit": FOLD_OLD_A}))
+    hr.report(str(b), json.dumps({**task, "commit": FOLD_OLD_B[:7]}))
+    hr.report(str(c), json.dumps({**task, "commit": FOLD_OLD_D[:6]}))
+    hr.report(str(c), json.dumps({**task, "commit": FOLD_OTHER}))
+    map_file = project / "fold-map.json"
+    map_file.write_text(json.dumps({"map": {FOLD_OLD_A: FOLD_NEW, FOLD_OLD_B: FOLD_NEW, FOLD_OLD_D: "6f" * 20}}))
+    return a, b, c, map_file
+
+
+def remap_test(base: Path) -> None:
+    """Stage 2: after Hr.remap, escaped with the new hash charges each folded task, and an old hash charges its own."""
+    def charged(hr: Hr, commit: str) -> list[Path]:
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors):
+                return sorted(hr.escaped(commit, "a defect in the folded commit"))
+        except SystemExit:
+            raise AssertionError(f"escaped {commit} finds no task after the remap: {errors.getvalue().strip()}") \
+                from None
+
+    hr = Hr(HrParams(state=base / "remap-000000"))
+    a, b, c, map_file = folded_workers(hr, hr.state)
+    b = hr.fire(str(b))
+    untouched = c.read_text()
+    with contextlib.redirect_stdout(io.StringIO()):
+        hr.remap(map_file)
+    entry_a, entry_b = Personnel.parse(a.read_text()).log[-1], Personnel.parse(b.read_text()).log[-1]
+    assert (entry_a.get("commit"), entry_a.get("folded_from")) == (FOLD_NEW, [FOLD_OLD_A]), \
+        f"the task of the full old hash is not commit <new hash>, folded_from [<recorded hash>]: {entry_a}"
+    assert (entry_b.get("commit"), entry_b.get("folded_from")) == (FOLD_NEW, [FOLD_OLD_B[:7]]), \
+        f"the task of the 7-character old hash in alumni is not remapped to the new hash: {entry_b}"
+    assert c.read_text() == untouched, "remap changed a task of another commit, or a commit of 6 characters"
+    remapped = {path: path.read_text() for path in (a, b)}
+    with contextlib.redirect_stdout(io.StringIO()):
+        hr.remap(map_file)
+    assert {path: path.read_text() for path in (a, b)} == remapped, "a second remap with the same map changed a file"
+    assert "folded_from" in exits(hr.report, str(c), json.dumps({"did": "d", "learned": "", "blockers": "",
+                                                                 "folded_from": [FOLD_OLD_A]})), \
+        "report accepts folded_from, which only HR writes"
+    assert charged(hr, FOLD_NEW[:7]) == sorted([a, b]), \
+        "escaped with the new hash does not charge each task of the folded commit"
+    assert all(e["metrics"]["escaped"] == [0, 1] for e in Personnel.parse(c.read_text()).log), \
+        "escaped with the new hash charged a task of another commit"
+
+    hr = Hr(HrParams(state=base / "remap-old-000000"))
+    a, b, c, map_file = folded_workers(hr, hr.state)
+    with contextlib.redirect_stdout(io.StringIO()):
+        hr.remap(map_file)
+    assert charged(hr, FOLD_OLD_A) == [a], "escaped with old hash A does not charge only A"
+    assert Personnel.parse(b.read_text()).log[-1]["metrics"]["escaped"] == [0, 1], "old hash A charged the task of B"
+    assert charged(hr, FOLD_OLD_B) == [b], \
+        "escaped with the full old hash B does not find the task that recorded 7 characters of B"
+
+
+def remap_cli_test(base: Path) -> None:
+    """Stage 2: binc hr remap prints each changed file and the count line. A second run changes 0."""
+    project, hr = cli_project(base, "remap-project")
+    a, b, _, map_file = folded_workers(hr, project)
+    out = run_binc(project, "remap", str(map_file))
+    assert out.returncode == 0, f"binc hr remap <map file> exits {out.returncode}: {out.stderr.strip()}"
+    lines = out.stdout.splitlines()
+    assert lines[-1:] == ["remapped 2 task records in 2 files"], \
+        f"the last line is not 'remapped 2 task records in 2 files': {out.stdout!r}"
+    assert sorted(Path(line).resolve() for line in lines[:-1]) == sorted([a.resolve(), b.resolve()]), \
+        f"binc hr remap does not print the path of each changed personnel file: {out.stdout!r}"
+    out = run_binc(project, "remap", str(map_file))
+    assert (out.returncode, out.stdout.splitlines()) == (0, ["remapped 0 task records in 0 files"]), \
+        f"a second binc hr remap is not exit 0 with 'remapped 0 task records in 0 files': {out.returncode} " \
+        f"{out.stdout!r} {out.stderr.strip()!r}"
+
+
+def fire_test(base: Path) -> None:
+    repo = base / "fire-repo"
+    (repo / "src").mkdir(parents=True)
+    run = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q")
+    (repo / "src" / "a.py").write_text("x = 1\n")
+    (repo / "notes.md").write_text("n\n")
+    run("add", "-A")
+    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    (repo / "src" / "a.py").write_text("x = 2\n")
+    (repo / "notes.md").write_text("changed outside the scope\n")
+    hr = Hr(HrParams(state=base / "fire-000000"))
+    worker = hr.hire("machinist")
+    hr.bind(str(worker), "binc:machinist", ["src/**"])
+    with contextlib.redirect_stdout(io.StringIO()):
+        hr.fire(str(worker), repo)
+    text = (hr.state / "handoffs" / "fired" / worker.name).read_text()
+    assert "+x = 2" in text and "src/a.py" in text, text
+    assert "notes.md" not in text, "the handoff holds a file outside the binding"
+
+
+def lessons_test(base: Path) -> None:
+    hr = Hr(HrParams(state=base / "lessons-000000"))
+    task = {"did": "d", "blockers": "", "metrics": {"green_first_try": [1, 1]}}
+    many = hr.hire("foreman")
+    for n in range(50):
+        hr.report(str(many), json.dumps({**task, "learned": f"Lesson number {n}."}))
+    hr.rebuild_lessons("foreman")
+    bullets = [line for line in hr.lessons_path("foreman").read_text().splitlines() if line.startswith("- ")]
+    assert len(bullets) == LESSONS_LIMIT and bullets[0].startswith("- Lesson number 49."), bullets[:2]
+
+    old, kept, failing = hr.hire("machinist"), hr.hire("machinist"), hr.hire("machinist")
+    hr.period("start", "p1")
+    hr.report(str(old), json.dumps({**task, "learned": "Only in p1."}))
+    hr.report(str(kept), json.dumps({**task, "learned": "Given again."}))
+    for _ in range(3):
+        hr.report(str(failing), json.dumps({**task, "learned": "From a failed period.",
+                                            "metrics": {"green_first_try": [0, 1]}}))
+    hr.period("end", None)
+    for name in ("p2", "p3", "p4"):
+        hr.period("start", name)
+        if name == "p3":
+            hr.report(str(kept), json.dumps({**task, "learned": "Given again."}))
+        hr.period("end", None)
+    hr.rebuild_lessons("machinist")
+    text = hr.lessons_path("machinist").read_text()
+    assert "Only in p1." not in text, "a lesson with no support for 3 periods stayed"
+    assert "Given again." in text and "2 reports" in text, text
+    assert "From a failed period." not in text, "a lesson from a failed period stayed"
+
+    fact = {"claim": "The build host resolves its own name through reverse DNS, so it cannot take a static global IP.",
+            "source": {"ref": "nslookup output, 2026-12-18"}}
+    with contextlib.redirect_stdout(io.StringIO()):
+        hr.report(str(kept), json.dumps({**task, "learned": "", "facts": [fact]}))
+    for name in ("p5", "p6", "p7", "p8"):
+        hr.period("start", name)
+        hr.period("end", None)
+    sys.path.insert(0, str(PLUGIN_DIR / "skills" / "consult" / "scripts"))
+    import consult  # noqa: E402
+    store = consult.Consult(consult.ConsultParams(project=base, state=hr.state))
+    active = [f for _, f in store.all_facts(PROJECT_FACTS).values() if f.get("status") == "active"]
+    assert len(active) == 1 and active[0]["claim"] == fact["claim"], active
+
+    with contextlib.redirect_stderr(io.StringIO()):
+        hr.period("start", "q1")
+        hr.period("start", "q2")
+    record = hr.current_period()
+    assert record["name"] == "q2" and record["ended"][-1] == "q1", "an open period blocked the next start"
+
+    # Step 4e: a near-duplicate of a newer lesson joins it, with the newer text and both counts.
+    reviewer = hr.hire("inspector")
+    merged_text = "Skip `binc qc metrics` when the crew has no edits."
+    other_text = "Compare the task file with the part diff."
+    for learned in ("With no edits, skip `binc qc metrics`.", merged_text, other_text):
+        hr.report(str(reviewer), json.dumps({"did": "d", "blockers": "", "learned": learned}))
+    hr.rebuild_lessons("inspector")
+    bullets = [line for line in hr.lessons_path("inspector").read_text().splitlines() if line.startswith("- ")]
+    merged = [line for line in bullets if "binc qc metrics" in line]
+    assert len(merged) == 1, f"two near-duplicate lessons do not give one bullet: {bullets}"
+    assert merged[0].startswith(f"- {merged_text} (") and merged[0].endswith(", 2 reports)"), \
+        f"the merged bullet does not keep the newer text and count 2 reports: {merged[0]!r}"
+    # Step 4e: a lesson with other words keeps its own bullet.
+    others = [line for line in bullets if other_text in line]
+    assert len(others) == 1 and others[0].endswith(", 1 reports)"), \
+        f"a lesson with other words does not keep its own bullet of 1 report: {bullets}"
+
+
+@contextmanager
+def swapped(**values: object) -> Iterator[None]:
+    """Set module globals while a self-test case runs, and put each one back after, also one that did not exist."""
+    missing = object()
+    saved = {key: vars(script_module).get(key, missing) for key in values}
+    vars(script_module).update(values)
+    try:
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is missing:
+                vars(script_module).pop(key, None)
+            else:
+                vars(script_module)[key] = value
+
+
+def worker_name(path: Path) -> str:
+    """Return the name in the header of a personnel file."""
+    return Personnel.parse(path.read_text()).name
+
+
+def special_names() -> dict:
+    special = vars(script_module).get("SPECIAL_NAMES")
+    assert isinstance(special, dict), "hr.py has no dict SPECIAL_NAMES"
+    return special
+
+
+def hire_all(hr: Hr, role: str, count: int) -> list[Path]:
+    """Hire count workers of role in order. A hire that exits fails the case with its message."""
+    paths = []
+    for n in range(1, count + 1):
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors):
+                paths.append(hr.hire(role))
+        except SystemExit:
+            raise AssertionError(f"hire {n} of {role} exits: {errors.getvalue().strip()}") from None
+    return paths
+
+
+def exits(call, *args: object) -> str:
+    """Run a call that must exit through Hr.fail. Return its message."""
+    errors = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            call(*args)
+    except SystemExit:
+        return errors.getvalue()
+    raise AssertionError(f"{call.__name__}{args} did not exit")
+
+
+def cli_project(base: Path, name: str) -> tuple[Path, Hr]:
+    """Make a project folder for `binc hr` runs, and return it with an Hr on its state folder."""
+    project = base / name
+    project.mkdir()
+    return project, Hr(HrParams(state=state_dir(project)))
+
+
+def run_binc(project: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
+    """Run `binc hr` in project, with the BINC_HOME of the self-test. stdin, when given, goes to its stdin."""
+    return subprocess.run([sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "hr", *args], cwd=project,
+                          input=stdin, capture_output=True, text=True)
+
+
+def today() -> str:
+    return now_timestamp()[:10]
+
+
+def special_data_case() -> None:
+    # Step 4a: the bank holds 150 generic names.
+    one_word = re.compile(r"[A-Za-z]+\Z")
+    assert len(NAMES) == 150 and len(set(NAMES)) == 150, f"NAMES holds {len(NAMES)} names, {len(set(NAMES))} different"
+    assert all(one_word.match(name) for name in NAMES), "a name of NAMES is not one word of ASCII letters"
+    special = special_names()
+    every = [name for names in special.values() for name in names]
+    assert len(every) == 44 and len(set(every)) == 44, \
+        f"the special names are not 44 different names: {len(set(every))}"
+    assert not set(NAMES) & set(every), f"NAMES holds special names: {sorted(set(NAMES) & set(every))}"
+    labels = vars(script_module).get("ROLE_LABELS")
+    assert isinstance(labels, dict), "hr.py has no dict ROLE_LABELS"
+    roles = json.loads((PLUGIN_DIR / "roles.json").read_text())
+    assert set(labels) == set(roles) | {"chief-engineer"}, \
+        "the keys of ROLE_LABELS are not the roles and chief-engineer"
+    assert {label for order in labels.values() for label in order} == set(special), \
+        "a label of ROLE_LABELS is not a key of SPECIAL_NAMES, or a key has no role"
+    assert all(len(set(order)) == len(order) for order in labels.values()), "a role has a label two times"
+
+
+def numeral_test(base: Path) -> None:
+    """Step 4a: a full bank gives a name with a Roman numeral, II before III. The file name has no space."""
+    with swapped(NAMES=("Zed", "Yan"), SPECIAL_NAMES={}):
+        paths = hire_all(hr_for(base, "numeral-000000"), "machinist", 5)
+    names = [worker_name(path) for path in paths]
+    assert sorted(names[:2]) == ["Yan", "Zed"] and sorted(names[2:4]) == ["Yan II", "Zed II"] \
+        and names[4] in ("Yan III", "Zed III"), f"5 hires from a bank of Zed and Yan give {names}"
+    assert [path.name for path in paths] == [f"MACHINIST-{name.replace(' ', '_')}.md" for name in names], \
+        f"a file name does not hold the name with an underscore: {[path.name for path in paths]}"
+
+
+def name_bank_test(base: Path) -> None:
+    """Step 4a: name_bank gives one group for each label of the role, in order, and then the generic names."""
+    special = special_names()
+    hr = hr_for(base, "bank-000000")
+    bank = hr.name_bank("inspector")
+    expected = [sorted(special["intern"]), sorted(special["engineer"]), sorted(NAMES)]
+    assert [sorted(group) for group in bank] == expected and [len(group) for group in bank] == [4, 13, 150], \
+        f"name_bank('inspector') is not the intern names, the engineer names, and NAMES: {[len(g) for g in bank]}"
+    bank = hr.name_bank("architect")
+    assert [len(group) for group in bank] == [10, 150] and sorted(bank[0]) == sorted(special["principal"]), \
+        f"name_bank('architect') is not the 10 principal names and NAMES: {[len(g) for g in bank]}"
+    assert not {name for group in bank for name in group} & set(special["intern"]), \
+        "an architect can get an intern name"
+    bank = hr.name_bank("consultant")
+    assert sorted(bank[0]) == sorted(special["principal"]) and sorted(bank[1]) == sorted(special["engineer_2"]), \
+        "name_bank('consultant') does not start with the principal names and then the engineer_2 names"
+    chief_bank = hr.name_bank("chief-engineer")
+    assert "Bing" in chief_bank[0], "Bing is not in the first group of name_bank('chief-engineer')"
+    assert not any("Bing" in group for group in hr.name_bank("architect")), "an architect can get Bing"
+
+
+def both_lists_test(base: Path) -> None:
+    """Step 4a: a name in NAMES and in SPECIAL_NAMES is in the bank one time, in the group of its label."""
+    special_names()
+    hr = hr_for(base, "both-000000")
+    with swapped(NAMES=("James", "Zed")):
+        bank = hr.name_bank("researcher")
+        architect = hr.name_bank("architect")
+    assert tuple(bank[-1]) == ("Zed",), f"the generic group of name_bank('researcher') holds a special name: {bank[-1]}"
+    assert list(bank[0]).count("James") == 1 and sum(list(group).count("James") for group in bank) == 1, \
+        f"James is not in the bank of researcher one time, in its first group: {bank}"
+    assert not any("James" in group for group in architect), "an architect can get James, an intern name"
+
+
+def draw_order_test(base: Path) -> None:
+    """Step 4a: a role draws its home label, then its next label, then the generic names, then a numeral."""
+    special = special_names()
+    with swapped(NAMES=("Zed", "Yan")):
+        names = [worker_name(path) for path in hire_all(hr_for(base, "draw-000000"), "inspector", 20)]
+    assert sorted(names[:4]) == sorted(special["intern"]), \
+        f"hires 1 to 4 of inspector are not the intern names: {names[:4]}"
+    assert sorted(names[4:17]) == sorted(special["engineer"]), \
+        f"hires 5 to 17 of inspector are not the engineer names: {names[4:17]}"
+    assert sorted(names[17:19]) == ["Yan", "Zed"] and names[19] in ("Yan II", "Zed II"), \
+        f"hires 18 to 20 of inspector are not Zed, Yan, and a name with II: {names[17:]}"
+
+
+def architect_draw_test(base: Path) -> None:
+    """Step 4a: a fired special name stays taken, and only a generic name gets a numeral."""
+    special = special_names()
+    hr = hr_for(base, "architect-000000")
+    with swapped(NAMES=("Zed",)):
+        paths = hire_all(hr, "architect", 11)
+        names = [worker_name(path) for path in paths]
+        assert sorted(names[:10]) == sorted(special["principal"]) and names[10] == "Zed", \
+            f"11 hires of architect are not the 10 principal names and then Zed: {names}"
+        with contextlib.redirect_stdout(io.StringIO()):
+            hr.fire(str(paths[0]))
+        again = worker_name(hire_all(hr, "architect", 1)[0])
+    assert again == "Zed II", f"the hire after a fired {names[0]} gives {again!r}, not 'Zed II'"
+
+
+def chief_name_test(base: Path) -> None:
+    """Step 4a: the first Chief Engineer of a project gets an engineer_2 name, and Bing is one of them."""
+    special = special_names()
+    name = worker_name(hr_for(base, "chief-000000").chief_engineer())
+    assert name in special["engineer_2"], f"the first Chief Engineer is {name!r}, not an engineer_2 name"
+    with swapped(SPECIAL_NAMES={**special, "engineer_2": ("Bing",)}):
+        name = worker_name(hr_for(base, "chief-bing-000000").chief_engineer())
+    assert name == "Bing", f"with engineer_2 set to Bing, the Chief Engineer is {name!r}"
+
+
+def theme_names_test(base: Path) -> None:
+    """Step 4b: the theme of <state>/theme gives the generic names. The special names still come first."""
+    special = special_names()
+    every = {name for names in special.values() for name in names}
+    lists = {key: json.loads((PLUGIN_DIR / "themes" / f"{key}.json").read_text()).get("names")
+             for key in ("kingdom", "mafia")}
+    for key, names in lists.items():
+        assert names, f"{key}.json has no names list"
+        assert not set(names) & (set(NAMES) | every), \
+            f"{key}.json repeats a name of NAMES or SPECIAL_NAMES: {sorted(set(names) & (set(NAMES) | every))}"
+    kingdom = lists["kingdom"]
+    hr = hr_for(base, "theme-000000")
+    hr.state.mkdir(parents=True)
+    (hr.state / "theme").write_text("kingdom\n")
+    bank = hr.name_bank("project-manager")
+    assert sorted(bank[0]) == sorted(special["office"]) and sorted(bank[-1]) == sorted(kingdom), \
+        "under kingdom, name_bank('project-manager') is not the office names and then the names of kingdom.json"
+    names = [worker_name(path) for path in hire_all(hr, "project-manager", 4 + len(kingdom) + 1)]
+    assert sorted(names[:4]) == sorted(special["office"]), \
+        f"under kingdom, hires 1 to 4 are not the office names: {names[:4]}"
+    assert sorted(names[4:-1]) == sorted(kingdom), \
+        "under kingdom, the hires after the office names are not the names of kingdom.json"
+    assert names[-1] in {f"{name} II" for name in kingdom}, f"the hire after kingdom's names gives {names[-1]!r}"
+    for key in ("binc", "no-such-theme"):
+        (hr.state / "theme").write_text(key + "\n")
+        assert sorted(hr.name_bank("project-manager")[-1]) == sorted(NAMES), \
+            f"under the theme key {key!r}, which has no names list, the generic names are not NAMES"
+
+
+def theme_cli_test(base: Path) -> None:
+    """Step 4b: binc hr chief-engineer --theme <key> stores the key in <state>/theme."""
+    project, hr = cli_project(base, "theme-project")
+    out = run_binc(project, "chief-engineer", "--theme", "kingdom")
+    assert out.returncode == 0, f"binc hr chief-engineer --theme kingdom exits {out.returncode}: {out.stderr.strip()}"
+    stored = hr.state / "theme"
+    assert stored.is_file() and stored.read_text().strip() == "kingdom", "<state>/theme does not hold kingdom"
+    name = worker_name(Path(out.stdout.strip()))
+    assert name in special_names()["engineer_2"], \
+        f"the Chief Engineer under kingdom is {name!r}, not an engineer_2 name"
+
+
+def roster_test(base: Path) -> None:
+    """Step 4c: binc hr roster prints each department and its workers, with the strikes of the latest period."""
+    project, hr = cli_project(base, "roster-project")
+    hr.chief_engineer()
+    hr.period("start", "r1")
+    striker, idle, judge = hr.hire("machinist"), hr.hire("machinist"), hr.hire("inspector")
+    report = {"did": "d", "learned": "", "blockers": "", "strikes": ["stalled"],
+              "tokens": {"input": 1, "cache_write": 0, "cache_read": 0, "output": 1, "model": "m", "wall_s": 30}}
+    errors = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(errors):
+            hr.report(str(striker), json.dumps(report))
+    except SystemExit:
+        raise AssertionError(f"binc hr report refused the strikes key: {errors.getvalue().strip()}") from None
+    assert Personnel.parse(striker.read_text()).log[-1].get("strikes") == ["stalled"], "the log does not keep strikes"
+    hr.bind(str(idle), "binc:machinist", ["src/**"])
+    out = run_binc(project, "roster")
+    assert out.returncode == 0, f"binc hr roster exits {out.returncode}: {out.stderr.strip()}"
+    lines = out.stdout.splitlines()
+
+    def line_of(path: Path) -> tuple[str, str]:
+        """Return the worker's line and the department line above it."""
+        prefix = f"  {Personnel.parse(path.read_text()).role.upper()} {worker_name(path)} "
+        found = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+        assert len(found) == 1, f"the roster has {len(found)} lines that start with {prefix!r}: {lines}"
+        group = next(line for line in reversed(lines[:found[0]]) if line and not line.startswith(" "))
+        return lines[found[0]], group
+
+    assert lines[:1] == ["office"] and lines[1].startswith("  CHIEF-ENGINEER "), \
+        f"the roster does not start with the office and the Chief Engineer: {lines[:2]}"
+    assert not re.search(r"PASS|FAIL|NOT JUDGED", lines[1]), f"the Chief Engineer's line has a KPI: {lines[1]!r}"
+    line, group = line_of(striker)
+    assert group == "execution", f"the Machinist is under {group!r}, not 'execution'"
+    for part in (f"hired {today()}", "tasks 1", f"last {today()}", "time 30 s", "strikes 1",
+                 "green_first_try NOT JUDGED", "escaped NOT JUDGED"):
+        assert re.search(rf"(^|\s){re.escape(part)}(\s|$)", line), f"the roster line has no {part!r}: {line!r}"
+    assert not line.endswith("bound"), f"a worker with no binding is bound: {line!r}"
+    line, _ = line_of(idle)
+    for part in ("tasks 0", "last -", "strikes 0"):
+        assert re.search(rf"(^|\s){re.escape(part)}(\s|$)", line), \
+            f"the line of a worker with no task has no {part!r}: {line!r}"
+    assert line.endswith(" bound"), f"the line of a bound worker does not end with 'bound': {line!r}"
+    line, group = line_of(judge)
+    assert group == "qc", f"the Inspector is under {group!r}, not 'qc'"
+    assert "alumni" not in lines, "the roster without --alumni prints the alumni group"
+
+
+def fire_reason_test(base: Path) -> None:
+    """Step 4c: binc hr fire --reason records the reason in the status, and roster --alumni prints it."""
+    project, hr = cli_project(base, "fire-reason-project")
+    gone, plain = hr.hire("inspector"), hr.hire("inspector")
+    out = run_binc(project, "fire", str(gone), "--reason", "FAIL edit_taken")
+    assert out.returncode == 0, f"binc hr fire --reason exits {out.returncode}: {out.stderr.strip()}"
+    status = Personnel.parse((hr.state / "alumni" / gone.name).read_text()).status
+    assert status == f"fired {today()}: FAIL edit_taken", f"the status of a fire with a reason is {status!r}"
+    assert run_binc(project, "fire", str(plain)).returncode == 0
+    status = Personnel.parse((hr.state / "alumni" / plain.name).read_text()).status
+    assert status == f"fired {today()}", f"the status of a fire with no reason is {status!r}"
+    out = run_binc(project, "roster", "--alumni")
+    assert out.returncode == 0, f"binc hr roster --alumni exits {out.returncode}: {out.stderr.strip()}"
+    lines = out.stdout.splitlines()
+    assert "alumni" in lines, f"roster --alumni has no line 'alumni': {lines}"
+    after = lines[lines.index("alumni") + 1:]
+    assert any(worker_name(hr.state / "alumni" / gone.name) in line and f"fired {today()}: FAIL edit_taken" in line
+               for line in after), f"roster --alumni does not print the status with the reason: {after}"
+
+
+def review_all_test(base: Path) -> None:
+    """Step 4c: binc hr review with no role judges each role with a task in the period, in the order of roles.json."""
+    project, hr = cli_project(base, "review-project")
+    hr.period("start", "v1")
+    inspector, machinist, idle = hr.hire("inspector"), hr.hire("machinist"), hr.hire("toolmaker")
+    for worker in (inspector, machinist):
+        hr.report(str(worker), json.dumps({"did": "d", "learned": "", "blockers": ""}))
+    out = run_binc(project, "review")
+    assert out.returncode == 0, f"binc hr review with no role exits {out.returncode}: {out.stderr.strip()}"
+    lines = out.stdout.splitlines()
+    rows = {path: [i for i, line in enumerate(lines) if str(path) in line] for path in (inspector, machinist, idle)}
+    assert rows[inspector] and rows[machinist], f"review with no role does not judge both roles that worked: {lines}"
+    assert max(rows[machinist]) < min(rows[inspector]), "review with no role does not follow the order of roles.json"
+    assert not rows[idle], "review with no role judges a role with no task in the period"
+
+
+def zero_total_test(base: Path) -> None:
+    """Step 3a: a share with a total of 0 is no evidence, so its task takes no place in the KPI window.
+
+    It uses the Inspector's KPI, edit_taken >= 0.5 over 5 tasks, and the Architect's count KPI, plan_blocking.
+    """
+    hr = hr_for(base, "zero-total-000000")
+    hr.period("start", "z1")
+    empty, mixed, architect = hr.hire("inspector"), hr.hire("inspector"), hr.hire("architect")
+    lesson = "Read the part diff before the task file."
+    for _ in range(5):
+        hr.report(str(empty), json.dumps({"did": "d", "learned": lesson, "blockers": "",
+                                          "metrics": {"edit_taken": [0, 0]}}))
+    for share in ([4, 4], [0, 0], [0, 2], [1, 2], [1, 2], [1, 2]):
+        hr.report(str(mixed), json.dumps({"did": "d", "learned": "", "blockers": "",
+                                          "metrics": {"edit_taken": share}}))
+    for _ in range(3):
+        hr.report(str(architect), json.dumps({"did": "d", "learned": "", "blockers": "",
+                                              "metrics": {"plan_blocking": 0}}))
+
+    def verdict(lines: list[str], path: Path) -> str:
+        """Return the one KPI line of path."""
+        found = [line for line in lines if line.startswith(("PASS ", "FAIL ", "NOT JUDGED ")) and f" {path} " in line]
+        assert len(found) == 1, f"review gives {len(found)} KPI lines for {path}: {lines}"
+        return found[0]
+
+    lines = hr.review("inspector", None)
+    line = verdict(lines, empty)
+    assert line == f"NOT JUDGED {empty} edit_taken: 0 of 5 tasks", \
+        f"five tasks with edit_taken [0, 0] do not give 'NOT JUDGED ... edit_taken: 0 of 5 tasks': {line!r}"
+    line = verdict(lines, mixed)
+    assert line.startswith(f"PASS {mixed} edit_taken 0.58 "), \
+        f"the shares [4, 4], [0, 0], [0, 2], [1, 2], [1, 2], [1, 2] do not give PASS with 0.58: {line!r}"
+    text = hr.lessons_path("inspector").read_text()
+    assert f"- {lesson} (" in text, \
+        f"a worker whose tasks all have edit_taken [0, 0] lost its lesson after review: {text!r}"
+    line = verdict(hr.review("architect", None), architect)
+    assert line.startswith(f"PASS {architect} plan_blocking 0.00 "), \
+        f"three tasks with the count plan_blocking 0 do not give PASS with 0.00: {line!r}"
+
+
+def restaff_test(base: Path) -> None:
+    """Step 4d: binc hr restaff lists the workers without --yes, and fires them with --yes. The office stays."""
+    project, hr = cli_project(base, "restaff-project")
+    chief = hr.chief_engineer()
+    first, second, judge = hr.hire("machinist"), hr.hire("machinist"), hr.hire("inspector")
+    lessons = hr.lessons_path("machinist")
+    lessons.write_text("# Lessons\n\n- keep it\n")
+
+    def listed(*args: str) -> set[str]:
+        out = run_binc(project, "restaff", *args)
+        options = " ".join(args) or "(no option)"
+        assert out.returncode == 1, f"binc hr restaff {options} without --yes exits {out.returncode}, not 1"
+        return {line.strip() for line in out.stdout.splitlines() if line.strip().endswith(".md")}
+
+    every = listed()
+    assert every == {str(first), str(second), str(judge)}, f"restaff does not list the three workers: {every}"
+    assert listed("--role", "machinist") == {str(first), str(second)}, "restaff --role machinist lists other workers"
+    assert listed("--department", "qc") == {str(judge)}, "restaff --department qc lists other workers"
+    assert str(chief) in listed("--chief-engineer"), "restaff --chief-engineer does not list the Chief Engineer"
+    assert all(path.is_file() for path in (chief, first, second, judge)), "restaff without --yes moved a file"
+    out = run_binc(project, "restaff", "--yes")
+    assert out.returncode == 0, f"binc hr restaff --yes exits {out.returncode}: {out.stderr.strip()}"
+    for path in (first, second, judge):
+        alumnus = hr.state / "alumni" / path.name
+        assert not path.exists() and alumnus.is_file(), f"restaff --yes did not move {path.name} to alumni/"
+        status = Personnel.parse(alumnus.read_text()).status
+        assert status == f"fired {today()}: restaff", f"the status after restaff is {status!r}"
+    assert chief.is_file(), "restaff --yes fired the Chief Engineer"
+    assert lessons.is_file(), "restaff deleted the lessons file"
+    roster = run_binc(project, "roster").stdout.splitlines()
+    assert [line for line in roster if line and not line.startswith(" ")] == ["office"], \
+        f"after restaff --yes, the roster holds more than the office: {roster}"
+
+
+def restaff_refusal_test(base: Path) -> None:
+    """Step 4d: restaff refuses while a bound worker can still run, and changes no file."""
+    project, hr = cli_project(base, "refuse-project")
+    bound_worker, other = hr.hire("machinist"), hr.hire("machinist")
+    hr.bind(str(bound_worker), "binc:machinist", ["src/**"])
+    out = run_binc(project, "restaff", "--yes")
+    assert out.returncode == 1, f"restaff --yes with an unclaimed binding exits {out.returncode}, not 1"
+    assert worker_name(bound_worker) in out.stdout + out.stderr, \
+        f"the refusal does not name the bound worker: {out.stdout + out.stderr!r}"
+    assert bound_worker.is_file() and other.is_file(), "a refused restaff moved a file"
+    claim_binding(hr.state, "agent-r1", "binc:machinist")
+    start = {"event": "SubagentStart", "agent_id": "agent-r1", "agent_type": "binc:machinist",
+             "worker": str(bound_worker)}
+    append_ledger(hr.state, "s1", start)
+    out = run_binc(project, "restaff", "--yes")
+    assert out.returncode == 1, f"restaff --yes while the bound agent runs exits {out.returncode}, not 1"
+    assert bound_worker.is_file() and other.is_file(), "a refused restaff moved a file"
+    append_ledger(hr.state, "s1", {**start, "event": "SubagentStop"})
+    out = run_binc(project, "restaff", "--yes")
+    assert out.returncode == 0, \
+        f"restaff --yes after the bound agent stopped exits {out.returncode}: {out.stderr.strip()}"
+    assert not bound_worker.exists() and not other.exists(), "restaff --yes after the agent stopped fired no one"
+
+
+def directives_test(base: Path) -> None:
+    """Step 4f: a new hire gets the role's directives first, and the lessons after them, cut at 40 notes."""
+    hr = hr_for(base, "directives-000000")
+    folder = hr.state / "directives"
+    folder.mkdir(parents=True)
+    (folder / "technician.md").write_text("# Project rules for the technician role\n\n"
+                                          "- Run the unit tests first.\n- Keep a commit small.\n")
+    lessons = hr.lessons_path("technician")
+    lessons.parent.mkdir(parents=True, exist_ok=True)
+    lessons.write_text("# Lessons\n\n" + "".join(f"- lesson {i}\n" for i in range(50)))
+    rules = ["- Project rule: Run the unit tests first.", "- Project rule: Keep a commit small."]
+    notes = Personnel.parse(hr.hire("technician").read_text()).notes
+    assert len(notes) == STANDING_NOTES_LINES and notes[:3] == [*rules, "- lesson 0"], \
+        f"2 directives and 50 lessons do not give 40 notes with the 2 project rules first: {notes[:3]}, {len(notes)}"
+    assert hr.directives("technician") == rules, f"Hr.directives gives {hr.directives('technician')}"
+    assert hr.directives("foreman") == [], "Hr.directives of a role with no file is not empty"
+
+
+def directive_command_test(base: Path) -> None:
+    """Step 4f: binc hr directive adds a rule to the file and to each worker of the role on staff."""
+    project, hr = cli_project(base, "directive-project")
+    lessons = hr.lessons_path("technician")
+    lessons.parent.mkdir(parents=True, exist_ok=True)
+    lessons.write_text("# Lessons\n\n" + "".join(f"- lesson {i}\n" for i in range(50)))
+    rules_file = hr.state / "directives" / "technician.md"
+    texts = ["Run the unit tests first.", "Keep a commit small.", "Name the failing test."]
+    out = run_binc(project, "directive", "technician", texts[0])
+    assert out.returncode == 0 and out.stdout.splitlines() == [str(rules_file)], \
+        f"the first directive: exit {out.returncode}, stdout {out.stdout!r}, stderr {out.stderr.strip()!r}"
+    assert rules_file.read_text().startswith(f"# Project rules for the technician role\n\n- {texts[0]}\n"), \
+        f"a new directives file does not start with its heading and the rule: {rules_file.read_text()!r}"
+    assert run_binc(project, "directive", "technician", texts[1]).returncode == 0
+    worker = hr.hire("technician")
+    out = run_binc(project, "directive", "technician", texts[2])
+    assert out.returncode == 0 and out.stdout.splitlines() == [str(rules_file), str(worker)], \
+        f"a directive with a worker on staff does not print the file and the worker: {out.stdout!r}"
+    notes = Personnel.parse(worker.read_text()).notes
+    assert notes[:4] == [*(f"- Project rule: {text}" for text in texts), "- lesson 0"] \
+        and len(notes) == STANDING_NOTES_LINES, \
+        f"the worker on staff does not have the 3 project rules as its first notes, of 40: {notes[:4]}, {len(notes)}"
+    for args in (("janitor", "A rule."), ("technician", "x" * 201), ("technician", "Two\nlines."),
+                 ("technician", ""), ("technician", "   ")):
+        refused = run_binc(project, "directive", *args)
+        assert refused.returncode != 0, f"binc hr directive {args[0]} {args[1][:20]!r}... does not fail"
+    for n in range(4, 11):
+        assert run_binc(project, "directive", "technician", f"Rule {n}.").returncode == 0, f"directive {n} fails"
+    assert run_binc(project, "directive", "technician", "Rule 11.").returncode != 0, "an 11th directive does not fail"
+    bullets = [line for line in rules_file.read_text().splitlines() if line.startswith("- ")]
+    assert len(bullets) == 10, f"the directives file has {len(bullets)} rules, not 10"
+
+
+def correction_test(base: Path) -> None:
+    """Step 4g: binc hr correction prints the numbered correction of a STRIKE.
+
+    It refuses a worker with no strike, and a worker with a BREACH.
+    """
+    assert CORRECTIONS == {
+        "repeat-fail": "Find the cause of the failure before you run the command again.",
+        "stalled": "Change a file that your task names, or report what blocks you.",
+        "unsafe": "Do not run the command again. The guard reads the whole command, heredoc text included. "
+                  "Write each file with the Edit or the Write tool. Report what you need as a blocker.",
+    }, f"CORRECTIONS is not the text of each kind: {CORRECTIONS}"
+    assert STRIKE_LIMIT == 2, f"STRIKE_LIMIT is {STRIKE_LIMIT}, not 2"
+    project, hr = cli_project(base, "correction-project")
+    hr = Hr(HrParams(state=hr.state, session="s1"))
+    worker, clean = hr.hire("machinist"), hr.hire("machinist")
+    fail = {"event": "PostToolUseFailure", "worker": str(worker), "command": "make test"}
+    for _ in range(3):
+        append_ledger(hr.state, "s1", fail)
+    lines = hr.correction(str(worker), "repeat-fail")
+    expected = ["CORRECTION", "strike: 1 of 2", "kind: repeat-fail",
+                "do: Find the cause of the failure before you run the command again.",
+                "next: Strike 2 in this period is a firing."]
+    assert lines == expected, f"the correction of a first repeat-fail is {lines}"
+    out = run_binc(project, "correction", str(worker), "repeat-fail")
+    assert out.returncode == 0 and out.stdout.splitlines() == expected, \
+        f"binc hr correction: exit {out.returncode}, stdout {out.stdout!r}, stderr {out.stderr.strip()!r}"
+    message = exits(hr.correction, str(clean), "repeat-fail")
+    assert f"the watch shows no strike for {clean}" in message, f"a worker with no strike gives {message!r}"
+    for _ in range(3):
+        append_ledger(hr.state, "s1", fail)
+    message = exits(hr.correction, str(worker), "repeat-fail")
+    assert f"{worker} has a BREACH. Fire it." in message, f"a worker with a BREACH gives {message!r}"
+
+
+def message_lines(kind: str, fields: dict) -> list[str]:
+    """Return the lines of format_message(kind, fields)."""
+    return format_message(kind, fields)
+
+
+def parsed(text: str) -> tuple[str, dict]:
+    """Return the type and the fields that parse_message reads from text."""
+    return parse_message(text)
+
+
+def message_table_case() -> None:
+    # Step 9b: each type of MESSAGES has one row of policy.md, "Messages", whose Fields cell names its fields.
+    rows = (PLUGIN_DIR / "policy.md").read_text().splitlines()
+    for kind, fields in MESSAGES.items():
+        found = [row for row in rows if row.startswith(f"| `{kind}` |")]
+        assert len(found) == 1, f"policy.md has {len(found)} table rows that start with `{kind}`, not 1"
+        cells = [cell.strip() for cell in found[0].split("|")]
+        named = re.findall(r"`([a-z_]+)`", cells[3]) if len(cells) > 3 else []
+        assert named == list(fields), \
+            f"the Fields cell of the `{kind}` row of policy.md names {named}, but MESSAGES gives {list(fields)}"
+
+
+def message_format_case() -> None:
+    # Step 9b: format_message gives the type line, the fields of MESSAGES in order, then the other fields.
+    lines = message_lines("DONE", {"path": "/tmp/x.md"})
+    assert lines == ["DONE", "path: /tmp/x.md"], f"format_message('DONE', path /tmp/x.md) gives {lines}"
+    lines = message_lines("HANDOFF", {"note": "two files", "path": "/s/fired/M.md", "from": "/s/alumni/M.md"})
+    assert lines == ["HANDOFF", "from: /s/alumni/M.md", "path: /s/fired/M.md", "note: two files"], \
+        f"format_message does not give from and path first, and then the other field: {lines}"
+    for kind, fields, fault in (("DONEX", {"path": "/a"}, "an unknown type"),
+                                ("done", {"path": "/a"}, "a type in small letters"),
+                                ("DONE", {}, "no path"),
+                                ("DONE", {"path": ""}, "an empty path"),
+                                ("CONSULT", {"subject": "s"}, "no question"),
+                                ("NOTE", {"text": "one\ntwo"}, "a value with a line break"),
+                                ("DONE", {"path": "/a", "note": "one\ntwo"}, "another field with a line break")):
+        try:
+            out = format_message(kind, fields)
+        except ValueError:
+            continue
+        raise AssertionError(f"format_message with {fault} raises no ValueError. It returns {out!r}")
+
+
+def message_round_trip_case() -> None:
+    # Step 9b: each type goes through format_message and parse_message, and gives the same fields.
+    for kind, names in MESSAGES.items():
+        fields = {name: f"/v/{kind}/{name}: one" for name in names}
+        fields["extra_note"] = "another field"
+        text = "\n".join(message_lines(kind, fields)) + "\n"
+        got = parsed(text)
+        assert got == (kind, fields), f"the {kind} message {text!r} parses as {got}"
+
+
+def message_parse_case() -> None:
+    # Step 9b: parse_message reads the message at the end of a worker's text, and refuses each fault.
+    consult = ("I read the sandbox docs.\nThey give no version.\nCONSULT\nsubject: payments-api\n"
+               "question: Which API version does the sandbox accept?\n")
+    got = parsed(consult)
+    assert got == ("CONSULT", {"subject": "payments-api", "question": "Which API version does the sandbox accept?"}), \
+        f"a CONSULT message after two lines of other text parses as {got}"
+    got = parsed("DONE\npath: /s/old.md\n\nThen one more test failed.\nFAILED\npath: /s/new.md\n\n\n")
+    assert got == ("FAILED", {"path": "/s/new.md"}), \
+        f"a text with a DONE and then a FAILED message, and empty lines at the end, parses as {got}"
+    got = parsed("NOTE\ntext: keep: this\n")
+    assert got == ("NOTE", {"text": "keep: this"}), f"a value with ': ' in it parses as {got}"
+    for text, fault in (("I am done.\nAll tests pass.\n", "no type line"),
+                        ("The build is DONE\npath: /s/r.md\n", "the type inside a line"),
+                        ("DONE\npath: /s/r.md\nAll tests pass.\n", "a line that is not a field"),
+                        ("DONE\npath: /s/r.md\nExtra-Key: x\n", "a key that is not small letters and underscores"),
+                        ("DONE\npath: /s/r.md\n\nThanks.\n", "text after the message"),
+                        ("CONSULT\nsubject: payments-api\n", "no question")):
+        try:
+            out = parse_message(text)
+        except ValueError:
+            continue
+        raise AssertionError(f"parse_message of a text with {fault} raises no ValueError. It returns {out!r}")
+    try:
+        out = parse_message("DONE\n")
+    except ValueError as error:
+        assert "path" in str(error), f"the fault of a DONE with no path does not name path: {error}"
+    else:
+        raise AssertionError(f"parse_message of a DONE with no path raises no ValueError. It returns {out!r}")
+
+
+def correction_message_test(base: Path) -> None:
+    """Step 9b: the text of Hr.correction parses as a CORRECTION message with its four fields."""
+    hr = Hr(HrParams(state=base / "correction-message-000000", session="s1"))
+    worker = hr.hire("machinist")
+    for _ in range(3):
+        append_ledger(hr.state, "s1", {"event": "PostToolUseFailure", "worker": str(worker), "command": "make"})
+    lines = hr.correction(str(worker), "stalled")
+    got = parsed("\n".join(lines) + "\n")
+    expected = ("CORRECTION", {"strike": "1 of 2", "kind": "stalled", "do": CORRECTIONS["stalled"],
+                               "next": "Strike 2 in this period is a firing."})
+    assert got == expected, f"the text of Hr.correction parses as {got}"
+
+
+def message_cli_test(base: Path) -> None:
+    """Step 9b: binc hr message <TYPE> <key>=<value>... prints the message, outside a project too."""
+    folder = base / "message-cli"
+    folder.mkdir()
+    before = sorted(p.name for p in base.iterdir())
+    out = run_binc(folder, "message", "DONE", "path=/tmp/x.md")
+    assert out.returncode == 0 and out.stdout.splitlines() == ["DONE", "path: /tmp/x.md"], \
+        f"binc hr message DONE path=/tmp/x.md: exit {out.returncode}, stdout {out.stdout!r}, " \
+        f"stderr {out.stderr.strip()!r}"
+    out = run_binc(folder, "message", "HANDOFF", "path=/s/fired/M.md", "from=/s/alumni/M.md", "note=a=b: c")
+    expected = ["HANDOFF", "from: /s/alumni/M.md", "path: /s/fired/M.md", "note: a=b: c"]
+    assert out.returncode == 0 and out.stdout.splitlines() == expected, \
+        f"binc hr message HANDOFF with path, from, and note: exit {out.returncode}, stdout {out.stdout!r}, " \
+        f"stderr {out.stderr.strip()!r}"
+    for args, fault in ((("BOGUS", "path=/a"), "an unknown type"), (("DONE",), "no path"),
+                        (("DONE", "path="), "an empty path")):
+        out = run_binc(folder, "message", *args)
+        assert out.returncode == 1 and out.stderr.startswith("binc hr: "), \
+            f"binc hr message with {fault} exits {out.returncode}, not 1 with a 'binc hr: ' line: " \
+            f"{out.stderr.strip()!r}"
+    out = run_binc(folder, "message", "DONE")
+    assert "path" in out.stderr, f"binc hr message DONE does not name path: {out.stderr.strip()!r}"
+    out = run_binc(folder, "message", "DONE", "path=/a", "path=/b")
+    assert out.returncode == 1, f"binc hr message DONE with path twice exits {out.returncode}, not 1"
+    after = sorted(p.name for p in base.iterdir())
+    assert after == before and not list(folder.iterdir()), \
+        f"binc hr message wrote files: {sorted(set(after) - set(before))}, {list(folder.iterdir())}"
+
+
+def message_check_cli_test(base: Path) -> None:
+    """Step 9b: binc hr message --check reads a file or stdin, and prints the type and the fields as JSON."""
+    folder = base / "message-check"
+    folder.mkdir()
+
+    def checked(out: subprocess.CompletedProcess, what: str) -> object:
+        assert out.returncode == 0, f"binc hr message --check of {what} exits {out.returncode}: {out.stderr.strip()}"
+        try:
+            return json.loads(out.stdout)
+        except ValueError:
+            raise AssertionError(f"binc hr message --check of {what} prints no JSON: {out.stdout!r}") from None
+
+    report = folder / "report.md"
+    report.write_text("Built the parser.\nDONE\npath: /s/handoffs/stage-9/M.md\n")
+    got = checked(run_binc(folder, "message", "--check", str(report)), "a file")
+    assert got == {"type": "DONE", "fields": {"path": "/s/handoffs/stage-9/M.md"}}, f"--check of a file: {got}"
+    consult = "CONSULT\nsubject: payments-api\nquestion: Which version?\n"
+    got = checked(run_binc(folder, "message", "--check", "-", stdin=consult), "stdin")
+    assert got == {"type": "CONSULT", "fields": {"subject": "payments-api", "question": "Which version?"}}, \
+        f"--check - of a CONSULT message: {got}"
+    made = run_binc(folder, "message", "NOTE", "text=Use the scratch folder.")
+    got = checked(run_binc(folder, "message", "--check", "-", stdin=made.stdout), "the output of binc hr message")
+    assert got == {"type": "NOTE", "fields": {"text": "Use the scratch folder."}}, \
+        f"the output of binc hr message NOTE does not check as the same NOTE: {got}"
+    binary = folder / "binary.md"
+    binary.write_bytes(b"DONE\npath: \xff\n")
+    out = run_binc(folder, "message", "--check", str(binary))
+    assert out.returncode == 1 and out.stderr.startswith("binc hr: "), \
+        f"--check of a file that is not UTF-8 exits {out.returncode}: {out.stderr.strip()!r}"
+    out = run_binc(folder, "message", "--check", "-", stdin="DONE\n")
+    assert out.returncode == 1 and any("path" in line for line in (out.stdout + out.stderr).splitlines()), \
+        f"--check of a DONE with no path: exit {out.returncode}, output {out.stdout + out.stderr!r}"
+    out = run_binc(folder, "message", "--check", "-", stdin="All tests pass.\n")
+    assert out.returncode == 1, f"--check of a text with no type line exits {out.returncode}, not 1"
+
+
+def take_inbox_test(base: Path) -> None:
+    """Step 9c: take_inbox returns the inbox text one time, and moves it to inbox/delivered/ after a time line."""
+    hr = hr_for(base, "take-inbox-000000")
+    worker = hr.hire("machinist")
+    assert take_inbox(hr.state, str(worker)) == "", "take_inbox of a worker with no inbox does not return ''"
+    inbox = hr.state / "inbox" / worker.name
+    inbox.parent.mkdir(parents=True, exist_ok=True)
+    for text in ("NOTE\ntext: first note\n", "NOTE\ntext: second note\n\nNOTE\ntext: third note\n"):
+        inbox.write_text(text)
+        got = take_inbox(hr.state, str(worker))
+        assert got.strip() == text.strip(), f"take_inbox returns {got!r}, not the inbox text {text!r}"
+        assert not inbox.exists(), "take_inbox leaves the inbox file"
+        assert take_inbox(hr.state, str(worker)) == "", "a second take_inbox does not return ''"
+    delivered = hr.state / "inbox" / "delivered" / worker.name
+    lines = delivered.read_text().splitlines() if delivered.is_file() else []
+    notes = [f"text: {word} note" for word in ("first", "second", "third")]
+    marks = [lines.index(note) for note in notes if note in lines]
+    assert len(marks) == 3 and marks == sorted(marks), \
+        f"inbox/delivered/{worker.name} does not keep the three notes in order: {lines}"
+    timed = [i for i, line in enumerate(lines) if re.search(r"\d:\d\d", line)]
+    assert any(i < marks[0] for i in timed) and any(marks[0] < i < marks[1] for i in timed), \
+        f"inbox/delivered/{worker.name} has no line with the time before each delivered text: {lines}"
+
+
+def send_cli_test(base: Path) -> None:
+    """Step 9c: binc hr send adds a message to the inbox of a bound worker, and prints the inbox path."""
+    project, hr = cli_project(base, "send-project")
+    worker, idle = hr.hire("machinist"), hr.hire("machinist")
+    hr.bind(str(worker), "binc:machinist", ["src/**"])
+    inbox = hr.state / "inbox" / worker.name
+    out = run_binc(project, "send", str(worker), "-", stdin="NOTE\ntext: first note\n")
+    assert out.returncode == 0, f"binc hr send <worker> - exits {out.returncode}: {out.stderr.strip()}"
+    assert [Path(line).resolve() for line in out.stdout.splitlines()] == [inbox.resolve()], \
+        f"binc hr send does not print the inbox path {inbox}: {out.stdout!r}"
+    correction = "CORRECTION\nstrike: 1 of 2\nkind: stalled\ndo: Change a file.\nnext: Strike 2 is a firing."
+    message = project / "message.md"
+    message.write_text(correction + "\n")
+    out = run_binc(project, "send", str(worker), str(message))
+    assert out.returncode == 0, f"binc hr send <worker> <file> exits {out.returncode}: {out.stderr.strip()}"
+    text = inbox.read_text() if inbox.is_file() else ""
+    blocks = [block.strip() for block in re.split(r"\n\s*\n", text) if block.strip()]
+    assert blocks == ["NOTE\ntext: first note", correction], \
+        f"two sends do not give one inbox with both messages, an empty line between them: {text!r}"
+    for args, stdin, fault in (((str(worker), "-"), "DONE\n", "a DONE with no path"),
+                               ((str(worker), "-"), "Please stop.\n", "a text with no type line"),
+                               ((str(idle), "-"), "NOTE\ntext: hello\n", "a worker with no binding"),
+                               ((str(base / "MACHINIST-Nobody.md"), "-"), "NOTE\ntext: hello\n", "no such worker")):
+        out = run_binc(project, "send", *args, stdin=stdin)
+        assert out.returncode == 1, f"binc hr send with {fault} exits {out.returncode}, not 1: {out.stderr.strip()!r}"
+    assert inbox.read_text() == text, "a refused send changed the inbox"
+    assert not (hr.state / "inbox" / idle.name).exists(), "a send to a worker with no binding made an inbox"
+    hr.fire(str(worker))
+    out = run_binc(project, "send", str(worker), "-", stdin="NOTE\ntext: too late\n")
+    assert out.returncode == 1, f"binc hr send to a fired worker exits {out.returncode}, not 1"
+    assert inbox.read_text() == text, "a send to a fired worker changed its inbox"
+
+
+def send_limit_test(base: Path) -> None:
+    """Step 9c: binc hr send refuses a message that takes the inbox over INBOX_CHARS, 8000 characters."""
+    project, hr = cli_project(base, "send-limit-project")
+    full, big = hr.hire("machinist"), hr.hire("machinist")
+    for worker, agent in ((full, "agent-l1"), (big, "agent-l2")):
+        hr.bind(str(worker), "binc:machinist", ["src/**"])
+        claim_binding(hr.state, agent, "binc:machinist")
+    inbox = hr.state / "inbox" / full.name
+    out = run_binc(project, "send", str(full), "-", stdin=f"NOTE\ntext: {'a' * 4500}\n")
+    assert out.returncode == 0 and inbox.is_file(), \
+        f"a send of 4512 characters to an empty inbox exits {out.returncode}: {out.stderr.strip()}"
+    before = inbox.read_text()
+    out = run_binc(project, "send", str(full), "-", stdin=f"NOTE\ntext: {'b' * 4500}\n")
+    assert out.returncode == 1, f"a send that takes the inbox to about 9000 characters exits {out.returncode}, not 1"
+    assert inbox.read_text() == before, "a refused send changed the inbox"
+    out = run_binc(project, "send", str(big), "-", stdin=f"NOTE\ntext: {'c' * 8100}\n")
+    assert out.returncode == 1, f"a send of 8112 characters to an empty inbox exits {out.returncode}, not 1"
+    assert not (hr.state / "inbox" / big.name).exists(), "a refused send made an inbox"
+
+
+def delivered_watch_case() -> None:
+    # Step 9c: an InboxDelivered line with a worker prints one DELIVERED line, and it is no strike.
+    watcher = Watcher()
+    record = {"event": "InboxDelivered", "agent_id": "a1", "agent_type": "binc:machinist", "worker": "W", "chars": 42}
+    printed = watcher.feed(record)
+    assert printed == ["DELIVERED W inbox 42 characters"], \
+        f"an InboxDelivered line of W with 42 characters prints {printed}"
+    printed = watcher.feed({**record, "worker": None})
+    assert printed == [], f"an InboxDelivered line with no worker prints {printed}"
+    for _ in range(3):
+        watcher.feed(record)
+    fail = {"event": "PostToolUseFailure", "worker": "W", "command": "make"}
+    printed = [line for _ in range(3) for line in watcher.feed(fail)]
+    assert printed == ["STRIKE W repeat-fail make"], \
+        f"after four DELIVERED lines, the first repeat-fail of W does not print one STRIKE line: {printed}"
+
+
+def test_of_test_case() -> None:
+    # Stage 3: the name of a file marks a test of a test. The test file of a script is no test of a test.
+    is_test_of_test = script_module.is_test_of_test
+    missed = [path for path in ("a/x_test_test.py", "test_test_x.py", "a/x.test.spec.ts") if not is_test_of_test(path)]
+    assert not missed, f"is_test_of_test is false for these tests of a test: {missed}"
+    tests = ("a/x_test.py", "scripts/freeze_tests_test.py", "scripts/qc_workflow_selftest.js", "src/contest_test.py")
+    wrong = [path for path in tests if is_test_of_test(path)]
+    assert not wrong, f"is_test_of_test is true for these tests of a script: {wrong}"
+
+
+if __name__ == "__main__":
+    selftest()

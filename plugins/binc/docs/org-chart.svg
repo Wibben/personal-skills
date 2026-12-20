@@ -96,7 +96,7 @@ text{fill:#fff;font:15px Barlow,"Helvetica Neue",Helvetica,Arial,sans-serif}
 <text x="332" y="426" text-anchor="middle">Toolmaker</text>
 <rect class="bx" x="247" y="448" width="170" height="38" rx="8"/>
 <text x="332" y="472" text-anchor="middle">Machinists ×N</text>
-<text class="h" x="332" y="510" text-anchor="middle">a Foreman leads split stages</text>
+<text class="h" x="332" y="510" text-anchor="middle">a Foreman merges split stages</text>
 <text class="h" x="332" y="530" text-anchor="middle">watched live by HR, with</text>
 <text class="h" x="332" y="550" text-anchor="middle">scope, test, and Bash guards</text>
 <rect class="bx" x="465" y="356" width="170" height="38" rx="8"/>
@@ -105,8 +105,9 @@ text{fill:#fff;font:15px Barlow,"Helvetica Neue",Helvetica,Arial,sans-serif}
 <text x="550" y="426" text-anchor="middle">Line Inspectors ×3</text>
 <rect class="bx ro" x="465" y="448" width="170" height="38" rx="8"/>
 <text x="550" y="472" text-anchor="middle">Specialist pairs</text>
-<text class="h" x="550" y="510" text-anchor="middle">after every stage commit,</text>
-<text class="h" x="550" y="530" text-anchor="middle">and once over the whole plan</text>
+<text class="h" x="550" y="510" text-anchor="middle">after every stage,</text>
+<text class="h" x="550" y="530" text-anchor="middle">once over the whole plan,</text>
+<text class="h" x="550" y="550" text-anchor="middle">and for a branch</text>
 <rect class="bx" x="683" y="356" width="170" height="38" rx="8"/>
 <text x="768" y="380" text-anchor="middle">Technician</text>
 <rect class="bx ro" x="683" y="402" width="170" height="38" rx="8"/>
@@ -134,6 +135,6 @@ text{fill:#fff;font:15px Barlow,"Helvetica Neue",Helvetica,Arial,sans-serif}
 <text x="30" y="870" style="font-weight:700">Company policy</text>
 <text class="s" x="180" y="870">Prose that people read: i-have-adhd for structure, asd-ste100 for wording.</text>
 <text class="s" x="180" y="892">Every worker reads its personnel file first, and ends with a performance report.</text>
-<text class="s" x="180" y="914">Requires 7 skills: asd-ste100, i-have-adhd, coding-standards, staged-plan, debugging, delegation, config-cleanup.</text>
+<text class="s" x="180" y="914">Requires 6 skills: asd-ste100, i-have-adhd, coding-standards, staged-plan, debugging, delegation.</text>
 <text class="s" x="180" y="936">Workers load skills with the Skill tool. binc's rules on commits, pushes, scope, and tests come first.</text>
 </svg>

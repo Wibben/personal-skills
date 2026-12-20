@@ -3,10 +3,11 @@
 
 An assignment is finance.json: the budget profile, the models it was built
 from (most capable first), and a model, an effort, and a reason for each
-role in roles.json. A judge's model ranks above the model of the crew that
-it judges, when there is more than one model.
+role in roles.json. It can also hold the prices of the models. A judge
+ranks above the crew that it judges: a more capable model, or the same
+model at a higher effort.
 
-Usage: binc finance targets <profile> | validate <file> | --selftest
+Usage: binc finance targets <profile> | validate <file> | cost [--period NAME]... | --selftest
 """
 
 from __future__ import annotations
@@ -15,15 +16,25 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
+sys.path.insert(0, str(PLUGIN_DIR / "skills" / "hr" / "scripts"))
+import hr  # noqa: E402
+from binc_state import primary_of, state_dir  # noqa: E402
+
 PROFILES = ("lean", "standard", "max")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TIERS = ("light", "standard", "strong", "deep")
 PROFILE_STEP = {"lean": -1, "standard": 0, "max": 1}
 # Each judge and the crew whose work it judges.
 JUDGES = {"chief-inspector": "inspector", "principal": "tech-lead"}
+ASSIGNMENT_KEYS = {"profile", "models", "roles"}
+# Each price is for one million tokens of one kind.
+PRICE_KEYS = tuple(hr.TOKEN_KEYS)
+RULE_OF_THUMB = "no prices in the environment: a higher tier and more effort cost more"
 
 
 @dataclass
@@ -32,9 +43,11 @@ class FinanceParams:
 
     Attributes:
         roles_file: The roles catalogue, with each role's needs.
+        state: The project's state folder. Default: the folder of the current project.
     """
 
     roles_file: Path = field(default_factory=lambda: PLUGIN_DIR / "roles.json")
+    state: Path = field(default_factory=lambda: state_dir("."))
 
 
 class Finance:
@@ -50,11 +63,15 @@ class Finance:
         effort = EFFORTS[min(max(EFFORTS.index(needs["effort"]) + step, 0), len(EFFORTS) - 1)]
         return tier, effort
 
+    def fail(self, message: str) -> None:
+        print(f"binc finance: {message}", file=sys.stderr)
+        sys.exit(1)
+
     def validate(self, assignment: dict) -> list[str]:
         """Return the problems of an assignment. An empty list means it is valid."""
         problems = []
-        if set(assignment) != {"profile", "models", "roles"}:
-            return ["the assignment must have exactly the keys profile, models, and roles"]
+        if not ASSIGNMENT_KEYS <= set(assignment) or set(assignment) - ASSIGNMENT_KEYS - {"prices"}:
+            return ["the assignment must have the keys profile, models, and roles, and can have prices"]
         profile, models, roles = assignment["profile"], assignment["models"], assignment["roles"]
         if profile not in PROFILES:
             problems.append(f"profile must be one of {', '.join(PROFILES)}")
@@ -78,60 +95,123 @@ class Finance:
                 effort = self.target(role, profile)[1]
                 if entry["effort"] != effort:
                     problems.append(f"{role}: effort must be {effort} under the {profile} profile")
-        if len(models) > 1:
-            for judge, crew in JUDGES.items():
-                judge_model, crew_model = (roles.get(judge) or {}).get("model"), (roles.get(crew) or {}).get("model")
-                if judge_model in models and crew_model in models and models.index(judge_model) >= models.index(crew_model):
-                    problems.append(f"{judge}: its model must rank above the model of {crew} ({crew_model})")
+        for judge, crew in JUDGES.items():
+            judge_entry, crew_entry = roles.get(judge) or {}, roles.get(crew) or {}
+            ranks = [self.rank(entry, models) for entry in (judge_entry, crew_entry)]
+            if None not in ranks and ranks[0] <= ranks[1]:
+                problems.append(f"{judge}: its model and effort must rank above those of {crew} "
+                                f"({crew_entry['model']}, {crew_entry['effort']})")
+        if "prices" in assignment:
+            problems += self.price_problems(assignment["prices"], models)
         return problems
 
+    def rank(self, entry: dict, models: list[str]) -> tuple[int, int] | None:
+        """Return the rank of a role's entry: a more capable model first, then a higher effort.
 
-def selftest() -> None:
-    finance = Finance()
-    models = ["fable", "opus", "sonnet", "haiku"]
-    tier_model = {"deep": "fable", "strong": "opus", "standard": "sonnet", "light": "haiku"}
+        A greater tuple ranks higher. None when the model or the effort is unknown.
+        """
+        if entry.get("model") not in models or entry.get("effort") not in EFFORTS:
+            return None
+        return -models.index(entry["model"]), EFFORTS.index(entry["effort"])
 
-    def assignment(profile: str) -> dict:
-        roles = {}
-        for role in finance.roles:
-            tier, effort = finance.target(role, profile)
-            roles[role] = {"model": tier_model[tier], "effort": effort, "reason": f"{tier} tier"}
-        for judge, crew in JUDGES.items():
-            # Under max, a crew can reach the top model. Then the crew takes the next model down.
-            if roles[judge]["model"] == roles[crew]["model"]:
-                roles[crew]["model"] = models[models.index(roles[crew]["model"]) + 1]
-        return {"profile": profile, "models": models, "roles": roles}
+    def price_problems(self, prices: object, models: list[str]) -> list[str]:
+        """Return the problems of the prices key of an assignment."""
+        if not isinstance(prices, dict) or set(prices) != {"as_of", "source", "models"}:
+            return ["prices needs exactly as_of, source, and models"]
+        problems = []
+        try:
+            date.fromisoformat(str(prices["as_of"]))
+        except ValueError:
+            problems.append("prices: as_of must be a date, YYYY-MM-DD")
+        if not isinstance(prices["source"], str) or not prices["source"].strip():
+            problems.append("prices: the source is empty")
+        if not isinstance(prices["models"], dict):
+            return problems + ["prices: models must map each model to its prices"]
+        for model, price in prices["models"].items():
+            if model not in models:
+                problems.append(f"prices: model {model!r} is not in models")
+            if not isinstance(price, dict) or set(price) != set(PRICE_KEYS) or not all(
+                    isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+                    for value in price.values()):
+                problems.append(f"prices: {model} needs exactly {', '.join(PRICE_KEYS)}, each a number")
+        return problems
 
-    for profile in PROFILES:
-        good = assignment(profile)
-        assert finance.validate(good) == [], finance.validate(good)
-    assert finance.target("project-manager", "lean") == ("light", "low"), "lean goes below the scale"
-    assert finance.target("architect", "max") == ("deep", "xhigh"), finance.target("architect", "max")
-    assert finance.target("researcher", "lean") == ("light", "low")
+    def load_assignment(self) -> dict | None:
+        """Return the project's finance.json, or None when it does not exist. Fails on a problem.
 
-    missing = assignment("standard")
-    del missing["roles"]["foreman"]
-    assert finance.validate(missing) == ["foreman: no assignment"], finance.validate(missing)
-    same = assignment("standard")
-    same["roles"]["chief-inspector"]["model"] = same["roles"]["inspector"]["model"]
-    same["roles"]["principal"]["model"] = "haiku"
-    problems = finance.validate(same)
-    assert any(p.startswith("chief-inspector: its model must rank above") for p in problems), problems
-    assert any(p.startswith("principal: its model must rank above") for p in problems), problems
-    single = assignment("standard")
-    single["models"] = ["opus"]
-    for entry in single["roles"].values():
-        entry["model"] = "opus"
-    assert finance.validate(single) == [], finance.validate(single)
+        Each instance of the project reads the file of the primary instance.
+        """
+        path = primary_of(self.params.state) / "finance.json"
+        if not path.is_file():
+            return None
+        assignment = json.loads(path.read_text())
+        problems = self.validate(assignment)
+        if problems:
+            self.fail(f"{path}: {problems[0]}. Run binc finance validate {path}")
+        return assignment
 
-    wrong = assignment("lean")
-    wrong["roles"]["architect"]["effort"] = "high"
-    wrong["roles"]["machinist"]["model"] = "unlisted"
-    problems = finance.validate(wrong)
-    assert any(p.startswith("architect: effort must be medium") for p in problems), problems
-    assert any(p.startswith("machinist: model 'unlisted'") for p in problems), problems
+    def cost(self, periods: list[str] | None) -> list[str]:
+        """Return the tokens, the cost, and the time of each role and model, over the tasks of periods.
 
-    print("finance: selftest passed")
+        With no periods, the latest period, as in binc hr review. With no period at all, each task.
+        The tier and the effort come from the profile of finance.json, or standard with no file.
+        """
+        staff = hr.Hr(hr.HrParams(state=self.params.state))
+        if not periods:
+            period = staff.current_period()
+            periods = [period["name"]] if period else None
+        assignment = self.load_assignment() or {}
+        profile = assignment.get("profile", "standard")
+        prices = assignment.get("prices")
+        rows: dict[tuple[str, str], dict] = {}
+        for path in staff.worker_files(alumni=True):
+            person = hr.Personnel.parse(path.read_text())
+            if person.role not in self.roles:
+                continue
+            for task in person.log:
+                if periods is not None and task.get("period") not in periods:
+                    continue
+                tokens = task.get("tokens") or {}
+                row = rows.setdefault((person.role, tokens.get("model") or "-"),
+                                      {**dict.fromkeys(PRICE_KEYS, 0), "tasks": 0, "wall_s": 0})
+                for key in (*PRICE_KEYS, "wall_s"):
+                    row[key] += tokens.get(key, 0)
+                row["tasks"] += 1
+
+        lines = []
+        total, unpriced = 0.0, 0
+        targets = {role: self.target(role, profile) for role, _ in rows}
+        order = sorted(rows, key=lambda key: (-TIERS.index(targets[key[0]][0]),
+                                              -EFFORTS.index(targets[key[0]][1]), *key))
+        for role, model in order:
+            row = rows[role, model]
+            price = self.price_of(model, prices["models"]) if prices else None
+            if price is None:
+                unpriced += row["tasks"]
+                amount = "unknown"
+            else:
+                cost = sum(row[key] * price[key] for key in PRICE_KEYS) / 1_000_000
+                total += cost
+                amount = f"{cost:.2f}"
+            counts = " ".join(f"{key} {row[key]}" for key in PRICE_KEYS)
+            lines.append(f"{role} {model} {' '.join(targets[role])} {counts} cost {amount} time {row['wall_s']} s")
+        lines.append(f"total time {sum(row['wall_s'] for row in rows.values())} s")
+        if prices:
+            lines.append(f"total cost {total:.2f}, {unpriced} {'task' if unpriced == 1 else 'tasks'} with no price")
+            lines.append(f"prices as of {prices['as_of']}, from {prices['source']}")
+        else:
+            lines.append(RULE_OF_THUMB)
+        return lines
+
+    def price_of(self, model: str, prices: dict) -> dict | None:
+        """Return the prices of a task's model.
+
+        An entry matches when its name is the model name, or one of its parts between hyphens.
+        So fable matches claude-fable-5-2.
+        """
+        if model in prices:
+            return prices[model]
+        return next((price for name, price in prices.items() if name in model.split("-")), None)
 
 
 def main() -> None:
@@ -142,9 +222,14 @@ def main() -> None:
     targets.add_argument("profile", choices=PROFILES, help="The budget profile.")
     validate = commands.add_parser("validate", help="Check an assignment file. Exits 1 on any problem.")
     validate.add_argument("file", type=Path, help="The assignment file, such as finance.json.")
+    cost = commands.add_parser("cost", help="Print the tokens and the cost of each role for a period.")
+    cost.add_argument("--period", action="append", dest="periods",
+                      help="A period to report. Give it once for each period. Default: the latest period.")
     args = parser.parse_args()
     if args.selftest:
-        selftest()
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import finance_test
+        finance_test.selftest()
         return
     if args.command is None:
         parser.error("give a command, or --selftest")
@@ -152,6 +237,9 @@ def main() -> None:
         finance = Finance()
         for role in finance.roles:
             print(role, *finance.target(role, args.profile))
+        return
+    if args.command == "cost":
+        print("\n".join(Finance().cost(args.periods)))
         return
     problems = Finance().validate(json.loads(args.file.read_text()))
     for problem in problems:

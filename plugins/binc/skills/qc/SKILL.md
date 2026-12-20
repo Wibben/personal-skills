@@ -1,7 +1,7 @@
 ---
 name: qc
-description: "binc QC department. Runs a QC shift on a committed code change or a branch. The scope can be a plan stage, a ticket, an MR or PR description, or other notes. Read-only inspector crews propose edits in parallel, deletions included. The Chief Inspector rates each edit BETTER, SAME, or WORSE, and CLEANER, SAME, or MESSIER with complexity metrics. It applies only the edits that pass. Use after each stage commit of a binc plan. Also use when the Client asks to QC or inspect a change or a branch, or types /binc:qc. Trigger words: review, inspect, audit, check, or critique a change, a commit, a branch, or a PR."
-argument-hint: "[branch] [ticket, MR, PR, or notes] [specialties]"
+description: "binc QC department. Runs a QC shift on a committed code change or a branch. The scope can be a plan stage, a ticket, an MR or PR description, or other notes. Read-only inspector crews propose edits in parallel, deletions included. The Chief Inspector rates each edit BETTER, SAME, or WORSE, and CLEANER, SAME, or MESSIER with complexity metrics. It applies only the edits that pass. Use after each stage commit of a binc plan. Also use when the Client asks to QC or inspect a change or a branch, or types /binc:qc. Also use when the Client asks to clean up, fold, squash, reorder, or compact the commits of a branch. Trigger words: review, inspect, audit, check, or critique a change, a commit, a branch, or a PR."
+argument-hint: "[--instance <name>] [--history] [branch] [ticket, MR, PR, or notes] [specialties]"
 ---
 
 # binc QC
@@ -25,6 +25,8 @@ When the Chief Engineer runs, it does every step in this skill. When
 | **Chief Inspector** | Judges each crew's edits when the crew reports, applies the edits that pass, and measures before and after | 1 worker: 1 judging call per crew, plus 1 merge |
 | **Line Inspectors** | Review the whole change, each from a different starting point: the scope, the diff, or the callers | 3 |
 | **Specialist pair** | Two inspectors who review through one specialty, so the Chief Inspector can compare them | 2 per specialty |
+| **Surveyor** | Reads the report of `binc qc survey`, and proposes reuse edits and design findings. The Chief Inspector judges its edits like a crew's | 1, in a branch shift and in the integration shift |
+| **Record Clerk** | Reads each commit with its message, and returns notes on the message. It also proposes the groups for a cleanup: in the order of the history, and in a new order when one topic area is in two places. The Chief Inspector does not judge them | 1, in a branch shift and in the integration shift. It works alone in a history shift |
 
 Each inspector is one worker. The role cards are `binc:inspector` and
 `binc:chief-inspector`. Inspectors are read-only. They return edits as data (`file`, `old_text`,
@@ -34,10 +36,10 @@ does not need.
 
 ## Specialties
 
-Wiring Inspectors and Labellers work every shift unless the plan turns them
-off. A `specialties` list adds crews to them, and a `without` list turns
-them off. A shift has at most five specialties. The keys and crew names are also
-in `workflow.js`, so change both together.
+Wiring Inspectors, Labellers, and Parts Clerks work every shift unless the
+plan turns them off. A `specialties` list adds crews to them, and a
+`without` list turns them off. A shift has at most six specialties. The
+keys and crew names are also in `workflow.js`, so change both together.
 
 | Key | Crew | Looks at |
 |---|---|---|
@@ -45,10 +47,11 @@ in `workflow.js`, so change both together.
 | `docs` | Labellers | comments, docstrings, and docs that the change made wrong |
 | `logic` | Calibrators | branches, boundaries, off-by-one errors, units |
 | `errors` | Pipefitters | swallowed errors, cleanup on failure, leaks |
+| `validation` | Test Engineers | test verdicts, skipped runs, exit codes, state restored on an error, time limits |
 | `concurrency` | Timekeepers | races, shared state, re-entrancy, interrupts |
 | `firmware` | Millwrights | `volatile`, registers, endianness, alignment, stack |
 | `security` | Gate Guards | injection, secrets, untrusted input |
-| `reuse` | Parts Clerks | helpers not used, copied blocks |
+| `reuse` | Parts Clerks | helpers not used, copied blocks, values built twice, thin wrappers |
 | `api` | Fitters | signatures, caller compatibility, unread fields |
 | `performance` | Efficiency Engineers | hot-path allocations, quadratic loops, memory |
 | `observability` | Gauge Readers | log and error messages, log strings that scripts search for |
@@ -65,12 +68,19 @@ not touch becomes an out-of-scope note for the Client, never an edit. Then:
 | **SAME** | take | drop | drop |
 | **WORSE** | drop | drop | drop |
 
-BETTER means the edit fixes a real defect. CLEANER comes from
+BETTER means the edit fixes a real defect. The Chief Inspector takes a
+SAME edit with a `rule` or a `precedent` proof, with any cleanliness. Such
+an edit makes the code meet a named rule, or do a task the way the
+repository already does it. So an edit to only a comment, a docstring, or
+white space can pass. CLEANER comes from
 `binc qc metrics`: cyclomatic complexity, cognitive complexity,
 nesting, parameter count, and length of each touched function, measured
-with the edit applied in memory. The Chief Inspector compares the totals
-and the count of functions over a limit. A deletion that keeps behaviour
-is CLEANER.
+with the edit applied in memory. It also counts the lines and the prose
+of each changed file, and the comment blocks over a limit. It counts the
+lines of the diff against the base too. The Chief Inspector compares the totals, the
+count of functions over a limit, and the diff lines. Step 4 of
+`judgePrompt` in [`workflow.js`](workflow.js) holds the rules that decide
+CLEANER.
 
 ## Evidence for each verdict
 
@@ -79,58 +89,134 @@ The rules come from step 7 of the review procedure in the
 runs them.
 
 A judge favours output like its own, the edit it reads first, and long
-reasons. So a verdict that takes an edit needs evidence that a command or
-a fact gives, not only the judge's reading:
+reasons. So a verdict that takes an edit needs evidence that a command, a fact,
+or a second trace gives, not only the judge's reading:
 
 | Verdict | Proof | What the Chief Inspector runs at the merge |
 |---|---|---|
 | BETTER | `test`: an edit that adds a test, and a command | The command fails before the edit and passes after it |
 | BETTER | `fact`: an active fact ID from a subject's digest | Nothing. The fact must not be under `## Check before use` |
+| BETTER | `trace`: the input, each `file:line` step, and the wrong result. The report lists the edit as unconfirmed | Nothing. The report names the test or the run that would prove the edit |
 | SAME and CLEANER | `same`: a command that runs the changed code | The command passes before and after the edit. Where it can, it also compares the old and the new function on the same inputs |
+| SAME, any cleanliness | `rule`: one rule by file and heading, and a check command | The command shows the rule broken before the edit and met after it |
+| SAME, any cleanliness | `precedent`: two or more `file:line` sites, and a command | It reads each site. The command passes before and after the edit |
 
 - An edit without the proof that its verdict needs is not taken. An edit
   whose proof fails at the merge is undone.
 - Step 7 of [Run a shift](#run-a-shift) runs the whole Green check after
   the merge. It shows that the
   rest of the code still works.
-- The Chief Inspector writes its analysis before each verdict, and picks
-  one error type from a fixed list.
-- Each crew's edits reach the Chief Inspector in a shuffled order.
-- An edit that deletes a test or an assertion is WORSE. So is an edit
-  that makes an assertion weaker. The scope can say that the Client
-  approved such an edit.
-- Code more generic than the scope needs is over-engineering, which is a
-  defect.
-- Finance gives the Chief Inspector a model that ranks above the
-  inspectors' model.
-
-## Tests that tell right from wrong
-
-- A test proof names `fails_with`: the failure that the edit's reason
-  predicts. At the merge, the test must fail with that text before the
-  edit. An import error or a syntax error is not a proof.
-- The scope Line Inspector imagines two wrong builds that look right, for
-  each test that the change adds or relies on. A test that would pass on
-  both is weak, and becomes a missing-work note.
-- An inspector that finds a defect searches the scope for the same defect
-  elsewhere, and proposes one edit for each place.
-- A structure that the scope names as an extension point stays. An edit
-  that deletes it or collapses it into a flag is out of scope.
+- The prompts in [`workflow.js`](workflow.js) give the inspectors and the
+  Chief Inspector the other rules of a verdict: `inspectorPrompt`,
+  `judgePrompt`, and `mergePrompt`.
 
 ## The integration shift
 
 `/binc:execute` runs one integration shift after the last stage of a plan.
 It runs `/binc:qc` with `mode: "plan"` over `<commit before Stage 1>..HEAD`,
-with the plan file as the scope. Plan mode runs only 3 Line Inspectors,
-because each stage already had its specialty crews. They start from:
+with the plan file as the scope. Plan mode runs 3 Line Inspectors and no
+specialty crews, because each stage already had its specialty crews. The
+Line Inspectors start from:
 
 1. each **Result:** line against the code
 2. each interface that one stage makes and a later stage uses
 3. each **Green:** line and each verification row against what the code
    prints
 
-Staff it with 3 inspectors and the Chief Inspector. The 400-line split
-still applies.
+Staff it with 5 inspectors and the Chief Inspector: the 3 Line Inspectors,
+the Surveyor, and the Record Clerk. The 400-line split still applies.
+Step 4 counts the lines and makes the parts for this shift too, and the
+workflow refuses a part that is too large.
+
+## Clean up
+
+A cleanup folds each group of commits into one commit, and can put the
+groups in a new order. It keeps the final tree, and it never changes a
+pushed commit. It also removes what binc made for the work: its
+worktrees, the branches of the recorded ones, and the scratch folders.
+The Record Clerk proposes the groups. Before a cleanup, no worker runs,
+the tree is clean, and the edits of the shift are committed, or the shift
+applied none. The Chief Engineer does these steps:
+
+1. **Permission.** At the end of a plan in `independent` mode, the
+   Client's choice of the mode allows the cleanup of the plan's own
+   commits, a new order included. In each other case, show the groups and
+   ask the Client. In `staged` mode at the end of a plan, ask one question
+   for both: the commit of the integration shift's edits, and the
+   cleanup. Without that commit, change no commit, and do only step 8. A
+   secondary instance with `tree: shared` never changes a commit. It
+   reports the groups, and does only step 8.
+2. **Base.** For a plan, the base is the commit before Stage 1, which is
+   the base of the integration shift. For a branch, the base is the
+   output of `binc qc cleanup --print-base --repo <tree>`. When
+   `git rev-list --count <base>..HEAD` prints less than 2, do only step 8.
+3. **Groups.** The result of the shift has `fold_groups`, in the order of
+   the history. It can also have `reorder_groups`, where each group has
+   its `paths`. Take `reorder_groups` when the result has them and the
+   project has a check command. Otherwise, take `fold_groups`. With
+   `parts`, take them from `shifts[0]`, because the Record Clerk works in
+   the first part only. Write `{"groups": <groups>}` to
+   `$qc/cleanup.json`. A commit of the integration shift's edits is newer
+   than `commits.txt`. When the shift made that commit, add its hash to
+   the last group of `fold_groups`. For `reorder_groups`, add its hash to
+   the group whose `paths` hold most of its files. When one of its files
+   is under the `paths` of no group, add the file to the `paths` of that
+   group.
+4. **Dry run.** Run this command. It prints one line for each group, and
+   it removes nothing:
+
+   ```bash
+   binc qc cleanup --repo <tree> --base <base> --groups "$qc/cleanup.json" --dry-run
+   ```
+
+   - When it refuses a pushed commit, tell the Client, and do only
+     step 8.
+   - When it refuses `reorder_groups`, write `fold_groups` to
+     `$qc/cleanup.json`, and run it again.
+   - When it refuses the cover of `fold_groups`, run a history shift
+     once, and use its groups. After a second refusal, tell the Client,
+     and do only step 8.
+5. **Cold read.** Start one Inspector with each group's message and the
+   diff of the group. For a group with `paths`, the diff is the output of
+   `git diff <base> HEAD -- <paths>`. For each other group, it is the
+   output of `git diff <range>`, for the range on the group's line of the
+   dry run. The Inspector checks that each line of a message is true of
+   the diff, and that the message leaves out no change. Fix each message
+   in `$qc/cleanup.json` from its report.
+6. **Clean up.** Run the command of step 4 with
+   `--map "$qc/cleanup-map.json"` in place of `--dry-run`. For groups
+   with `paths`, write the check command to `$qc/check.sh`, and add
+   `--check "sh $qc/check.sh"`. The check command is the plan's full
+   verification command, or the project's check command. Make the script
+   exit with a status that is not 0 when a check fails. The tool runs it
+   in a worktree of each new commit but the last one. It moves the branch
+   only when each run passes. When a run fails, the tool changes nothing.
+   Then write `fold_groups` to `$qc/cleanup.json`, and do steps 4 to 6
+   again.
+
+   The tool prints the old HEAD and the new HEAD. Then
+   `git diff <old HEAD> HEAD` must print nothing. No other check runs
+   after the cleanup, because the tree did not change. When the tool
+   prints `qc_cleanup: no change`, it wrote no map. Then skip step 7.
+7. **HR.** Run `binc hr remap "$qc/cleanup-map.json"`.
+8. **Sweep.** The command of step 6 also removes what binc made. When
+   step 6 did not run, run `binc qc cleanup --sweep --repo <tree>`. It
+   removes these items, and prints one line for each item that it
+   removes or keeps:
+   - each worktree in the folder that holds the shift folders of the
+     instance
+   - each worktree that `binc qc cleanup --made` recorded, and its branch
+   - the scratch folders in the state folder
+
+   It keeps a worktree with a change that the tree of `--repo` does not
+   hold. It never removes the tree of `--repo`, another worktree, or
+   another branch. With `--dry-run`, it lists the items and removes
+   nothing.
+9. **Report.** Give the Client the groups, the old HEAD, the new HEAD,
+   and each item that the tool removed or kept. binc makes no backup
+   branch. To undo the cleanup, the Client runs
+   `git reset --soft <old HEAD>`. The reflog of the branch keeps the old
+   commits, for 30 days by default. binc never pushes the result.
 
 ## What the crews cover
 
@@ -138,11 +224,11 @@ The crews cover each maintainability part of ISO/IEC 25010:
 
 | Part | Crews |
 |---|---|
-| Modularity | `api`, `reuse` |
-| Reusability | `reuse` |
+| Modularity | `api`, `reuse`, the Surveyor |
+| Reusability | `reuse`, the Surveyor |
 | Analyzability | `readability`, `docs`, `observability` |
 | Modifiability | `readability`, Line Inspectors |
-| Testability | `logic`, `errors` |
+| Testability | `logic`, `errors`, `validation` |
 
 ## Run a shift
 
@@ -153,6 +239,25 @@ never tracks them:
 qc="$(git rev-parse --path-format=absolute --git-common-dir)/binc/qc/<slug>"   # <slug>: the branch name with / replaced by -
 mkdir -p "$qc"
 ```
+
+In a secondary instance, the folder is `binc/qc-<instance name>/<slug>`,
+so that two instances can review one branch at the same time. When
+`binc state --use <name>` printed `tree: shared`, the shift does not edit
+the tree of the session:
+
+- In step 1, always create the worktree:
+  `git worktree add --detach "$qc/worktree" <branch>`. If the worktree
+  exists from an earlier shift, write its patch first, as the next bullet
+  describes. Then remove it with
+  `git worktree remove --force "$qc/worktree"`.
+- In step 8, write the applied edits as a patch for the Client, and give
+  its path in the report. Do not commit in that worktree.
+
+  ```bash
+  mkdir -p binc-out/<name>
+  git -C "$qc/worktree" add -A
+  git -C "$qc/worktree" diff --cached > binc-out/<name>/<slug>_qc.diff
+  ```
 
 1. **Find the tree to review.**
    - No branch given, or the branch is checked out here: the tree is the
@@ -180,6 +285,13 @@ mkdir -p "$qc"
    - an MR description or other text: copy it as the Client gives it
    - always the commit messages: `git log --format='%h %s%n%n%b'
      <base>..<branch>`
+   - "Consumers": the repositories and the teams that run the changed
+     tools. Take them from the project rules or the Client.
+
+   Then run `binc qc metrics --base <base> --repo <tree>` on the whole
+   change. Under the heading "Change metrics", write its `totals`, its
+   `diff_lines`, and each block over a limit from its `files` list. An
+   inspector runs no command, so it reads them there.
 
    If the only source is the commit messages, tell the Client that the scope
    is thin, and continue.
@@ -187,54 +299,158 @@ mkdir -p "$qc"
    Reviewers find fewer defects past about 400 changed lines. So split a
    larger diff by file into parts of at most 400 lines. Run one shift for
    each part.
+
+   Count the lines with `git diff --numstat <base> <branch>`. `diffLines`
+   is the sum of the added column and the deleted column, so a line that
+   the change modifies counts as 2. `diffFiles` is the number of files.
+   The workflow refuses a diff of more than 400 lines in more than one
+   file. One file of more than 400 lines cannot split by file, so it is
+   one part. To split a diff:
+   - Write each part with `git diff <base> <branch> -- <files>` to
+     `$qc/parts/NN/change.diff`, with its own `scope.md` in that folder.
+   - Give each shift the `diffFile` and `scopeFile` of one part folder.
+     Before you start the shifts, compare the file that each shift names
+     with the `diff --git` lines of its part diff.
+   - Start one workflow run for all the parts. Give it `parts`: one
+     entry for each part folder, in the order of the folder numbers.
+   - The workflow reviews the parts at the same time. Then it merges
+     them one after the other, in the order of the parts. So no call
+     reads the tree while a merge changes it.
+
+   The `scope.md` of a part is the scope of step 3, plus the heading "This
+   part" with the files of the part. These are the files that a shift
+   names.
 5. **Staff the shift.** A shift with N specialties needs 3 + 2N
-   inspectors and one Chief Inspector.
+   inspectors and one Chief Inspector. Add 1 inspector for the Surveyor
+   and 1 for the Record Clerk when step 6 gives their files. Staff a split
+   diff once: each part runs with the same workers. A worker runs as one
+   agent for each part. The reviews run at the same time, and the merges
+   run one after the other. A history shift needs 1 inspector and no Chief
+   Inspector.
+   - Add crews from the files in the diff. Add `firmware` for a C or C++
+     file under a firmware path that the project rules name. Add
+     `validation` and `errors` for a file that decides pass or fail: a
+     test file, a test configuration, or a path that the project rules
+     name.
    - Take the models from the project's `finance.json`, as `/binc:finance`
      describes. Run Finance first if the project has none.
+   - Give a crew its own model with one more entry in `models`. Its key
+     is `inspector:<crew key>`, and it goes over the `inspector` entry
+     for that crew only. The crew keys are the specialty keys, and
+     `line`, `survey`, and `history`.
+   - By default, the Labellers run on the least capable model of
+     `finance.json`: the last one of its `models` list, at the effort
+     of the `inspector` entry. Each other crew runs on the `inspector`
+     entry.
+   - Give no crew a model or an effort above the `inspector` entry. So
+     the Chief Inspector ranks above each crew.
    - Keep the workers of the last shift while their records are clean.
      Hire the others with `binc hr hire inspector` and
      `binc hr hire chief-inspector`.
+   - If no period is open, run `binc hr period start qc-<slug>` before
+     the first worker reports. `period.json` in the state folder has an
+     `end_timestamp` of `null` while a period is open. A shift that
+     `/binc:execute` starts finds its period open.
 6. **Start the workflow.** Call the Workflow tool with `scriptPath` set to
    `workflow.js` in this skill's folder, and these `args`:
    - `repo`: the tree from step 1
    - `base`, `diffFile`, `scopeFile`: the base commit, and absolute paths
-   - `specialties`: the keys to add to the default two
+   - `diffLines`, `diffFiles`: the counts of step 4
+   - `parts`: `[{diffFile, scopeFile, diffLines, diffFiles}]`, one entry
+     for each part folder of step 4. Give it in place of `diffFile`,
+     `scopeFile`, `diffLines`, and `diffFiles` for a split diff
+   - `specialties`: the keys to add to the defaults (`readability`, `docs`,
+     and `reuse`), from the stage's **QC.** line and from step 5
    - `without`: the default keys to turn off, from the stage's **QC.** line
    - `standardsDir`: the folder of the `coding-standards` skill, if you have it
+   - `projectRules`: absolute paths of the project's `CLAUDE.md`, each
+     file in `.claude/rules/`, and each `feedback` memory in the
+     project's memory folder. Omit it when there are none
    - `workers`: `{"inspector": [...], "chief-inspector": [...]}`, with the
      personnel file paths from step 5. The workflow throws if a count is
      wrong
-   - `models`: `{role: {model, effort}}` from `finance.json`
-   - `mode`: `"plan"` for the integration shift at the end of a plan. Omit
-     it for a stage or a branch
+   - `models`: `{role: {model, effort}}` from `finance.json`, and the crew
+     entries of step 5
+   - `mode`: `"plan"` for the integration shift at the end of a plan, and
+     `"history"` for a history shift. Omit it for a stage or a branch
    - `digests`: `[{subject, path}]`, from `binc consult brief` for each
-     subject that the scope names. Omit it when there are none
+     subject that the scope names, and for each subject whose sources
+     cover a path in the diff. Compare the diff paths with the sources
+     in `binc consult list`. Omit it when there are none
+   - `survey`: the path of `$qc/survey.md`. Write the output of
+     `binc qc survey --base <base> --repo <tree>` to it. The Surveyor
+     reads it
+   - `commitsFile`: the path of `$qc/commits.txt`. Write the output of
+     `git log --stat -p <base>..<branch>` to it. The Record Clerk reads it
 
-   A shift with N specialties uses 5 + 3N agents. This skill asks for that
-   scale, which can exceed the default workflow size.
-7. **Run the check once, in the tree.** Use the stage's **Green:** check,
+   Give `survey` and `commitsFile` for a branch shift and for the
+   integration shift. Give neither for a stage shift, because
+   `/binc:execute` already gets a cold read of the stage commit. With
+   `parts`, the workflow gives both to the first part only.
+
+   A history shift reviews only the commits, and the Record Clerk works
+   alone. Give `mode: "history"`, `repo`, `base`, `scopeFile`,
+   `commitsFile`, `workers`, and `models`, and skip step 4 and step 7. The
+   base is the output of `binc qc cleanup --print-base --repo <tree>`. The
+   scope holds the commit messages and each source that the Client gives,
+   with no "Change metrics".
+
+   A shift with N specialties uses 5 + 3N agents. The Surveyor and the
+   Record Clerk add 3: the Surveyor, its judging call, and the Record
+   Clerk. This skill asks for that scale, which can exceed the default
+   workflow size.
+
+   If the Workflow tool refuses that path, because the session cannot
+   read the plugin folder, copy `workflow.js` to `$qc/workflow.js`, and
+   pass the copy as `scriptPath`.
+7. Check the tree first. Run `git status --porcelain` in the tree. Each
+   path must be the `file` or the `test_file` of an entry in `applied`.
+   With `parts`, use the `applied` list of each entry in `shifts`.
+   Revert each other tracked file with `git checkout -- <file>`, and
+   delete each other file that git does not track. Then run the check.
+
+   **Run the check once, in the tree.** Use the stage's **Green:** check,
    or the project's check command. If it fails, find the applied edit that
    causes it, and revert that file with `git checkout -- <file>`. The tree
    was clean before the shift, so this reverts QC edits only. Run the check
    again.
 8. **Report** to the Client:
+   - the design findings, ranked, before the edits
    - the edits applied and dropped, per crew
    - the metrics before and after
+   - the change verdict of Line Inspector 1: whether the change is worth
+     its size, with its numbers
    - the missing work and the out-of-scope notes
+   - the stale scope claims: each claim in the scope that the diff does
+     not support
+   - each `commit_notes` note of the Record Clerk, with its proposed
+     message
+   - each group of `fold_groups` and of `reorder_groups`: its commits, its
+     message, its paths, and its reason, which names the topic area
    - each `fact_conflicts` note: the code looks right, and a fact looks
      wrong. Ask the subject's Consultant to check the fact, as
      `/binc:consult` describes
    - any inspector that returned nothing
+   - each file that step 7 reverted or deleted because no applied edit
+     names it, or "none"
    - the worktree path, if step 1 created one
 
+   With `parts`, the workflow returns `shifts`: one entry for each part,
+   with its `diffFile` and the keys of one shift. Report each part.
+
    The QC edits stay uncommitted until the Client asks for a commit. Do not
-   delete a worktree that holds QC edits. When the Client is done with it,
-   tell the Client to run `git worktree remove "$qc/worktree"`.
+   delete a worktree that holds QC edits. The sweep of
+   [Clean up](#clean-up) removes the worktree when it holds no
+   uncommitted change.
 9. **Record each worker's task with HR.** The workflow returns
-   `worker_reports`, one for each worker that ran, and `workers_not_run`.
-   For each report, run `binc hr report <worker> <json>`, as `/binc:hr`
-   describes:
-   - an inspector: the `metrics` from its entry, `edit_taken`
+   `worker_reports`, one for each worker that ran in each part, and
+   `workers_not_run`. The Chief Inspector has one entry for each shift.
+   Its report is the summary of the shift that the merge call writes. When
+   no edit passes, no merge runs, and the entry holds the report of one
+   judging call. Record it as one task. For each
+   report, run `binc hr report <worker> <json>`, as `/binc:hr` describes:
+   - an inspector: the `metrics` from its entry, `edit_taken`. The Record
+     Clerk's task has `metrics: {}`, also in a history shift
    - the Chief Inspector: `qc_revert` as `[reverted, applied]`. `applied`
      is in its entry, and `reverted` is the count of files that step 7
      reverted. Add `escaped` as `[0, 1]`, and the stage's `commit`
@@ -242,8 +458,22 @@ mkdir -p "$qc"
      `subagents/workflows/<run ID>/` in the session's transcript folder.
      The Chief Inspector's tokens are the sum of every label that starts
      with "Chief Inspector".
+   - with `parts`: each entry has the key `part`. The tokens of a worker
+     in part n are the totals of its labels that start with `Part <n>: `.
+     The Chief Inspector's labels of part n start with
+     `Part <n>: Chief Inspector`
+   - When step 5 opened the period, run `binc hr period end` after the
+     last report. Then run `binc hr review inspector` and
+     `binc hr review chief-inspector`, and act on each line as
+     `/binc:hr` describes.
 
 ## Run alone
 
 `/binc:qc [branch] [ticket, MR, PR, or notes] [specialties]` runs one
 shift. Its first output is the report of step 8.
+
+`/binc:qc --history [branch]` runs a history shift, and then
+[Clean up](#clean-up).
+
+With `--instance <name>`, do "Your instance" of `/binc:chief-engineer`
+before any `binc` command.

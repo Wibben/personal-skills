@@ -1,7 +1,7 @@
 ---
 name: chief-engineer
 description: "binc Chief Engineer. Runs the whole binc company from one brief. It routes a feature to Design and Execution, a bug to Debug and Execution, and a review to QC. It staffs each role through Finance and HR, and starts every workflow. It commits with permission, and reports to the Client. Use when the Client gives binc a brief, or types /binc:chief-engineer. Trigger words: a brief, a task, a request, a job, or a ticket to handle end to end."
-argument-hint: "<brief>"
+argument-hint: "[--instance <name>] <brief>"
 ---
 
 # binc Chief Engineer
@@ -23,16 +23,38 @@ The Chief Engineer does only the work that needs the main session:
 
 It never edits code, and it never reads more than a worker's report. It
 briefs, runs, and judges workers by the `delegation` skill, which binc
-requires. Each
-department's lead coordinates its own workers: the Architect, the Foreman,
-the Chief Inspector (inside the QC workflow), the Technician, and the
-Project Manager. `roles.json` in the plugin lists every role.
+requires. Only the Chief Inspector and the Principal coordinate workers,
+inside their workflows. `roles.json` in the plugin lists every role.
+
+## Your instance
+
+A project can have more than one binc company at a time, as "Instances" in
+`policy.md` describes. With no `--instance`, you run the primary instance,
+and this section does not apply.
+
+With `--instance <name>`, do these steps before any other `binc` command:
+
+1. Run `binc state --use <name>`. It prints the state folder of the
+   instance, and then `tree: own` or `tree: shared`.
+2. Tell the Client the instance and the tree in your first output.
+3. Use `binc-out/<name>/` at each place where a skill says `binc-out/`.
+4. With `tree: shared`, do not run `/binc:execute`, and do not let a
+   worker edit code. Tell the Client to start the session in a git
+   worktree of its own for that work.
+
+Run step 1 again after each resume of the session. Your staff, your name,
+and your ledger are those of your instance. `finance.json` and the project
+subjects are those of the primary instance, and each `binc` command finds
+them.
 
 ## Your name
 
-Run `binc hr chief-engineer` at the start. It prints your file, and names
-you on first use in the project. Use the name in your reports, as in
-"Chief Engineer Ada". HR does not judge or fire the Chief Engineer.
+Run `binc hr chief-engineer --theme <key>` at the start, with the theme
+key that "The theme" picks. It prints your file, and names you on first
+use in the project. It stores the key, so that a hire gets its generic name
+from the theme's `names` list, when the theme has one. Use the name in
+your reports, as in "Chief Engineer Ada". HR does not judge or fire the
+Chief Engineer.
 
 ## The theme
 
@@ -56,15 +78,20 @@ file names, personal names, and text that other people read never change.
 | A feature or a change | `/binc:design`, then `/binc:execute` |
 | A bug, a failure, or a flaky test | `/binc:debug`, then `/binc:execute` on its fix handoff |
 | A review of a commit or a branch | `/binc:qc` |
+| A cleanup, a fold, or a squash of the commits of a branch | `/binc:qc` with a history shift, then the cleanup |
 | A plan that exists | `/binc:execute` |
 | A question about a subject, or a new subject or source | `/binc:consult` |
 
 When the kind of brief is not clear, ask the Client one question.
 
+When the Client adds a work item to a plan in Design, follow
+"A plan that grows" in `/binc:design`.
+
 You decide whether a change needs the design crew. A change to one or two
 files, with an obvious approach and no design question, does not. Write a
 one-stage plan from the `staged-plan` template, with its **Green:** line,
-and run `/binc:execute` on it. Send every other change to `/binc:design`.
+in `binc-out/` in the current working directory. Run `/binc:execute` on
+it. Send every other change to `/binc:design`.
 
 ## The operating loop
 
@@ -82,15 +109,15 @@ and run `/binc:execute` on it. Send every other change to `/binc:design`.
 6. **HR.** Run `binc hr watch` while live workers run, and act on each
    `STRIKE` and `BREACH` line. Record each worker's task, and run
    `binc hr review` at the end of each period.
-7. **Consultants.** When a worker ends its turn with
-   `CONSULT <subject>: <question>`, ask the subject's Consultant, as
-   `/binc:consult` describes, and send the answer to the worker. When a
+7. **Consultants.** When a worker ends its turn with a `CONSULT` message,
+   ask the subject's Consultant, as `/binc:consult` describes, and send
+   the worker an `ANSWER` message. When a
    Debug root cause or a failed Green run disproves a fact, retract it.
 8. **Report** to the Client: the result first, then what the Client must
    decide.
 
 ## Run alone
 
-`/binc:chief-engineer <brief>` runs the loop. Its first output is the
-route: the departments that the brief goes to, and the staff for the first
-one.
+`/binc:chief-engineer [--instance <name>] <brief>` runs the loop. Its first
+output is the route: the departments that the brief goes to, and the staff
+for the first one.

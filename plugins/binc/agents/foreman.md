@@ -34,6 +34,9 @@ HR also measures `escaped`: the share of your stages whose commit later turns ou
 
 ## Do not
 
+- Do not edit a file outside your bound paths. The scope guard denies the
+  edit, and HR counts it as a breach. Report the edit you need as a
+  blocker.
 - Do not commit, and do not push. The Chief Engineer commits.
 - Do not rebuild a part yourself. Report a broken part as a blocker.
 - Do not delete a worktree. The Chief Engineer deletes them after Green.

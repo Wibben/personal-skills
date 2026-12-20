@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that roles.json holds the binc roles, that each role card matches it, and that files stay in step.
+"""Check each entry of roles.json, that each role card matches it, and that files stay in step.
 
 For each role whose card exists in agents/, the card's body must not be
 empty, must name each of the role's KPI metrics, and must name policy.md.
@@ -14,11 +14,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
-import shutil
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,15 +23,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from binc_state import find_skill  # noqa: E402
 
 PLUGIN_DIR = Path(__file__).resolve().parent.parent
-ROLES = ("architect", "researcher", "tech-lead", "principal", "foreman", "machinist",
-         "inspector", "chief-inspector", "technician", "project-manager", "consultant",
-         "toolmaker", "process-engineer")
+sys.path.insert(0, str(PLUGIN_DIR / "skills" / "finance" / "scripts"))
+from finance import EFFORTS, TIERS  # noqa: E402
+
 DEPARTMENTS = ("design", "execution", "qc", "debug", "pm", "consulting", "hr")
-TIERS = ("deep", "strong", "standard", "light")
 # The personal skills that binc's skills and role cards name. A skill never names binc.
 REQUIRED_SKILLS = ("asd-ste100", "i-have-adhd", "coding-standards", "staged-plan", "debugging",
-                   "delegation", "config-cleanup")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
+                   "delegation")
 
 
 @dataclass
@@ -58,8 +53,6 @@ class CheckRoles:
     def run(self) -> tuple[int, int]:
         """Check the catalogue and the cards. Return the counts of roles and cards."""
         roles = json.loads((self.params.plugin_dir / "roles.json").read_text())
-        if sorted(roles) != sorted(ROLES):
-            self.problems.append(f"roles.json must hold exactly {', '.join(ROLES)}")
         cards = 0
         for name, role in roles.items():
             self.check_entry(name, role)
@@ -83,8 +76,6 @@ class CheckRoles:
         needs = role["needs"]
         if needs.get("tier") not in TIERS or needs.get("effort") not in EFFORTS:
             self.problems.append(f"{name}: needs must give a known tier and effort")
-        if not role["kpis"]:
-            self.problems.append(f"{name}: needs at least one KPI")
         for kpi in role["kpis"]:
             if set(kpi) != {"metric", "op", "threshold", "window"} or kpi["op"] not in ("<=", ">="):
                 self.problems.append(f"{name}: a KPI needs metric, op (<= or >=), threshold, window")
@@ -130,55 +121,6 @@ class CheckRoles:
                     self.problems.append(f"{rel}: the link {target} points at no file")
 
 
-def selftest() -> None:
-    card = "---\nname: {name}\ndescription: x\n---\n\n{body}\n"
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
-        (root / "agents").mkdir()
-        shutil.copy(PLUGIN_DIR / "roles.json", root / "roles.json")
-        params = CheckRolesParams(plugin_dir=root)
-        good = "Your KPI is plan_blocking. Follow policy.md."
-        (root / "agents" / "architect.md").write_text(card.format(name="architect", body=good))
-        check = CheckRoles(params)
-        assert check.run() == (13, 1) and not check.problems, check.problems
-        bad = {
-            "researcher": "",
-            "tech-lead": "Follow policy.md.",
-            "principal": "Your KPI is report_returned.",
-        }
-        for name, body in bad.items():
-            (root / "agents" / f"{name}.md").write_text(card.format(name=name, body=body))
-            check = CheckRoles(params)
-            check.run()
-            assert any(p.startswith(f"agents/{name}.md") for p in check.problems), f"{name} passed"
-            (root / "agents" / f"{name}.md").unlink()
-        roles = json.loads((root / "roles.json").read_text())
-        del roles["foreman"]
-        (root / "roles.json").write_text(json.dumps(roles))
-        check = CheckRoles(params)
-        check.run()
-        assert check.problems, "a missing role passed"
-        (root / "skills" / "qc").mkdir(parents=True)
-        (root / "skills" / "qc" / "workflow.js").write_text(
-            "const SPECIALTIES = {\n  docs: { crew: 'Labellers', focus: 'x' },\n  logic: { crew: 'Calibrators', focus: 'x' },\n}\n")
-        (root / "skills" / "qc" / "SKILL.md").write_text(
-            "| Key | Crew |\n|---|---|\n| `docs` | Labellers |\n\nSee [the policy](../../policy.md).\n")
-        (root / "agents" / "architect.md").write_text(
-            "---\nname: architect\nskills:\n  - no-such-skill\n---\n\nYour KPI is plan_blocking. Follow policy.md.\n")
-        roles = json.loads((PLUGIN_DIR / "roles.json").read_text())
-        (root / "roles.json").write_text(json.dumps(roles))
-        # An empty config folder, so the skills that this machine has installed do not count.
-        os.environ["CLAUDE_CONFIG_DIR"] = str(root / "empty-config")
-        check = CheckRoles(CheckRolesParams(plugin_dir=root, skills_dir=root / "none"))
-        check.run()
-        found = "\n".join(check.problems)
-        assert "only workflow.js has the specialty logic" in found, found
-        assert "the link ../../policy.md points at no file" in found, found
-        assert "it preloads no-such-skill" in found, found
-        assert "binc requires the skill staged-plan" in found, found
-    print("check_roles: selftest passed")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      argument_default=argparse.SUPPRESS)
@@ -186,7 +128,9 @@ def main() -> None:
     parser.add_argument("--selftest", action="store_true", help="Run the self-test and exit.")
     args = vars(parser.parse_args())
     if args.pop("selftest", False):
-        selftest()
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import check_roles_test
+        check_roles_test.selftest()
         return
     check = CheckRoles(CheckRolesParams(**args))
     roles, cards = check.run()

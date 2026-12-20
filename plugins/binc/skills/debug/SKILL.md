@@ -43,13 +43,15 @@ start, so a new session can continue the investigation.
 3. **Bind and start.** The Technician runs bound, as `/binc:hr` describes.
    Bind it to the debug plan file and to the paths that it may instrument:
    ```sh
-   binc hr bind <worker> binc:technician --paths <id>_<topic>_debug_plan.md <glob>...
+   binc hr bind <worker> binc:technician --paths '<out folder>/<id>_<topic>_debug_plan.md' <glob>...
    ```
+   `<out folder>` is the absolute path of `binc-out/` in the current
+   working directory, as "Files for the Client" in `policy.md` describes.
    Start the Technician with the brief, the plan path, and its personnel
    file. Run `binc hr bound <worker>`, then start `binc hr watch` in the
    background.
 4. **Investigate.** The Technician copies the `debugging` template to
-   `<id>_<topic>_debug_plan.md` at the repository root, and keeps it up to
+   `<id>_<topic>_debug_plan.md` in `<out folder>`, and keeps it up to
    date. It reproduces the symptom, logs the evidence, and tests one
    hypothesis at a time.
    - When the Technician needs a question answered from the code or the
@@ -92,3 +94,6 @@ Then ask the Client before you delete the debug plan.
 
 `/binc:debug <symptom> [ticket ID] [files]` runs steps 1 to 8. Its first
 output is the debug plan's Symptom and Reproduction sections.
+
+With `--instance <name>`, do "Your instance" of `/binc:chief-engineer`
+before any `binc` command.

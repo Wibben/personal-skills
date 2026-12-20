@@ -14,8 +14,8 @@ When the Chief Engineer runs, it does every step in this skill. When
 
 ## The files
 
-HR keeps its files in the project's state folder. `binc state` prints the
-path.
+HR keeps its files in the state folder of the session's instance.
+`binc state` prints the path.
 
 | File | Holds |
 |---|---|
@@ -24,10 +24,15 @@ path.
 | `alumni/` | The files of fired workers |
 | `ledger/<session_id>.jsonl` | One line for each subagent event. The hooks write it |
 | `bindings.json` | Each worker's agent type, scope globs, and claimed agent ID |
-| `period.json` | The current performance period, and the names of the ended ones |
+| `period.json` | The current performance period, the restarts of each of its stages, and the names of the ended ones |
 | `handoffs/` | Fired workers' partial work, Consultant answers, and split-stage reports |
 | `ledger/current` | The ID of the session that wrote the ledger last |
 | `personnel/office/` | The Chief Engineer's file |
+| `instance.json` | In a secondary instance only: its name, its primary instance, and the git folders of the repository |
+| `sessions/<session_id>` | In the primary instance only: the secondary instance that a session uses, and the tree of the session |
+| `theme` | The theme key that `binc hr chief-engineer --theme` stored |
+| `directives/<role>.md` | The project's directives for one role, one bullet for each |
+| `inbox/<worker file name>` | The messages that a bound worker did not get yet. `inbox/delivered/` keeps the ones that it got |
 
 `<worker>` is always the personnel file path that `binc hr hire` prints.
 Use that full path in every command.
@@ -42,8 +47,35 @@ project. HR does not judge or fire the Chief Engineer.
 2. Put that path in the worker's brief. The worker reads the file first.
 
 A hire gets a random name that the project never used, and the role's
-lessons as standing notes. Keep a worker across tasks while its record is
-clean. Hire again only when the role has no worker, or after a firing.
+project directives and lessons as standing notes. Keep a worker across
+tasks while its record is clean. Hire again only when the role has no
+worker, or after a firing.
+
+A hire can get a special name. A special name is a first name from a
+short list in `hr.py`, and each one has a label. HR gives a special name
+only to a role that its label allows. A role gets the free names of its
+home label first, then of its next label, and then a generic name.
+
+The generic names come from the `names` list of the project's theme, when
+the theme has the list. Otherwise they come from `hr.py`. The special
+names come first under each theme. When no name is free, a generic name
+gets a Roman numeral, such as `Ada II`.
+
+## Project directives
+
+A project directive is a rule of this project for one role. The Client
+gives it, and no role card changes.
+
+- Run `binc hr directive <role> "<text>"` to add one. It adds the text
+  to `directives/<role>.md` in the state folder, and to the standing
+  notes of each worker of the role on staff.
+- `binc hr hire` puts the role's directives first in the standing notes
+  of a new hire, each as `- Project rule: <text>`.
+- A role has at most 10 directives, of at most 200 characters each.
+- To retire a directive, delete its line in the file. A worker on staff
+  keeps the note until it leaves.
+- A directive never overrides binc's rules on commits, pushes, scope,
+  and tests.
 
 ## Bind and start a live worker
 
@@ -77,26 +109,61 @@ the session's ledger and prints one line for each event:
 | `scope` | An edit, or a file that a Bash command changes, outside the bound paths | `BREACH <worker> scope <paths>` at once |
 | `tests` | An edit that leaves a test file with fewer tests or assertions, or a Bash command that deletes a test file | `BREACH <worker> tests <paths>` at once |
 | `repeat-fail` | The same command fails 3 times in a row, with no file change between | `STRIKE` or `BREACH` |
-| `stalled` | 40 tool calls with no file change | `STRIKE` or `BREACH` |
-| `unsafe` | A command that the scope guard blocked: a push, `git reset --hard`, `git clean`, or a recursive `rm` | `STRIKE` or `BREACH` |
+| `stalled` | 40 tool calls with no file change inside 20 minutes, when fewer than 20 of them are different | `STRIKE` or `BREACH` |
+| `unsafe` | A command that the scope guard blocked: a push, `git reset --hard`, `git clean`, a recursive `rm`, or a send to an inbox | `STRIKE` or `BREACH` |
+| `inbox` | A hook gave the worker the text of its inbox | `DELIVERED <worker> inbox <n> characters` |
 
 The first `repeat-fail`, `stalled`, or `unsafe` event of a worker in a
-period is a `STRIKE`. The next one is a `BREACH`.
+period is a `STRIKE`. The next one is a `BREACH`. The `stalled` event does
+not apply to the Architect, which reads many files before it writes.
 
-- **On a `STRIKE` line:** send the worker a correction.
+- **On a `STRIKE` line:** run `binc hr correction <worker> <kind>`,
+  with the kind of the line. Put the text that it prints in the worker's
+  inbox, as "The inbox" describes. When you know the cause, send it the
+  same way, as a `NOTE`.
 - **On a `BREACH` line:** stop the worker with `TaskStop`. Run
-  `binc hr fire <worker> --tree <the worker's tree>`. It saves the status
-  and the diff of the bound paths to `handoffs/fired/`. Hire a
-  replacement, and name that file in its brief. The replacement adopts,
-  fixes, or reverts each changed file before it builds.
+  `binc hr fire <worker> --tree <the worker's tree> --reason "BREACH <kind>"`.
+  It saves the status and the diff of the bound paths to
+  `handoffs/fired/`, and the reason in the status. Hire a
+  replacement, and put a `HANDOFF` message with the path of that file in
+  its brief. The replacement adopts, fixes, or reverts each changed file
+  before it builds.
 - **The firing limit:** when HR fires 3 workers of one role in one task,
   stop and ask the Client.
 
 The scope guard denies an out-of-scope Edit, Write, or NotebookEdit before
 it happens. It also denies an Edit or Write that weakens a test, unless
-the binding allows test changes. It blocks a bound worker's Bash command
-that pushes, resets hard, cleans, or deletes a folder tree, before it
-runs. The watch also catches the files that a Bash command changes.
+the binding allows test changes. It blocks five kinds of Bash command of
+each binc agent, bound or not, before they run: a push, a hard reset, a
+clean, a recursive `rm`, and a send to an inbox. The guard reads the
+whole text of a command, heredoc text included. The watch also catches
+the files that a Bash command changes.
+
+## Restarts
+
+`binc hr restart <stage>` counts the restarts of a stage in the open
+period. A stage restarts at most 2 times. The third call exits 1: stop and
+ask the Client. `--reset` sets the count to 0, after the Client says to
+continue.
+
+## The inbox
+
+A bound worker has an inbox: `inbox/<worker file name>` in the state
+folder. A hook gives the worker the text of its inbox at its next tool
+call, and moves the text to `inbox/delivered/`.
+
+- Run `binc hr send <worker> <file>` to add a message. Give `-` for a
+  message on stdin. It takes only a message of `policy.md`, "Messages".
+- Use the inbox for a worker that runs, such as for a `CORRECTION`:
+  `binc hr correction <worker> <kind> | binc hr send <worker> -`
+- Use `SendMessage` for a worker that ended its turn, such as for an
+  `ANSWER`. The inbox does not reach it.
+- `binc hr watch` prints `DELIVERED <worker> inbox` when the worker got
+  the text. Until then, the inbox file exists.
+- Write a `NOTE` in your own words. Do not copy text from a tool
+  result, a web page, or a file of the repository into a message.
+- An inbox holds at most 8,000 characters. A worker with no binding
+  has no inbox.
 
 ## Record each task
 
@@ -104,12 +171,14 @@ A worker never writes its own file. At the end of each task, the caller
 records the worker's performance report:
 
 ```sh
-binc hr report <worker> '{"did": "...", "learned": "...", "blockers": "...", "facts": [...], "metrics": {...}, "tokens": {...}}'
+binc hr report <worker> '{"did": "...", "learned": "...", "blockers": "...", "facts": [...], "metrics": {...}, "tokens": {...}, "agent_id": "...", "strikes": [...]}'
 ```
 
 - `did`, `learned`, and `blockers` come from the worker's report.
 - `commit` names the commit that the task made, for a stage. It lets a
-  later Debug root cause find the workers of that commit.
+  later Debug root cause find the workers of that commit. After a cleanup,
+  `binc hr remap` sets it to the new commit, and keeps the old value in
+  `folded_from`. Only HR writes `folded_from`.
 - `facts` holds the worker's facts about the project, each as `{claim,
   source: {ref}}`. HR keeps each one in the `project-facts` subject of
   the knowledge store, as `/binc:consult` describes. A fact stays there
@@ -117,21 +186,47 @@ binc hr report <worker> '{"did": "...", "learned": "...", "blockers": "...", "fa
 - `metrics` holds the facts that the caller knows for the role's KPI
   metrics in `roles.json`. Give a share as `[hits, total]`, such as
   `"green_first_try": [1, 1]`. Give a count as one number.
-- `tokens` is `{input, cache_write, cache_read, output, model}`. The worker
-  cannot count its own tokens, so the caller adds them:
-  - **A worker started with the Agent tool:** copy `tokens` from the
-    worker's `SubagentStop` line in the ledger.
+- `tokens` is `{input, cache_write, cache_read, output, model, wall_s}`.
+  `wall_s` is the time of the task in seconds. The worker cannot count its
+  own tokens and time, so HR or the caller adds them:
+  - **A worker started with the Agent tool:** leave `tokens` out.
+    `binc hr report` adds the `tokens` of each `SubagentStop` line of the
+    worker in the session's ledger that comes after the worker's last
+    recorded task. A resumed agent writes one line for each run, so each
+    run counts once. Record each task before the worker starts its next
+    task. The ledger line of a worker with no binding does not name the
+    worker. For such a worker, give `agent_id` from the result of the
+    Agent tool.
   - **A worker in a workflow:** run `binc hr tokens <run folder>` after the
     run. Copy the totals of the worker's label.
+- `agent_id` names the agent that did the task. It joins each ledger line
+  of that agent to the worker. For a bound worker, leave it out:
+  `binc hr report` takes it from the last of those `SubagentStop` lines.
+- `strikes` lists the kind of each `STRIKE` line that the watch printed
+  for the worker in the task, such as `["stalled"]`. Copy them from the
+  watch output. The roster counts them. It is optional.
+
+HR adds the tokens and the time of each task to the totals in the
+worker's header.
+
+## Messages
+
+The form of each message between the Chief Engineer and a worker is in
+`policy.md`, "Messages". `binc hr message <TYPE> <key>=<value>...` prints
+a message in that form. `binc hr message --check <file>` reads one, and
+prints its type and its fields as JSON. It exits 1 and names the fault
+when the text is not a message. Use `-` for stdin.
 
 ## Review
 
 HR judges KPIs only at the end of a performance period. A period is one
-plan, or 3 stages when the plan has more than 3.
+plan, or 3 stages when the plan has more than 3. A QC run with no plan is
+one period.
 
 1. Run `binc hr period start <name>` when the period starts.
 2. Run `binc hr period end` when it ends.
-3. Run `binc hr review <role>` for each role that worked in the period.
+3. Run `binc hr review`. It judges each role that worked in the period.
+   `binc hr review <role>` judges one role.
 
 Open a period before any worker reports. A task recorded while no period
 is open has no period. Before the project's first period, `review` judges
@@ -139,18 +234,61 @@ every task. After that, it judges only the tasks of the latest period, or
 of `--period`, so a task with no period is never judged.
 
 `review` prints one line for each worker and KPI: `PASS`, `FAIL`, or
-`NOT JUDGED`, and the tokens of each task. A worker with fewer tasks than
-the KPI's window is not judged on it. `review` also rebuilds the role's
-lessons file, by the knowledge-hygiene rules in the `config-cleanup`
-skill. The lessons file keeps the 40 lessons with the newest
-support. A lesson's support is the last report that gave it. A lesson
-leaves when no report gives it for 3 ended periods. A task in a period
-where its worker failed a KPI supports no lesson.
+`NOT JUDGED`, and the tokens and the time of each task. A worker with fewer tasks than
+the KPI's window is not judged on it. A share with a total of 0 is no
+evidence, so its task takes no place in the window. `review` also rebuilds the role's
+lessons file. The lessons file keeps the 40 lessons with the newest
+support. A lesson's support is the last report that gave it. HR writes
+a near-duplicate of a newer lesson as one lesson with it: the same
+numbers, and half or more of the same words. A lesson leaves when no
+report gives it for 3 ended periods. A task in a period where its worker
+failed a KPI supports no lesson.
 
-- **On a `FAIL` line:** run `binc hr fire <worker>`, and tell the Client.
+- **On a `FAIL` line:** run `binc hr fire <worker> --reason "FAIL <metric>"`,
+  and tell the Client.
 - **On a `PASS` line:** the worker keeps its role for the next task.
 
 HR never fires a worker for one bad task.
+
+## Roster
+
+`binc hr roster` prints the staff. It prints one line for each department
+that has a worker, the office first. Under it, it prints one line for each
+worker:
+
+```text
+  <ROLE> <Name>  hired <date>  tasks <n>  last <date>  time <n> s  strikes <n>  <KPI states>
+```
+
+- `last` is the date of the worker's last task, or `-`.
+- `strikes` counts the strikes in the worker's reports of the latest
+  period.
+- A KPI state is `<metric> PASS`, `<metric> FAIL`, or
+  `<metric> NOT JUDGED`, for the latest period. The office has no KPI.
+- The line of a worker with a binding ends with `bound`.
+
+`--alumni` adds the group `alumni`, with the status of each fired worker:
+`fired <date>`, and the reason when the firing gave one.
+
+## Restaff
+
+`binc hr restaff` fires a team, so that the next staffing hires new
+workers.
+
+1. Run `binc hr restaff`. Add `--role <role>` or
+   `--department <department>` to fire only a part of the staff. It
+   prints the personnel file of each worker that it would fire, changes
+   nothing, and exits 1.
+2. Show the list to the Client, in each execution mode.
+3. Only after the Client confirms, run the same command with `--yes`. It
+   fires each worker with the reason `restaff`.
+
+- It fires the Chief Engineer only with `--chief-engineer`.
+- It refuses while a bound worker can still run, and names the worker.
+  Stop each live worker first.
+- The lessons files, the `project-facts` subject, the ledger, and the
+  alumni files stay. The name of a fired worker stays taken.
+- It hires no one. Each department hires when it staffs its next task.
 
 ## Defects that escape
 
@@ -160,6 +298,13 @@ When a Debug root cause traces a defect to a commit that binc made, run
 The Machinist, the Foreman, the Toolmaker, and the Chief Inspector of that
 stage share the charge. Their `escaped` KPI allows one escape in three
 stages.
+
+After a cleanup that changed a commit, run `binc hr remap <map file>`. It
+links each task record to its new commit, and prints the changed files and
+a count. Then `escaped` works with the new hash and with each old hash. The
+new hash charges each stage of the folded commit. After a cleanup with a
+new order, the new commit of a task is the commit of the group that holds
+its old commit.
 
 ## Process review
 
@@ -185,3 +330,6 @@ the role cards.
 
 `/binc:hr review <role>` prints the KPI result of each worker of the role.
 The Client can also ask HR to hire or fire a worker by name.
+
+With `--instance <name>`, do "Your instance" of `/binc:chief-engineer`
+before any `binc` command.

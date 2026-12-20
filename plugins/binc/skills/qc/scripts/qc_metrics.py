@@ -3,9 +3,10 @@
 
 Compares a base commit with the working tree. With --edits, it applies proposed
 edits to an in-memory copy first, so a change can be measured before anyone
-applies it. Prints JSON. It never writes to the working tree.
+applies it. Also counts the lines and the prose of each changed file, and the
+lines of the diff. Prints JSON. It never writes to the working tree.
 
-Usage: qc_metrics.py [--base REF] [--edits FILE|-] [--repo DIR]
+Usage: qc_metrics.py [--base REF] [--edits FILE|-] [--repo DIR] | qc_metrics.py --selftest
 """
 
 from __future__ import annotations
@@ -21,6 +22,9 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from binc_state import find_skill  # noqa: E402
 
 # The same lizard version on every machine keeps numbers comparable between runs.
 LIZARD_VERSION = "1.26.1"
@@ -65,17 +69,26 @@ class QcMetrics:
         if self.params.edits is not None:
             self.apply_edits(self.load_edits())
         lizard = self.lizard_command()
+        comment_check = self.comment_check_command()
         version = subprocess.run(lizard + ["--version"], capture_output=True, text=True, check=True)
-        before_functions, after_functions = self.measure(lizard)
-        functions = self.compare(before_functions, after_functions)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            written = self.write_versions(root)
+            before_functions, after_functions = self.measure(lizard, root, written)
+            files = self.check_comments(comment_check, root, written)
+        changes = {path: self.changed_opcodes(path) for path in self.before}
+        functions = self.compare(before_functions, after_functions, changes)
         report = {
             "base": self.params.base,
             "tool": f"lizard {version.stdout.strip()}",
             "limits": LIMITS,
             "functions": functions,
-            "totals": self.totals(functions),
+            "files": files,
+            "totals": self.totals(functions, files),
             "over_limit": {side: sum(1 for entry in functions if self.over_limit(entry[side]))
                            for side in ("before", "after")},
+            # Each deleted and each added line counts once, so a modified line counts twice.
+            "diff_lines": sum(i2 - i1 + j2 - j1 for opcodes in changes.values() for _, i1, i2, j1, j2 in opcodes),
         }
         if self.params.edits is not None:
             report["edits"] = self.edit_results
@@ -87,11 +100,10 @@ class QcMetrics:
         return result.stdout
 
     def changed_files(self) -> list[str]:
-        """Return the source files that differ from the base, including untracked ones."""
+        """Return the files that differ from the base, including untracked ones."""
         tracked = self.git("diff", "--name-only", self.params.base, "--").splitlines()
         untracked = self.git("ls-files", "--others", "--exclude-standard").splitlines()
-        return sorted(path for path in set(tracked + untracked)
-                      if Path(path).suffix.lower() in SOURCE_SUFFIXES)
+        return sorted(set(tracked + untracked))
 
     def base_text(self, path: str) -> str:
         result = subprocess.run(["git", "-C", str(self.params.repo), "show", f"{self.params.base}:{path}"],
@@ -133,20 +145,32 @@ class QcMetrics:
             return ["lizard"]
         sys.exit("qc_metrics: lizard not found. Install uv (preferred) or lizard.")
 
-    def measure(self, lizard: list[str]) -> tuple[dict, dict]:
-        """Run lizard on both versions of each file and return the functions of each side."""
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            for side, texts in (("before", self.before), ("after", self.after)):
-                for path, text in texts.items():
-                    if text:
-                        target = root / side / path
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_text(text)
-            if not any(root.iterdir()):
-                return {}, {}
-            result = subprocess.run(lizard + ["--csv", "-Ecognitive", "-ENS", "."], cwd=root,
-                                    capture_output=True, text=True, check=True)
+    def comment_check_command(self) -> list[str]:
+        skill = find_skill("coding-standards")
+        script = skill / "scripts" / "comment-check.py" if skill else None
+        if script is None or not script.is_file():
+            sys.exit("qc_metrics: comment-check.py not found. binc requires the coding-standards skill.")
+        return [sys.executable, "-I", str(script)]
+
+    def write_versions(self, root: Path) -> list[str]:
+        """Write both versions of each file that is not empty under root, and return their paths."""
+        written = []
+        for side, texts in (("before", self.before), ("after", self.after)):
+            for path, text in texts.items():
+                if text:
+                    target = root / side / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(text)
+                    written.append(f"{side}/{path}")
+        return written
+
+    def measure(self, lizard: list[str], root: Path, written: list[str]) -> tuple[dict, dict]:
+        """Run lizard on both versions of each source file and return the functions of each side."""
+        sources = [path for path in written if Path(path).suffix.lower() in SOURCE_SUFFIXES]
+        if not sources:
+            return {}, {}
+        result = subprocess.run(lizard + ["--csv", "-Ecognitive", "-ENS", *sources], cwd=root,
+                                capture_output=True, text=True, check=True)
         sides: dict[str, dict] = {"before": {}, "after": {}}
         for row in csv.reader(io.StringIO(result.stdout)):
             if len(row) < 13:
@@ -158,19 +182,37 @@ class QcMetrics:
             sides[side].setdefault(path, []).append(function)
         return sides["before"], sides["after"]
 
-    def compare(self, before_functions: dict, after_functions: dict) -> list[dict]:
+    def check_comments(self, comment_check: list[str], root: Path, written: list[str]) -> list[dict]:
+        """Count the lines, the prose, and the blocks over a limit of both versions of each file."""
+        checked = {}
+        if written:
+            command = comment_check + ["--json", *written]
+            # Exit 1 means that a block is over its limit, which the counts already show.
+            result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            if result.returncode not in (0, 1):
+                raise subprocess.CalledProcessError(result.returncode, command, result.stdout, result.stderr)
+            checked = {entry["file"]: entry for entry in json.loads(result.stdout)["files"]}
+        empty = {"lines": 0, "prose": 0, "over_limit": []}
+        return [{"file": path, **{side: {key: checked.get(f"{side}/{path}", empty)[key]
+                                         for key in ("lines", "prose", "over_limit")}
+                                  for side in ("before", "after")}}
+                for path in sorted(self.before)]
+
+    def changed_opcodes(self, path: str) -> list[tuple]:
+        """Return the difflib opcodes of a file that are not equal."""
+        matcher = difflib.SequenceMatcher(None, self.before[path].splitlines(), self.after[path].splitlines(),
+                                          autojunk=False)
+        return [opcode for opcode in matcher.get_opcodes() if opcode[0] != "equal"]
+
+    def compare(self, before_functions: dict, after_functions: dict, changes: dict) -> list[dict]:
         """Pair the functions that the change touched, by file and name."""
         entries = []
         for path in sorted(self.before):
-            old_lines = self.before[path].splitlines()
-            new_lines = self.after[path].splitlines()
             old_changed, new_changed = set(), set()
-            matcher = difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False)
-            for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-                if tag != "equal":
-                    # A pure insert or delete has an empty range: mark the line next to it.
-                    old_changed.update(range(i1 + 1, max(i2, i1 + 1) + 1))
-                    new_changed.update(range(j1 + 1, max(j2, j1 + 1) + 1))
+            for _, i1, i2, j1, j2 in changes[path]:
+                # A pure insert or delete has an empty range: mark the line next to it.
+                old_changed.update(range(i1 + 1, max(i2, i1 + 1) + 1))
+                new_changed.update(range(j1 + 1, max(j2, j1 + 1) + 1))
             old = before_functions.get(path, [])
             new = after_functions.get(path, [])
             touched = ({f["name"] for f in old if old_changed & set(range(f["start"], f["end"] + 1))}
@@ -197,10 +239,14 @@ class QcMetrics:
     def values(self, function: dict | None) -> dict | None:
         return {metric: function[metric] for metric in METRICS} if function else None
 
-    def totals(self, functions: list[dict]) -> dict:
+    def totals(self, functions: list[dict], files: list[dict]) -> dict:
         sums = {side: {metric: sum(entry[side][metric] for entry in functions if entry[side])
                        for metric in ("nloc", "ccn", "cognitive")}
                 for side in ("before", "after")}
+        for side in ("before", "after"):
+            sums[side]["lines"] = sum(entry[side]["lines"] for entry in files)
+            sums[side]["prose"] = sum(entry[side]["prose"] for entry in files)
+            sums[side]["prose_over_limit"] = sum(len(entry[side]["over_limit"]) for entry in files)
         sums["delta"] = {metric: sums["after"][metric] - sums["before"][metric] for metric in sums["after"]}
         return sums
 
@@ -215,9 +261,15 @@ def main() -> None:
     parser.add_argument("--edits", help='JSON file of proposed edits ({"file", "old_text", "new_text"} '
                                         'objects), or "-" for stdin.')
     parser.add_argument("--repo", type=Path, help="Root of the git repository. Default: the current folder.")
-    args = parser.parse_args()
+    parser.add_argument("--selftest", action="store_true", help="Run the self-test, and measure nothing.")
+    args = vars(parser.parse_args())
+    if args.pop("selftest", False):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import qc_metrics_test
+        qc_metrics_test.selftest()
+        return
     try:
-        report = QcMetrics(QcMetricsParams(**vars(args))).run()
+        report = QcMetrics(QcMetricsParams(**args)).run()
     except subprocess.CalledProcessError as error:
         sys.exit(f"qc_metrics: {' '.join(error.cmd)} failed: {error.stderr.strip()}")
     except (json.JSONDecodeError, KeyError, TypeError) as error:

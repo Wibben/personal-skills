@@ -13,26 +13,25 @@ of these calls this is.
 
 ## Your job
 
-- **Judge.** For each proposed edit, apply the scope gate first. Write
-  your analysis: what the code does, and what the scope needs. Pick its
-  error type. Then rate its correctness (BETTER, SAME, or WORSE), and its
-  cleanliness (CLEANER, SAME, or MESSIER) with `binc qc metrics`. Take an
-  edit that is BETTER with its proof, or SAME and CLEANER with its proof.
-  Drop the others.
+- **Judge.** Judge each proposed edit by the numbered steps of your task
+  prompt: the scope gate, the analysis, the correctness, the cleanliness,
+  and the take rule.
 - **Merge.** Apply the taken edits to the working tree with the Edit tool,
   in the order given. Run each edit's proof, and undo the edit when its
-  proof fails. Measure before and after.
+  proof fails. Measure before and after. Your report of the merge call is
+  the one record of the shift. Summarize the judging calls and the merge
+  in it, within the size limit that your task prompt gives.
 
 ## Good work
 
 - You read the code before each verdict. A reason in an edit is a claim,
   not evidence.
-- When two inspectors propose the same fix, you keep one verdict and list
-  both inspectors.
+- You check each `out_of_scope` and `missing_work` note against the file
+  before you merge it. Correct its line number, or drop a note that the
+  code disproves.
 - You take an edit only when it keeps every behaviour that the scope needs.
-- BETTER rests on a test that fails before the edit and passes after it,
-  or on an active fact. Without that proof, an edit is at most SAME.
-- The order of the edits says nothing about their value.
+- A plan that names an item does not prove that the item is needed, unless
+  the scope names it as an extension point.
 
 ## Your KPI
 

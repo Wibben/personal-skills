@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """binc Consulting: the knowledge store of each subject that a Consultant answers from.
 
-A project subject lives in the project's state folder. A function or client
-subject lives in $BINC_HOME/consultants/, and a project can add an overlay of
-facts that are true only there. Each fact names its source and the date that
+A project subject lives in the state folder of the primary instance of the
+project. A function or client subject lives in $BINC_HOME/consultants/, and
+a project can add an overlay of facts that are true only there, also in the
+primary folder. So each instance of a project reads the same subjects. Each
+instance keeps its own Consultants and its own answer files. Each fact names its source and the date that
 someone last checked it. facts.jsonl is append-only: the last line of an ID
 holds that fact's state.
 
@@ -14,11 +16,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -28,7 +28,7 @@ PLUGIN_DIR = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
 sys.path.insert(0, str(PLUGIN_DIR / "skills" / "hr" / "scripts"))
 import hr  # noqa: E402
-from binc_state import binc_home, state_dir  # noqa: E402
+from binc_state import binc_home, primary_of, state_dir, write_whole  # noqa: E402
 
 KEY = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 KINDS = ("project", "function", "client")
@@ -67,6 +67,7 @@ class Consult:
         self.params = params if params is not None else ConsultParams()
         self.project = self.params.project
         self.state = self.params.state or state_dir(self.project)
+        self.store = primary_of(self.state)  # Each instance keeps its project subjects in the primary folder.
         self.home = self.params.home or binc_home()
 
     def fail(self, message: str) -> None:
@@ -77,10 +78,10 @@ class Consult:
 
     def subject(self, key: str) -> tuple[Path, dict, Path | None]:
         """Return the subject's folder, its subject.json, and the project overlay folder, if shared."""
-        for folder in (self.state / "consultants" / key, self.home / "consultants" / key):
+        for folder in (self.store / "consultants" / key, self.home / "consultants" / key):
             if (folder / "subject.json").is_file():
                 data = json.loads((folder / "subject.json").read_text())
-                overlay = None if data["kind"] == "project" else self.state / "consultants" / key
+                overlay = None if data["kind"] == "project" else self.store / "consultants" / key
                 return folder, data, overlay
         self.fail(f"no subject {key!r}. `binc consult list` gives the subjects")
 
@@ -188,20 +189,21 @@ class Consult:
     def add(self, key: str, kind: str, title: str, about: str) -> Path:
         if not KEY.match(key):
             self.fail("a subject key has lower-case letters, digits, and hyphens")
-        for folder in (self.state / "consultants" / key, self.home / "consultants" / key):
-            if (folder / "subject.json").is_file():
-                self.fail(f"the subject {key!r} exists in {folder}")
-        folder = (self.state if kind == "project" else self.home) / "consultants" / key
-        folder.mkdir(parents=True, exist_ok=True)
-        self.save_subject(folder, {
-            "key": key, "title": title, "kind": kind, "about": about,
-            "review_days": CLIENT_REVIEW_DAYS if kind == "client" else REVIEW_DAYS,
-            "sources": [], "created": today()})
+        with hr.locked(self.store):  # Two instances of a project can add a subject at the same time.
+            for folder in (self.store / "consultants" / key, self.home / "consultants" / key):
+                if (folder / "subject.json").is_file():
+                    self.fail(f"the subject {key!r} exists in {folder}")
+            folder = (self.store if kind == "project" else self.home) / "consultants" / key
+            folder.mkdir(parents=True, exist_ok=True)
+            self.save_subject(folder, {
+                "key": key, "title": title, "kind": kind, "about": about,
+                "review_days": CLIENT_REVIEW_DAYS if kind == "client" else REVIEW_DAYS,
+                "sources": [], "created": today()})
         return folder
 
     def keys(self) -> list[str]:
         found = set()
-        for store in (self.state / "consultants", self.home / "consultants"):
+        for store in (self.store / "consultants", self.home / "consultants"):
             if store.is_dir():
                 found |= {d.name for d in store.iterdir() if (d / "subject.json").is_file()}
         return sorted(found)
@@ -264,9 +266,9 @@ class Consult:
                 "## Check before use", "", *(stale or ["None."]), ""]
         if rest > 0:
             text += [f"{rest} more active facts are in {folder / 'facts.jsonl'}. Search them with Grep.", ""]
-        target = self.state / "consultants" / key
+        target = self.store / "consultants" / key
         target.mkdir(parents=True, exist_ok=True)
-        (target / "digest.md").write_text("\n".join(text))
+        write_whole(target / "digest.md", "\n".join(text))
         return target / "digest.md"
 
     def brief(self, key: str) -> list[str]:
@@ -385,99 +387,6 @@ class Consult:
             log.write_text("\n".join(kept) + "\n")
 
 
-def selftest() -> None:
-    def git(*args: str, cwd: Path) -> None:
-        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
-
-    old = (date.today() - timedelta(days=400)).isoformat()
-    with tempfile.TemporaryDirectory() as temp:
-        base = Path(temp).resolve()
-        repo = base / "repo"
-        repo.mkdir()
-        git("init", "-q", cwd=repo)
-        (repo / "notes.txt").write_text("v1\n")
-        git("add", "-A", cwd=repo)
-        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x", cwd=repo)
-        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
-        os.environ["BINC_HOME"] = str(base / "home")
-        consult = Consult(ConsultParams(project=repo))
-
-        consult.add("release-process", "project", "Release process", "How this project ships.")
-        consult.add("payments-api", "function", "Payments API", "The payments provider's API.")
-        assert (base / "home" / "consultants" / "payments-api" / "subject.json").is_file()
-        try:
-            consult.add("payments-api", "project", "x", "x")
-            raise AssertionError("a project subject took a shared key")
-        except SystemExit:
-            pass
-
-        try:
-            consult.learn("release-process", [{"claim": "Tags start with v.", "source": {"ref": "client"}}])
-            raise AssertionError("a fact with no seen date passed")
-        except SystemExit:
-            pass
-        fact = {"claim": "Tags start with v.", "seen": today()}
-        assert consult.learn("release-process", [fact, fact]) == ["added f1", "refreshed f1"]
-        active = [f for _, f in consult.all_facts("release-process").values() if f["status"] == "active"]
-        assert len(active) == 1, active
-
-        consult.learn("release-process", [{"claim": "Tags start with r.", "seen": today(), "supersedes": "f1"}])
-        consult.learn("release-process", [{"claim": "Release notes go in CHANGES.md.", "seen": today()},
-                                          {"claim": "The signing key is abc123.", "seen": today()}])
-        consult.retract("release-process", "f3", "wrong file", None, purge=False)
-        consult.retract("release-process", "f4", "a secret", None, purge=True)
-        digest = consult.digest("release-process").read_text()
-        assert "Tags start with r." in digest and "Tags start with v." not in digest, digest
-        assert "CHANGES.md" not in digest and "abc123" not in digest, digest
-        assert "abc123" not in (consult.state / "consultants" / "release-process" / "facts.jsonl").read_text()
-
-        consult.learn("release-process", [{"claim": "The release branch is main.", "seen": old},
-                                          {"claim": "notes.txt holds the version.", "seen": today(),
-                                           "source": {"ref": "notes.txt:1"}, "commit": commit}])
-        (repo / "notes.txt").write_text("v2\n")
-        stale = consult.digest("release-process").read_text().split("## Check before use")[1]
-        assert "release branch is main" in stale and "older than 180 days" in stale, stale
-        assert "notes.txt holds the version" in stale and "changed after its commit" in stale, stale
-
-        sid = consult.source_add("release-process", "folder", str(base / "missing"), "Read", "Team notes.")
-        assert sid == "s1"
-        assert "unreachable s1" in consult.brief("release-process")
-        worker = consult.brief("release-process")[0]
-        assert "CONSULTANT-" in worker and Path(worker).is_file(), worker
-        assert consult.brief("release-process")[0] == worker, "a second brief hired another Consultant"
-        for _ in range(3):
-            consult.record("release-process", worker, {"sources": [{"id": "s1", "status": "unreachable"}]})
-        assert any(line.startswith("release-process") and "s1 folder down" in line for line in consult.list()), \
-            consult.list()
-
-        output = {"answer": "a", "claims": [{"text": "1", "fact": "f2"}, {"text": "2", "source": {"ref": "x.md"}},
-                                            {"text": "3", "fact": "f2"}, {"text": "4"}],
-                  "retract": [{"fact": "f2", "reason": "r", "source": {"ref": "y"}}], "report": {"did": "d"}}
-        handoff, report, conflicts = consult.record("release-process", worker, output)
-        assert report["metrics"]["claim_sourced"] == [3, 4], report
-        assert conflicts and handoff.is_file(), conflicts
-        assert consult.all_facts("release-process")["f2"][1]["status"] == "active", "a Client fact was retracted"
-
-        consult.add("my-licences", "client", "My licence choices", "The Client's licence choices.")
-        proposal = {"new_facts": [{"claim": "Use MIT for tools.", "source": {"ref": "LICENSE"}, "seen": today()}]}
-        consult.record("my-licences", worker, proposal)
-        assert "Use MIT" not in consult.digest("my-licences").read_text(), "a proposed fact is in the digest"
-        consult.approve("my-licences", ["f1"])
-        assert "Use MIT" in consult.digest("my-licences").read_text(), "an approved fact is not in the digest"
-
-        for location in ("https://user:pass@host/page", "https://host/page?token=abc"):
-            try:
-                consult.source_add("payments-api", "url", location, "WebFetch", "x")
-                raise AssertionError(f"{location} passed")
-            except SystemExit:
-                pass
-
-        consult.learn("payments-api", [{"claim": f"Fact number {n}.", "seen": today()} for n in range(130)])
-        digest = consult.digest("payments-api").read_text()
-        assert digest.count("\n- [f") == DIGEST_FACTS and "10 more active facts" in digest, digest[-300:]
-    print("consult: selftest passed")
-
-
 def read_json(text: str) -> object:
     """Read JSON from stdin for "-", from a file for a path that exists, or else from the text itself."""
     if text == "-":
@@ -522,7 +431,9 @@ def main() -> None:
     retract.add_argument("--purge", action="store_true", help="Remove the claim text too. For the Client only.")
     args = parser.parse_args()
     if args.selftest:
-        selftest()
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import consult_test
+        consult_test.selftest()
         return
     if args.command is None:
         parser.error("give a command, or --selftest")
