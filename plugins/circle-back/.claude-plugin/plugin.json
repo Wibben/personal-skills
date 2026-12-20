@@ -1,0 +1,12 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "circle-back",
+  "version": "0.1.0",
+  "description": "Keeps each decision that waits for you. A band above the prompt shows the count, and one pane opens on demand.",
+  "author": {
+    "name": "Wibben"
+  },
+  "homepage": "https://github.com/Wibben/personal-skills",
+  "repository": "https://github.com/Wibben/personal-skills",
+  "types": "./types/index.d.ts"
+}
