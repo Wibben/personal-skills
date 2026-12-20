@@ -19,11 +19,7 @@ moves through the company.
 
 ## Status
 
-Version 0.1.0 holds the foundation: the roles catalogue, the company
-policy, the options, and the `binc` command. It also holds the HR hooks,
-which keep the ledger and guard each worker's scope and tests. It also holds the HR,
-Finance, QC, Design, Execution, Debug, Project Management, and Consulting
-departments, the Chief Engineer, and the themes.
+Version 0.2.0.
 
 ## Install
 

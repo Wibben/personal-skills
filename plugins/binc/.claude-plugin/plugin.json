@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "binc",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "binc (Bing Inc.): an engineering subcontractor in one plugin. The Chief Engineer routes each brief to Design, Execution, QC, Debug, and Project Management, with HR and Finance behind them.",
   "author": {
     "name": "Wibben"
