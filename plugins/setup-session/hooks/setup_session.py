@@ -23,6 +23,8 @@ It has four jobs:
   binc    It asks once whether to install the binc plugin, and saves the
           answer. With "yes", it links ~/.claude/skills/binc to the clone's
           plugins/binc, which loads as binc@skills-dir at the next start.
+          The answer also covers circle-back: the hook links
+          ~/.claude/skills/circle-back to the clone's plugins/circle-back.
 
 The clone is in $CLAUDE_PLUGIN_DATA and is refreshed at most once a day.
 Rules and settings come from the clone, so a change reaches every machine
@@ -31,7 +33,7 @@ warnings.
 
 Usage: setup_session.py [--check] [--binc yes|no] [--selftest]
   --check     reports, and changes nothing
-  --binc      saves the answer to the binc question, and links binc for "yes"
+  --binc      saves the answer to the binc question, and links binc and circle-back for "yes"
 """
 
 import argparse
@@ -61,12 +63,14 @@ GIT_TIMEOUT_S = 40
 CLAUDE = os.environ.get("SETUP_SESSION_CLAUDE", "claude")
 LIST_TIMEOUT_S = 20
 BINC = "binc"
+CIRCLE_BACK = "circle-back"
 BINC_QUESTION = (
     "The binc plugin from the personal-skills repository is not installed on this machine. Ask the "
     "user once, with AskUserQuestion, whether to install it. binc is an engineering subcontractor in "
     "one plugin: a Chief Engineer routes each brief to Design, Execution, QC, Debug, and Project "
-    "Management. Then save the answer with `python3 -I {hook} --binc yes` or `--binc no`. With yes, "
-    "binc loads at the next session start. Do not ask again in this session."
+    "Management. The answer also covers circle-back, a plugin that lists each decision that waits for "
+    "the user above the prompt. Then save the answer with `python3 -I {hook} --binc yes` or "
+    "`--binc no`. With yes, binc loads at the next session start. Do not ask again in this session."
 )
 FOOTER = re.compile(rf"\n<!-- {NAME} sha256=(?P<hash>[0-9a-f]+)[^>]*-->\n?\Z")
 
@@ -210,43 +214,81 @@ def save_choice(data, key, value):
     os.replace(tmp, data / "choices.json")
 
 
-def installed_binc():
-    """Return the IDs of the binc plugins that Claude Code lists, or None if it cannot list them."""
+def installed_ids():
+    """Return the IDs of the binc and circle-back plugins that Claude Code lists, or None if it cannot list them."""
     try:
         result = subprocess.run([CLAUDE, "plugin", "list", "--json"], capture_output=True, text=True,
                                 timeout=LIST_TIMEOUT_S, check=True)
-        return {entry["id"] for entry in json.loads(result.stdout) if entry.get("id", "").startswith(BINC + "@")}
+        prefixes = (BINC + "@", CIRCLE_BACK + "@")
+        return {entry["id"] for entry in json.loads(result.stdout) if entry.get("id", "").startswith(prefixes)}
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
         return None
 
 
-def sync_binc(config, clone, data, write):
-    """Return (changes, warnings, question). The question is the text that asks to install binc."""
-    source, link = clone / "plugins" / BINC, config / "skills" / BINC
-    ours = link.is_symlink() and link.resolve() == source.resolve()
-    choice = load_choices(data).get(BINC)
-    if choice == "no" or not (source / ".claude-plugin" / "plugin.json").is_file():
-        if ours and write:
-            link.unlink()
-        return ([f"removed the local link for {BINC}"] if ours else []), [], None
-    ids = installed_binc()
-    if ids is None:
-        return [], [f"could not list the plugins, so {BINC} was not checked"], None
-    if f"{BINC}@synced" in ids:
-        if ours and write:
-            link.unlink()
-        return ([f"removed the local link for {BINC}, because claude.ai now has it"] if ours else []), [], None
-    if ours:
-        return [], [], None
-    if choice is None:
-        present = ids or link.is_symlink() or link.exists()
-        return [], [], None if present else BINC_QUESTION.format(hook=Path(__file__).resolve())
+def _plugin_link(config, clone, name):
+    """Return the clone's plugin folder, its link in ~/.claude/skills, and whether that link is the hook's own."""
+    source, link = clone / "plugins" / name, config / "skills" / name
+    return source, link, link.is_symlink() and link.resolve() == source.resolve()
+
+
+def _unlink(name, link, ours, write, reason=""):
+    """Remove the hook's own link, and return the change."""
+    if not ours:
+        return []
+    if write:
+        link.unlink()
+    return [f"removed the local link for {name}{reason}"]
+
+
+def _link(name, source, link, write):
+    """Make the link when its path is free. Return (changes, warnings)."""
     if link.is_symlink() or link.exists():
-        return [], [f"{link} exists and is not the repository's {BINC}, so {BINC} was not linked"], None
+        return [], [f"{link} exists and is not the repository's {name}, so {name} was not linked"]
     if write:
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(source)
-    return [f"installed {BINC}, which loads at the next session start"], [], None
+    return [f"installed {name}, which loads at the next session start"], []
+
+
+def _sync_binc_link(config, clone, choice, ids, write):
+    """Return (changes, warnings, question) for binc."""
+    source, link, ours = _plugin_link(config, clone, BINC)
+    if choice == "no" or not (source / ".claude-plugin" / "plugin.json").is_file():
+        return _unlink(BINC, link, ours, write), [], None
+    if ids is None:
+        return [], [f"could not list the plugins, so {BINC} was not checked"], None
+    if f"{BINC}@synced" in ids:
+        return _unlink(BINC, link, ours, write, ", because claude.ai now has it"), [], None
+    if ours:
+        return [], [], None
+    if choice is None:
+        present = any(i.startswith(BINC + "@") for i in ids) or link.is_symlink() or link.exists()
+        return [], [], None if present else BINC_QUESTION.format(hook=Path(__file__).resolve())
+    changes, warnings = _link(BINC, source, link, write)
+    return changes, warnings, None
+
+
+def _sync_circle_back_link(config, clone, choice, ids, write):
+    """Return (changes, warnings) for circle-back, which follows the answer to the binc question."""
+    source, link, ours = _plugin_link(config, clone, CIRCLE_BACK)
+    if choice == "no" or not (source / ".claude-plugin" / "plugin.json").is_file():
+        return _unlink(CIRCLE_BACK, link, ours, write), []
+    if ids is None or choice is None:
+        return [], []
+    if f"{CIRCLE_BACK}@synced" in ids:
+        return _unlink(CIRCLE_BACK, link, ours, write, ", because claude.ai now has it"), []
+    if ours:
+        return [], []
+    return _link(CIRCLE_BACK, source, link, write)
+
+
+def sync_binc(config, clone, data, write):
+    """Return (changes, warnings, question) for binc and circle-back. The question asks to install binc."""
+    choice = load_choices(data).get(BINC)
+    ids = None if choice == "no" else installed_ids()
+    changes, warnings, question = _sync_binc_link(config, clone, choice, ids, write)
+    more, warn = _sync_circle_back_link(config, clone, choice, ids, write)
+    return changes + more, warnings + warn, question
 
 
 def merge(current, required, prefix=""):
@@ -371,6 +413,84 @@ def selftest():
         changes, warnings, question = sync_binc(config, clone, data, write=True)
         assert not link.is_symlink() and changes and question is None, "the link stayed beside a synced binc"
         assert sync_binc(config, clone, data, write=True) == ([], [], None), "a synced binc added something"
+
+        # The cases of circle-back. Each case sets the answer, the listing, and the links that it needs,
+        # and each one runs when an earlier one fails.
+        cb_source, cb_link = clone / "plugins" / "circle-back", config / "skills" / "circle-back"
+        (cb_source / ".claude-plugin").mkdir(parents=True)
+        (cb_source / ".claude-plugin" / "plugin.json").write_text("{}")
+        no_plugins = json.dumps([{"id": "setup-session@synced"}])
+        kept = cb_link / "keep" / "note.txt"
+
+        def names_circle_back(texts):
+            return any("circle-back" in text for text in texts)
+
+        def link_as_the_hook_does():
+            if not cb_link.is_symlink():
+                cb_link.parent.mkdir(parents=True, exist_ok=True)
+                cb_link.symlink_to(cb_source)
+
+        def no_answer_then_yes():
+            (data / "choices.json").unlink(missing_ok=True)
+            listing.write_text(no_plugins)
+            _, _, question = sync_binc(config, clone, data, write=True)
+            words = (question or "").replace(str(Path(__file__).resolve()), "")
+            assert "circle-back" in words, f"the question does not name circle-back: {question}"
+            assert not cb_link.is_symlink() and not cb_link.exists(), "circle-back was linked with no answer"
+            listing.write_text(json.dumps([{"id": "setup-session@synced"}, {"id": "circle-back@synced"}]))
+            assert sync_binc(config, clone, data, write=True)[2], "a synced circle-back alone hid the question"
+            listing.write_text(no_plugins)
+            save_choice(data, BINC, "yes")
+            changes, warnings, question = sync_binc(config, clone, data, write=True)
+            assert cb_link.is_symlink() and cb_link.resolve() == cb_source.resolve(), "circle-back was not linked"
+            assert names_circle_back(changes) and not warnings and question is None, (changes, warnings)
+            assert sync_binc(config, clone, data, write=True) == ([], [], None), "a second run changed something"
+
+        def synced_circle_back():
+            save_choice(data, BINC, "yes")
+            listing.write_text(no_plugins)
+            sync_binc(config, clone, data, write=True)
+            link_as_the_hook_does()
+            listing.write_text(json.dumps([{"id": f"{BINC}@synced"}, {"id": "circle-back@synced"}]))
+            changes, warnings, question = sync_binc(config, clone, data, write=True)
+            assert not cb_link.is_symlink(), "the circle-back link stayed beside a synced circle-back"
+            assert not link.is_symlink(), "the binc link stayed beside a synced binc"
+            assert names_circle_back(changes) and not warnings and question is None, (changes, warnings)
+            assert sync_binc(config, clone, data, write=True) == ([], [], None), "a synced circle-back added something"
+
+        def plain_folder():
+            save_choice(data, BINC, "yes")
+            listing.write_text(no_plugins)
+            if cb_link.is_symlink():
+                cb_link.unlink()
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_text("mine")
+            for _ in range(2):
+                changes, warnings, _ = sync_binc(config, clone, data, write=True)
+                assert names_circle_back(warnings), f"no warning names circle-back: {warnings}"
+                assert not names_circle_back(changes), f"a change names circle-back: {changes}"
+                assert not cb_link.is_symlink() and kept.is_file() and kept.read_text() == "mine", \
+                    "the folder at the circle-back link path changed"
+
+        def answer_no():
+            if cb_link.is_dir() and not cb_link.is_symlink():
+                shutil.rmtree(cb_link)
+            save_choice(data, BINC, "yes")
+            listing.write_text(no_plugins)
+            sync_binc(config, clone, data, write=True)
+            link_as_the_hook_does()
+            save_choice(data, BINC, "no")
+            changes, warnings, question = sync_binc(config, clone, data, write=True)
+            assert not cb_link.is_symlink() and not cb_link.exists(), "the circle-back link stayed after the answer no"
+            assert names_circle_back(changes) and not warnings and question is None, (changes, warnings)
+
+        failed = []
+        for case in (no_answer_then_yes, synced_circle_back, plain_folder, answer_no):
+            try:
+                case()
+            except AssertionError as error:
+                failed.append(f"{case.__name__}: {error}")
+        assert not failed, "\n".join(failed)
     print("setup_session: selftest passed")
 
 

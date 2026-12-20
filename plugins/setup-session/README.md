@@ -58,6 +58,11 @@ resume a session (`--resume` or `--continue`), and after a compaction
    is `yes`. To install `binc` after a `no`, ask Claude to install it.
    Claude then runs `setup_session.py --binc yes`.
 
+   The answer also covers the `circle-back` plugin in `plugins/circle-back`.
+   With `yes`, the hook links `~/.claude/skills/circle-back` to the clone's
+   `plugins/circle-back`. It removes that link after the answer `no`, and
+   when `circle-back` arrives from claude.ai (`circle-back@synced`).
+
 When it installs a skill, the hook asks Claude Code to re-scan skills
 (`reloadSkills`), so the skill works in the same session. When it changes a
 rule, it adds the new rule text to the session too. The hook needs `git` and
@@ -73,6 +78,9 @@ rule, it adds the new rule text to the session too. The hook needs `git` and
   to that table too.
 - `rules/git.md`: never push without explicit permission, and commit only
   with permission. Blanket permission to commit for one session is allowed.
+- `rules/decisions.md` tells Claude to record each decision that waits for
+  you with the `decision_open` tool, when the `circle-back` plugin gives
+  the tool.
 
 Rules come from this public repository, so keep internal names and private
 details out of them.
@@ -94,7 +102,7 @@ details out of them.
 
 ```bash
 python3 -I hooks/setup_session.py --check    # report what it would change; no network, no writes
-python3 -I hooks/setup_session.py --binc yes # save the answer to the binc question, and link binc
+python3 -I hooks/setup_session.py --binc yes # save the answer to the binc question, and link binc and circle-back
 python3 -I hooks/setup_session.py --selftest # test the binc choice in a temporary folder
 claude --plugin-dir plugins/setup-session    # try the plugin in a session
 ```

@@ -83,6 +83,14 @@ reviews each stage commit, and Debug finds the root cause of a bug.
 Project Management, HR, and Finance support them. It works best with
 `asd-ste100`, `coding-standards`, and `i-have-adhd`.
 
+[`plugins/circle-back`](plugins/circle-back/README.md) keeps each decision
+that waits for you, and a row above the prompt shows the count. On the
+terminal, `ctrl+x c` or `/circle-back` expands the row into one tab for each
+decision. On the other surfaces, `/circle-back` opens a pane. The model
+records a decision with a tool, and each question of a question dialog
+counts too.
+`setup-session` links it when it links binc.
+
 ## Working on this repository
 
 `update-skills` lives in `.claude/skills/`, so it loads only when you work

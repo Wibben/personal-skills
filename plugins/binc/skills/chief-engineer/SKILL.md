@@ -114,7 +114,8 @@ it. Send every other change to `/binc:design`.
    the worker an `ANSWER` message. When a
    Debug root cause or a failed Green run disproves a fact, retract it.
 8. **Report** to the Client: the result first, then what the Client must
-   decide.
+   decide. When the `decision_open` tool is available, record each such
+   decision with it. Close it with `decision_close` when the Client answers.
 
 ## Run alone
 
