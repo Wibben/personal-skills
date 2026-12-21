@@ -16,7 +16,7 @@ plan and the repository can continue the work.
 |---|---|
 | `templates/plan.md` | The plan skeleton. Copy it to start a plan. Its comments say how to fill each section |
 | `references/conventions.md` | The rules for every plan: content, extension points, questions, style, and prose. Read it before you write or edit a plan |
-| `scripts/plan_tool.py` | Gives the stages, the steps, and the questions of a plan their numbers again after a change, and checks a plan for mechanical faults. It also draws the execution tree of a plan with tiger teams. Run it with `python3` |
+| `scripts/plan_tool.py` | Gives the stages, the steps, and the questions of a plan their numbers again after a change, and checks a plan for mechanical faults. It also draws the execution tree of a plan with tiger teams. `plan_tool.py green <plan> <stage>` prints the check of a stage as a shell script. Run it with `python3` |
 
 Read the template and the conventions again after a compaction.
 

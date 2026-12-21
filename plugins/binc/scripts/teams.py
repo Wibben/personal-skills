@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Put the commits of each tiger team branch on the main branch, with no merge commit, and write the map of the hashes.
+"""Start a tiger team, or put the commits of each tiger team branch on the main branch, with no merge commit.
 
-Usage: teams.py sync [--repo DIR] --map FILE BRANCH... | --selftest
+Usage: teams.py start [--repo DIR] PLAN TEAM | sync [--repo DIR] --map FILE BRANCH... | --selftest
 """
 
 from __future__ import annotations
@@ -15,20 +15,29 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+PLUGIN_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PLUGIN_DIR / "skills" / "qc" / "scripts"))
+from binc_state import git_common_dir  # noqa: E402
+from qc_cleanup import QcCleanup, QcCleanupError, QcCleanupParams  # noqa: E402
+
 
 @dataclass
 class TeamsParams:
     """Inputs of Teams.
 
     Attributes:
-        map: File for the map of each old hash to its new hash.
+        map: File for the map of each old hash to its new hash. The sync needs it. None for start.
         branches: Tiger team branches to put on the main branch, in this order.
         repo: The main tree. Its branch is the main branch.
+        plan: The plan file of the tiger team that start makes. Its name ends in _plan.md.
+        team: The tiger team that start makes. A line - **Tiger team:** <team> of the plan names it.
     """
 
-    map: Path
+    map: Path | None = None
     branches: list[str] = field(default_factory=list)
     repo: Path = field(default_factory=Path.cwd)
+    plan: Path | None = None
+    team: str | None = None
 
 
 class TeamsError(Exception):
@@ -38,6 +47,38 @@ class TeamsError(Exception):
 class Teams:
     def __init__(self, params: TeamsParams | None = None) -> None:
         self.params = params if params is not None else TeamsParams()
+
+    def start(self) -> None:
+        """Make the shift folder, the branch, and the worktree of the team at HEAD, and record the worktree for the sweep.
+
+        The last line of stdout is the worktree. A refusal of a check raises TeamsError with its reason.
+        A failed git command, such as a second start, raises CalledProcessError. When the record fails,
+        the worktree and the branch go, and the shift folder stays.
+        """
+        repo, plan, team = self.params.repo, self.params.plan, self.params.team
+        if self.git(repo, "status", "--porcelain"):
+            raise TeamsError("the main tree has uncommitted changes")
+        try:
+            lines = plan.read_text().splitlines()
+        except (OSError, UnicodeDecodeError) as error:
+            raise TeamsError(f"cannot read the plan {plan}: {getattr(error, 'strerror', None) or error}") from error
+        if f"- **Tiger team:** {team}" not in map(str.strip, lines):
+            raise TeamsError(f"the plan {plan} has no line - **Tiger team:** {team}")
+        stem = plan.name.removesuffix("_plan.md")
+        shift = git_common_dir(repo) / "binc" / "qc" / f"binc-{stem}-{team}"
+        shift.mkdir(parents=True, exist_ok=True)
+        tree, branch = shift / "worktree", f"binc/{stem}/{team}"
+        self.git(repo, "worktree", "add", "-q", "-b", branch, str(tree), "HEAD")
+        try:
+            QcCleanup(QcCleanupParams(repo=repo, made=[str(tree)])).record()
+        except BaseException as error:
+            self.probe(repo, "worktree", "remove", "--force", str(tree))
+            self.probe(repo, "branch", "-D", branch)
+            if not isinstance(error, QcCleanupError):
+                raise
+            raise TeamsError(f"cannot record the worktree {tree}: {error}. The worktree and the branch {branch} "
+                             "are removed") from error
+        print(tree)
 
     def sync(self) -> None:
         """Rebase each branch on the tip of the branches before it, then fast-forward the main branch to the last tip.
@@ -156,6 +197,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], argument_default=argparse.SUPPRESS)
     parser.add_argument("--selftest", action="store_true", help="Run the self-test, and change no repository.")
     commands = parser.add_subparsers(dest="command")
+    start = commands.add_parser("start", argument_default=argparse.SUPPRESS,
+                                help="Make the branch and the worktree of one tiger team at HEAD, and print the "
+                                     "worktree.")
+    start.add_argument("--repo", type=Path, help="The main tree. Default: the current folder.")
+    start.add_argument("plan", type=Path, metavar="PLAN", help="The plan file. Its name ends in _plan.md.")
+    start.add_argument("team", metavar="TEAM", help="The tiger team. A line - **Tiger team:** TEAM of the plan "
+                                                    "names it.")
     sync = commands.add_parser("sync", argument_default=argparse.SUPPRESS,
                                help="Put the commits of each branch on the main branch, and write the map.")
     sync.add_argument("--repo", type=Path, help="The main tree. Default: the current folder.")
@@ -169,10 +217,11 @@ def main() -> None:
         import teams_test
         teams_test.selftest()
         return
-    if args.pop("command", None) is None:
-        parser.error("give sync or --selftest")
+    command = args.pop("command", None)
+    if command is None:
+        parser.error("give start, sync, or --selftest")
     try:
-        Teams(TeamsParams(**args)).sync()
+        getattr(Teams(TeamsParams(**args)), command)()
     except TeamsError as error:
         sys.exit(f"teams: {error}")
     except subprocess.CalledProcessError as error:

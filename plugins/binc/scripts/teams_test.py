@@ -17,11 +17,12 @@ import tempfile
 import types
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from unittest import mock
 
 # Each case makes its own git repository, its worktrees, and its own BINC_HOME in a temporary folder, and runs
 # teams.py as a command, so the cases do not depend on how the code is split. A case that must make a failure
-# at one point of the sync runs Teams in this process instead. No case reads or changes the project repository
-# or a real state folder.
+# at one point of the sync or the start runs Teams in this process instead. No case reads or changes the project
+# repository or a real state folder.
 
 CASE_SCRIPT = Path(__file__).resolve().with_name("teams.py")
 # Seconds for one run of the tool. A wrong build can loop forever.
@@ -483,13 +484,239 @@ def interrupt_test(folder: Path) -> None:
     case_unchanged(folder, repo, trees, before, what)
 
 
+# The plan of the start cases. Its stem is demo. Its text names gamma, so a start of team gamma must test the whole
+# Tiger team line, not a word of the text.
+CASE_PLAN_NAME = "demo_plan.md"
+CASE_PLAN = """# demo: a plan with tiger teams
+
+### Stage 1 — Alpha work
+
+- **Depends on:** none
+- **Tiger team:** alpha
+- **Touches:** `alpha.txt`
+
+### Stage 2 — Beta work
+
+- **Depends on:** none
+- **Tiger team:** beta
+- **Touches:** `beta.txt`
+
+### Stage 3 — Gamma-ray work
+
+The stage gamma of the next plan waits for this stage.
+
+- **Depends on:** 1, 2
+- **Tiger team:** gammaray
+- **Touches:** `gamma.txt`
+"""
+
+
+def case_plan(folder: Path) -> Path:
+    """Write CASE_PLAN to <folder>/demo_plan.md, which is outside the main tree, and return its path."""
+    plan = folder / CASE_PLAN_NAME
+    plan.write_text(CASE_PLAN)
+    return plan
+
+
+def case_start(folder: Path, repo: Path, team: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    """Run teams.py start with the plan of folder and team, and return its result.
+
+    Without cwd, the run gives --repo and runs in folder, which is not in a repository. With cwd, the run gives no
+    --repo and runs in cwd.
+    """
+    assert CASE_SCRIPT.is_file(), f"{CASE_SCRIPT} does not exist, so the command `teams start` is missing"
+    command = [sys.executable, str(CASE_SCRIPT), "start", *(["--repo", str(repo)] if cwd is None else []),
+               str(folder / CASE_PLAN_NAME), team]
+    result = subprocess.run(command, cwd=cwd or folder, capture_output=True, text=True, timeout=CASE_TIMEOUT,
+                            env=case_env(GIT_CEILING_DIRECTORIES=str(folder.parent),
+                                         BINC_HOME=str(folder / "binc-home")))
+    assert "invalid choice: 'start'" not in result.stderr, f"teams.py has no command start: {case_show(result)}"
+    return result
+
+
+def case_shift(repo: Path, team: str) -> Path:
+    """Return the shift folder of team: binc/qc/binc-demo-<team> in the common git folder of repo."""
+    common = case_git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common).resolve() / "binc" / "qc" / f"binc-demo-{team}"
+
+
+def case_made(folder: Path, repo: Path) -> Path:
+    """Return the made.json file that the sweep of repo reads, in the BINC_HOME of case_start."""
+    import binc_state
+    with case_environ(folder):
+        return binc_state.state_dir(repo) / "made.json"
+
+
+def case_started(folder: Path, repo: Path, team: str, head: str, cwd: Path | None = None) -> Path:
+    """Run case_start, and assert that it made the worktree of team at head on its branch, recorded it, and printed it.
+
+    Returns:
+        The worktree.
+    """
+    result = case_start(folder, repo, team, cwd)
+    tree = case_shift(repo, team) / "worktree"
+    assert result.returncode == 0, f"start {team} does not exit 0: {case_show(result)}"
+    lines = result.stdout.splitlines()
+    assert lines and ((cwd or folder) / lines[-1].strip()).resolve() == tree, \
+        f"the last line of the stdout of start {team} is not the worktree {tree}: {case_show(result)}"
+    assert tree.is_dir(), f"start {team} made no folder {tree}"
+    listed = [Path(line.split(" ", 1)[1]).resolve() for line in case_git(repo, "worktree", "list", "--porcelain")
+              .splitlines() if line.startswith("worktree ")]
+    assert tree in listed, f"{tree} is not a worktree of the main tree, which has the worktrees {listed}"
+    case_clean(tree, f"binc/demo/{team}", head)
+    case_recorded(folder, repo, team)
+    return tree
+
+
+def case_recorded(folder: Path, repo: Path, team: str) -> None:
+    """Assert that made.json holds the worktree of team once, with its branch."""
+    made, tree = case_made(folder, repo), case_shift(repo, team) / "worktree"
+    assert made.is_file(), f"start {team} wrote no {made}, so the sweep does not remove the worktree {tree}"
+    entries = [entry for entry in json.loads(made.read_text())["worktrees"] if Path(entry["path"]).resolve() == tree]
+    assert [entry.get("branch") for entry in entries] == [f"refs/heads/binc/demo/{team}"], \
+        f"{made} holds {entries} for {tree}, expected one entry with the branch refs/heads/binc/demo/{team}"
+
+
+def case_start_before(folder: Path, repo: Path, team: str, trees: dict[str, Path], folders: bool) -> dict[str, object]:
+    """Return the state of the main tree, each tree, the branches, the worktrees, made.json, and the shift folders.
+
+    With folders False, the entries of the shift folders are not part of the state.
+    """
+    snapshot: dict[str, object] = {"the main tree": case_state(repo)}
+    snapshot.update({f"the tree {path}": (case_probe(path, "rev-parse", "HEAD"),
+                                          case_probe(path, "symbolic-ref", "-q", "HEAD"),
+                                          case_probe(path, "status", "--porcelain")) if path.is_dir() else "no folder"
+                     for path in trees.values()})
+    snapshot["the branches"] = case_git(repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
+    snapshot["the worktrees"] = case_git(repo, "worktree", "list", "--porcelain")
+    made = case_made(folder, repo)
+    snapshot[f"the file {made}"] = made.read_text() if made.is_file() else None
+    if folders:
+        root = case_shift(repo, team).parent
+        snapshot[f"the entries of {root}"] = sorted(str(path.relative_to(root)) for path in root.rglob("*")) \
+            if root.is_dir() else []
+    return snapshot
+
+
+def case_start_refused(folder: Path, repo: Path, team: str, what: str, name: str | None = None,
+                       trees: dict[str, Path] | None = None, folders: bool = True) -> None:
+    """Assert that the start of team exits 1 with a teams: line and no traceback, and changes no part of the state.
+
+    Args:
+        name: A text that a teams: line must hold.
+        trees: The worktrees that must stay as they are.
+        folders: Check the entries of the shift folders too.
+    """
+    before = case_start_before(folder, repo, team, trees or {}, folders)
+    result = case_start(folder, repo, team)
+    refusals = [line for line in (result.stdout + result.stderr).splitlines() if line.startswith("teams: ")]
+    assert result.returncode == 1 and refusals and "Traceback" not in result.stderr, \
+        f"{what}: start {team} does not exit 1 with a refusal line 'teams: ...' and no traceback: {case_show(result)}"
+    if name is not None:
+        assert any(name in line for line in refusals), f"{what}: no teams: line names {name}: {case_show(result)}"
+    after = case_start_before(folder, repo, team, trees or {}, folders)
+    changed = [f"{key} was {before[key]!r} and is {after[key]!r}" for key in before if before[key] != after[key]]
+    assert not changed, f"{what}: start {team} changed {'; '.join(changed)}"
+
+
+def start_test(folder: Path) -> None:
+    repo = case_repo(folder)
+    case_git(repo, "checkout", "-q", "-b", "work")
+    head = case_commit(repo, "Work 1", {"work.txt": "work\n"})
+    case_plan(folder)
+    alpha = case_started(folder, repo, "alpha", head)
+    case_clean(repo, "work", head)
+    # The shift folder of beta exists, as after a sweep of an earlier start. The start keeps its files.
+    notes = case_shift(repo, "beta") / "notes.md"
+    notes.parent.mkdir(parents=True)
+    notes.write_text("keep\n")
+    case_started(folder, repo, "beta", head, cwd=repo)
+    assert notes.is_file() and notes.read_text() == "keep\n", f"start beta did not keep the file {notes}"
+    case_clean(repo, "work", head)
+    case_clean(alpha, "binc/demo/alpha", head)
+    case_recorded(folder, repo, "alpha")
+
+
+def start_dirty_test(folder: Path) -> None:
+    for kind, name in (("changed", "README.md"), ("untracked", "new.txt")):
+        sub = folder / kind
+        sub.mkdir()
+        repo = case_repo(sub)
+        case_plan(sub)
+        (repo / name).write_text("changed\n")
+        case_start_refused(sub, repo, "alpha", f"the {kind} file {name} in the main tree", "uncommitted")
+
+
+def start_unknown_team_test(folder: Path) -> None:
+    repo = case_repo(folder)
+    case_plan(folder)
+    case_start_refused(folder, repo, "gamma", "a team with no line - **Tiger team:** gamma in the plan", "gamma")
+    (folder / CASE_PLAN_NAME).write_bytes(b"\xff\xfe\n")
+    case_start_refused(folder, repo, "alpha", "a plan that is not text", CASE_PLAN_NAME)
+    (folder / CASE_PLAN_NAME).unlink()
+    case_start_refused(folder, repo, "alpha", "a plan file that does not exist", CASE_PLAN_NAME)
+
+
+def start_twice_test(folder: Path) -> None:
+    repo = case_repo(folder)
+    case_plan(folder)
+    head = case_git(repo, "rev-parse", "HEAD")
+    tree = case_started(folder, repo, "alpha", head)
+    case_commit(tree, "Alpha 1", {"alpha.txt": "alpha\n"})
+    case_start_refused(folder, repo, "alpha", "a second start of alpha", trees={"alpha": tree})
+    assert case_subjects(repo, "binc/demo/alpha")[-1:] == ["Alpha 1"], "the branch of alpha lost the commit Alpha 1"
+
+
+def start_record_failure_test(folder: Path) -> None:
+    repo = case_repo(folder)
+    case_plan(folder)
+    made = case_made(folder, repo)
+    made.parent.mkdir(parents=True)
+    made.write_text("not JSON\n")
+    tree = case_shift(repo, "alpha") / "worktree"
+    case_start_refused(folder, repo, "alpha", "a made.json that the record cannot read", "cannot record the worktree",
+                       folders=False)
+    assert not tree.exists(), f"start alpha failed to record the worktree, and left the folder {tree}"
+    assert tree.parent.is_dir(), \
+        f"start alpha failed to record the worktree, and removed the shift folder {tree.parent}"
+
+
+def start_record_interrupt_test(folder: Path) -> None:
+    repo = case_repo(folder)
+    plan = case_plan(folder)
+    what = "a KeyboardInterrupt in the record of the worktree"
+    tree, before = case_shift(repo, "alpha") / "worktree", case_start_before(folder, repo, "alpha", {}, False)
+    module = case_module()
+    cleanup = sys.modules.get("qc_cleanup")
+    assert cleanup is not None and hasattr(cleanup, "QcCleanup"), \
+        f"{CASE_SCRIPT} loads no qc_cleanup.QcCleanup, so start does not record the worktree for the sweep"
+
+    def record(self: object) -> None:
+        raise KeyboardInterrupt
+
+    teams, error = module.Teams(module.TeamsParams(repo=repo, plan=plan, team="alpha")), None
+    with case_environ(folder), contextlib.redirect_stdout(io.StringIO()), \
+            mock.patch.object(cleanup.QcCleanup, "record", record):
+        try:
+            teams.start()
+        except BaseException as caught:  # noqa: BLE001  # the case checks the error, KeyboardInterrupt too
+            error = caught
+    assert isinstance(error, KeyboardInterrupt), f"{what}: start alpha raised {error!r}, expected KeyboardInterrupt"
+    after = case_start_before(folder, repo, "alpha", {}, False)
+    changed = [f"{key} was {before[key]!r} and is {after[key]!r}" for key in before if before[key] != after[key]]
+    assert not changed, f"{what}: start alpha changed {'; '.join(changed)}"
+    assert not tree.exists(), f"{what}: start alpha left the folder {tree}"
+    assert tree.parent.is_dir(), f"{what}: start alpha removed the shift folder {tree.parent}"
+
+
 def selftest() -> None:
     failed: list[str] = []
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         for case in (rebase_test, fast_forward_test, head_tip_test, conflict_test, dropped_test, dirty_test,
                      refusal_test, missing_branch_test, map_refusal_test, map_partial_test, merge_failure_test,
-                     merge_interrupt_test, interrupt_test):
+                     merge_interrupt_test, interrupt_test, start_test, start_dirty_test, start_unknown_team_test,
+                     start_twice_test, start_record_failure_test, start_record_interrupt_test):
             folder = root / case.__name__
             folder.mkdir()
             try:

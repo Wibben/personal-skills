@@ -115,11 +115,12 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
      format.
 5. **QC shift with Green.**
    - Make the shift folder with `mkdir -p "$qc"`, as "Run a shift" in
-     `qc/SKILL.md` does. Write the stage's **Green:** check to the Green
-     script, `$qc/green.sh`. The script starts with `set -e`. It holds
-     each command of the Green line, and the command of each test that
-     the Toolmaker wrote outside the repository. Write a check of a count
-     as a `test` command. So the script exits 0 only when Green passes.
+     `qc/SKILL.md` does. Write the Green script with
+     `python3 <skillDir>/scripts/plan_tool.py green <plan file> <N> > "$qc/green.sh"`.
+     `<skillDir>` is the `staged-plan` skill's folder. Add the command of
+     each test that the Toolmaker wrote outside the repository. So the
+     script exits 0 only when Green passes. When `green` refuses the line,
+     write the script by hand.
    - Run `/binc:qc` on the stage commit, as "A stage shift" in
      `qc/SKILL.md` describes. Give `green` as `sh` and the absolute path
      of the Green script. The scope is the plan file and the stage
@@ -141,7 +142,7 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
      Machinist `green.output`, and let it fix the build. This is not a
      new start: do not run `binc hr restart`, and keep the stage commit.
      Stage the fix with the check of step 4, and fold it into the stage
-     commit with `git commit --amend`. Both modes allow this amend. Then
+     commit with `binc commit amend`. Both modes allow this amend. Then
      do this step again with a new workflow run. Do not resume the
      failed run, because its review read the old change.
    - **A new start of the stage.** It follows a failed attempt that a fix
@@ -173,10 +174,11 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
    as `qc/SKILL.md` describes.
 7. **Commit the QC edits.** Both modes allow this amend. The stage commit
    is the most recent commit and is not pushed, so fold the edits into it
-   with `git commit --amend`. QC edits can make the message stale, so get
-   a second cold read. Write the output of `git show HEAD` to a file in
+   with `binc commit amend --all`. QC edits can make the message stale,
+   so get a second cold read. Write the output of `git show HEAD` to a file in
    `<state>/handoffs/<stage>/`, give the Inspector its path, and fix the
-   message. When the cold read changes the message, amend it, run
+   message. When the cold read changes the message, amend it with
+   `binc commit amend --message <file>`, run
    `git log -1 --format=%B | binc message check -`, and fix each `long:`
    line with one more amend.
 8. **Record.** Run `binc hr report` for each worker of the stage, with its
@@ -281,25 +283,20 @@ The main line is the stages with no `**Tiger team:**` line.
    **Green:** check.
 2. **Start the tiger teams of a group** when the first tiger team stage
    of the group is next. The main tree is clean. For each tiger team of
-   the group, run these commands in the main tree. Each tiger team starts
-   from the same HEAD:
-
-   ```sh
-   qc="$(git rev-parse --path-format=absolute --git-common-dir)/binc/qc/binc-<plan stem>-<team>"
-   mkdir -p "$qc"
-   git worktree add -b binc/<plan stem>/<team> "$qc/worktree" HEAD
-   binc qc cleanup --made "$qc/worktree"
-   ```
+   the group, run `binc teams start <plan file> <team>` in the main tree.
+   Each tiger team starts from the same HEAD.
 
    `<plan stem>` is the plan's file name without `_plan.md`, and `<team>`
-   is the name on the `**Tiger team:**` line. `$qc` is also the shift
+   is the name on the `**Tiger team:**` line. `$qc` is the parent folder
+   of the worktree path that the command prints. It is also the shift
    folder of the QC shifts of the tiger team.
 3. **Staff** one Toolmaker and one Machinist for each tiger team. The QC
    workers serve each tiger team.
 4. **Build** each tiger team with the [build loop](#build-loop), one stage
    after the other. The tiger teams run at the same time. In a tiger
    team, each step of the loop uses the worktree of the tiger team:
-   - Each `git` command runs with `-C <worktree>`.
+   - Each `git` command runs with `-C <worktree>`, and
+     `binc commit amend` runs with `--repo <worktree>`.
    - Each binding has `--tree <worktree>`.
    - The Machinist's paths are the globs of the stage's `**Touches:**`
      line.
@@ -399,7 +396,7 @@ default is `staged`.
     is a follow-up of the same stage. Do it after step 7 of the build
     loop, and before step 8. The Toolmaker writes its cases, the
     Machinist builds it, and the Green script runs again. Then fold it
-    into the stage commit with `git commit --amend`. Never add it to a
+    into the stage commit with `binc commit amend`. Never add it to a
     later stage.
   - The choice of this mode also allows the cleanup of the plan's commits
     ("Clean up" in `qc/SKILL.md`), a new order included, at the end of the

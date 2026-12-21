@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Give the stages, the steps, and the questions of a plan their numbers again, check a plan, and draw its execution tree.
+"""Give the stages, the steps, and the questions of a plan their numbers again, check a plan, draw its execution tree,
+and print the Green check of a stage as a shell script.
 
 Usage: plan_tool.py renumber <plan> [--dry-run] | plan_tool.py check <plan> | plan_tool.py tree <plan> [--dry-run]
-       | plan_tool.py --selftest
+       | plan_tool.py green <plan> <stage> | plan_tool.py --selftest
 """
 
 from __future__ import annotations
@@ -35,6 +36,13 @@ QUESTION_ITEM = re.compile(r"(?P<label>\d+)\. ")
 SIDE_STEP_HEADING = re.compile(r"## Step (?P<label>\d+[a-z])(?![\w.])")
 SECTION_HEADING = re.compile(r"### (?P<label>\d+[a-z]\.\d+)(?!\S)")
 CHECK_LINE = re.compile(r"\s*\*\*(?:Check|Green):\*\*")
+GREEN_LINE = re.compile(r"\s*\*\*Green:\*\*")
+# A command in code font, and then nothing, `passes`, `exits 0`, `prints <N>`, `prints <N> or more`, or `prints` and a
+# text in code font.
+CLAUSE = re.compile(r"(?P<fence>`+)(?P<command>.+?)(?P=fence)(?:\s+(?:passes|exits 0|prints (?P<count>\d+)"
+                    r"(?P<more> or more)?|prints (?P<mark>`+)(?P<text>.+?)(?P=mark)))?(?![\w`])")
+CLAUSE_GAP = re.compile(r"(?:[\s,.]|and(?!\w))*")
+PLACEHOLDER = re.compile(r"<[A-Za-z][\w-]*(?: [\w-]+)?>")
 CODE_FONT = re.compile(r"(`+)(?:(?!\n[ \t]*\n).)+?\1", re.DOTALL)
 MARKER = re.compile(r"\[default[^\]\n]*\]?")
 GOOD_MARKER = re.compile(r"\[default; other: [^\]]+\]")
@@ -66,10 +74,12 @@ class PlanToolParams:
     Attributes:
         plan: The plan file. Its side files are the files `<plan stem>_*_plan.md` in its folder.
         dry_run: `renumber` and `tree` print their changes, and write no file.
+        stage: The label of the stage whose Green check `green` prints.
     """
 
     plan: Path
     dry_run: bool = False
+    stage: str = ""
 
 
 class PlanTool:
@@ -189,6 +199,68 @@ class PlanTool:
         out = [f"problem: {path}:{line}: {text}" for path, line, text in problems]
         questions = sum(1 for h in self.headings if h.kind == "question")
         return out + [f"defaults: {defaults}", f"questions: {questions}", f"{len(problems)} problems"], len(problems)
+
+    def green(self) -> list[str]:
+        """Return the lines of a shell script that exits 0 only when each Green check of the stage passes.
+
+        The stage runs to the next heading of level 1 to 3. Its Green texts, its lettered steps included, come in file
+        order. A Green text runs from its label to the next empty line or heading.
+
+        Raises:
+            ValueError: the stage does not exist, it has no Green line, a text is not a clause, or a command holds a
+                placeholder.
+        """
+        self._load()
+        path, stage = self.params.plan, self.params.stage
+        found, inside, reading = False, False, False
+        texts: list[tuple[int, str]] = []
+        for number, line in enumerate(self.lines[path]):
+            if number in self.fenced[path]:
+                reading = False
+                continue
+            heading = STAGE_HEADING.match(line)
+            if heading or re.match(r"#{1,3} ", line):
+                inside = heading is not None and heading["label"] == stage
+                found = found or inside
+            if GREEN_LINE.match(line) and inside:
+                texts.append((number + 1, line))
+                reading = True
+            elif reading and line.strip() and not line.startswith("#"):
+                texts[-1] = (texts[-1][0], texts[-1][1] + line)
+            else:
+                reading = False
+        if not found:
+            raise ValueError(f"Stage {stage} is not in {path}")
+        if not texts:
+            raise ValueError(f"Stage {stage} has no Green line in {path}")
+        script = ["set -e"]
+        for line, text in texts:
+            # A line end becomes one space, in code font and outside it.
+            text = re.sub(r"\s*\n\s*", " ", text).strip()
+            text = text[GREEN_LINE.match(text).end():]
+            place = CLAUSE_GAP.match(text).end()
+            clauses = 0
+            while place < len(text) or not clauses:
+                clause = CLAUSE.match(text, place)
+                if not clause:
+                    rest = text[place:]
+                    rest = rest[:rest.find("`", 1)] if "`" in rest[1:] else rest
+                    raise ValueError(f"{path}:{line}: cannot turn the text '{rest.strip()}' into a command")
+                command = clause["command"]
+                placeholder = PLACEHOLDER.search(command)
+                if placeholder:
+                    raise ValueError(f"{path}:{line}: the command `{command}` holds the placeholder "
+                                     f"{placeholder.group()}")
+                if clause["text"] is not None:
+                    printed = clause["text"].replace("'", "'\\''")
+                    script.append(f"{command} | grep -qF -- '{printed}'")
+                elif clause["count"] is not None:
+                    script.append(f'test "$({command})" -{"ge" if clause["more"] else "eq"} {clause["count"]}')
+                else:
+                    script.append(command)
+                clauses += 1
+                place = CLAUSE_GAP.match(text, clause.end()).end()
+        return script
 
     def _load(self) -> None:
         """Read the plan and its side files, and each heading, check line, and Verification row."""
@@ -484,6 +556,9 @@ def main() -> None:
     tree = commands.add_parser("tree", help="Draw the execution tree from the stage lines, and write it in Staging.")
     tree.add_argument("plan", type=Path, help="The plan file.")
     tree.add_argument("--dry-run", action="store_true", help="Print the tree, and write no file.")
+    green = commands.add_parser("green", help="Print the Green check of a stage as a shell script.")
+    green.add_argument("plan", type=Path, help="The plan file.")
+    green.add_argument("stage", help="The label of the stage, such as 5.")
     args = parser.parse_args()
     if args.selftest:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -493,11 +568,14 @@ def main() -> None:
     if args.command is None:
         parser.error("give a command, or --selftest")
     try:
-        tool = PlanTool(PlanToolParams(plan=args.plan, dry_run=getattr(args, "dry_run", False)))
+        tool = PlanTool(PlanToolParams(plan=args.plan, dry_run=getattr(args, "dry_run", False),
+                                       stage=getattr(args, "stage", "")))
         if args.command == "renumber":
             out, problems = tool.renumber(), 0
         elif args.command == "tree":
             out, problems = tool.tree(), 0
+        elif args.command == "green":
+            out, problems = tool.green(), 0
         else:
             out, problems = tool.check()
     except (OSError, ValueError) as error:

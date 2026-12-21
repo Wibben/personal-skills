@@ -14,6 +14,7 @@ from pathlib import Path
 PLUGIN_DIR = Path(__file__).resolve().parent.parent
 # Each later stage adds its department's commands here.
 COMMANDS = {
+    ("commit", "amend"): "scripts/commit_amend.py",
     ("consult",): "skills/consult/scripts/consult.py",
     ("finance",): "skills/finance/scripts/finance.py",
     ("hr",): "skills/hr/scripts/hr.py",
@@ -22,6 +23,8 @@ COMMANDS = {
     ("qc", "cleanup"): "skills/qc/scripts/qc_cleanup.py",
     ("qc", "findings"): "skills/qc/scripts/qc_findings.py",
     ("qc", "metrics"): "skills/qc/scripts/qc_metrics.py",
+    ("qc", "parts"): "skills/qc/scripts/qc_parts.py",
+    ("qc", "record"): "skills/qc/scripts/qc_record.py",
     ("qc", "survey"): "skills/qc/scripts/qc_survey.py",
     ("roles", "check"): "scripts/check_roles.py",
     ("state",): "scripts/binc_state.py",

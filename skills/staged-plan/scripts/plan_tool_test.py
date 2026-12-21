@@ -1164,15 +1164,455 @@ def tree_missing_row_case(folder: Path) -> None:
         f"check prints the first tree fault at line {min(lines)}, wants the line of the missing row: {found}"
 
 
+def _script(folder: Path, stage: str, behaviour: str) -> list[str]:
+    """Run `green` on the plan in `folder`, check that it passes, and give the lines of the script that it prints."""
+    code, out, err = _run_all(folder, "green", PLAN, stage)
+    assert code == 0, f"plan_tool.py green {PLAN} {stage} exits {code} on {behaviour}, wants 0: {err.strip()!r}"
+    assert out and out[0] == "set -e", \
+        f"plan_tool.py green on {behaviour}: the first line is {out[0] if out else None!r}, wants 'set -e': {out}"
+    return [line for line in out if line.strip()]
+
+
+def _lines(got: list[str], want: list[str], behaviour: str) -> None:
+    for number, (line, wanted) in enumerate(zip(got, want), start=1):
+        assert line == wanted, f"plan_tool.py green on {behaviour}: line {number} is {line!r}, wants {wanted!r}"
+    assert len(got) == len(want), \
+        f"plan_tool.py green on {behaviour} prints {len(got)} script lines, wants {len(want)}: {got}"
+
+
+def _sh(folder: Path, script: list[str], log: list[str]) -> int:
+    """Run `script` under sh in `folder`, next to a file `log.txt` with the lines `log`, and give its exit code."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "log.txt").write_text("".join(line + "\n" for line in log), encoding="utf-8")
+    (folder / "green.sh").write_text("\n".join(script) + "\n", encoding="utf-8")
+    done = subprocess.run(["sh", "green.sh"], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True, timeout=30)
+    return done.returncode
+
+
+def _runs(folder: Path, script: list[str], logs: list[tuple[str, list[str], bool]], behaviour: str) -> None:
+    """Run `script` under sh on each log. Each log is (name, lines, passes): the script exits 0 only when it passes."""
+    for number, (name, log, passes) in enumerate(logs):
+        code = _sh(folder / f"sh{number}", script, log)
+        assert (code == 0) == passes, \
+            f"the script of {behaviour} exits {code} when {name}, wants {'0' if passes else 'not 0'}: {script}"
+
+
+# Each of the four forms, on one line. A text after an empty line, Additional context, and Stage 3 are no Green text.
+FORMS_GREEN = ("**Green:** `grep -q apple log.txt`, and `grep -q berry log.txt` passes, and "
+               "`grep -q cherry log.txt` exits 0. `grep -c date log.txt` prints 2, and "
+               "`grep -c fig log.txt` prints 2 or more, and `cat log.txt` prints `it's $5 ripe`.")
+FORMS_PLAN = f"""
+    # T1: demo
+
+    ## Staging
+
+    ### Stage 1 — T1: base
+
+    **Green:** the base test passes.
+
+    ### Stage 2 — T1: fruit
+
+    **Result:** the log lists the fruit.
+
+    1. Write the log
+
+    {FORMS_GREEN}
+
+    The check reads the log.
+
+    #### Additional context
+
+    - **Details.** `grep -q kiwi log.txt` passes.
+
+    ### Stage 3 — T1: next
+
+    **Green:** `grep -q lime log.txt` passes.
+    """
+FRUIT = ["apple", "berry", "cherry", "date", "date", "fig", "fig", "it's $5 ripe"]
+
+
+def _without(log: list[str], line: str) -> list[str]:
+    out = list(log)
+    out.remove(line)
+    return out
+
+
+def green_case(folder: Path) -> None:
+    _write(folder, {PLAN: FORMS_PLAN})
+    behaviour = "the four forms: nothing, passes, exits 0, prints 2, prints 2 or more, and prints a text"
+    script = _script(folder, "2", behaviour)
+    assert (folder / PLAN).read_text(encoding="utf-8") == _plan(FORMS_PLAN), "plan_tool.py green changes the plan"
+    files = sorted(path.name for path in folder.iterdir())
+    assert files == [PLAN], f"plan_tool.py green writes a file: the folder holds {files}, wants only {PLAN}"
+    _lines(script[:-1], ["set -e", "grep -q apple log.txt", "grep -q berry log.txt", "grep -q cherry log.txt",
+                         'test "$(grep -c date log.txt)" -eq 2', 'test "$(grep -c fig log.txt)" -ge 2'], behaviour)
+    assert script[-1].startswith("cat log.txt | grep -qF -- "), \
+        f"plan_tool.py green on {behaviour}: the last line is {script[-1]!r}, " \
+        f"wants 'cat log.txt | grep -qF -- <the text, quoted>'"
+    _runs(folder, script, [
+        ("each check is true", FRUIT, True),
+        ("fig is there 3 times, more than 2", FRUIT + ["fig"], True),
+        ("apple of the first clause, with no form, is not there", _without(FRUIT, "apple"), False),
+        ("berry is not there", _without(FRUIT, "berry"), False),
+        ("cherry is not there", _without(FRUIT, "cherry"), False),
+        ("date is there 3 times, not 2", FRUIT + ["date"], False),
+        ("date is there 1 time, not 2", _without(FRUIT, "date"), False),
+        ("fig is there 1 time, fewer than 2", _without(FRUIT, "fig"), False),
+        ("the text has no ' (its $5 ripe)", _without(FRUIT, "it's $5 ripe") + ["its $5 ripe"], False),
+        ("the text is not there", _without(FRUIT, "it's $5 ripe"), False),
+    ], behaviour)
+    again = _script(folder, "2", "a second run on the four forms")
+    assert again == script, f"a second run of plan_tool.py green prints {again}, wants {script}"
+    assert (folder / PLAN).read_text(encoding="utf-8") == _plan(FORMS_PLAN), "plan_tool.py green changes the plan"
+
+
+STEPS_PLAN = """
+    # T1: demo
+
+    ## Staging
+
+    ### Stage 1 — T1: base
+
+    **Green:** `grep -q zero log.txt` passes.
+
+    ### Stage 2 — T1: share
+
+    **Result:** a viewer link hides prices.
+
+    **Step 2a** — refactor the reader
+
+    1. Move the reader
+
+    **Green:** `grep -q reader log.txt` passes.
+
+    **Step 2b** — add the viewer
+
+    1. Add the viewer
+
+    **Green:** `grep -c viewer log.txt` prints 1.
+
+    ### Stage 3 — T1: feed
+
+    **Result:** the feed hides prices.
+
+    **Green:** `grep -q feed log.txt` passes.
+
+    #### Step 3a — T1: refactor the feed
+
+    1. Move the feed
+
+    **Green:** `grep -q source log.txt` passes.
+
+    #### Step 3b — T1: add the filter
+
+    1. Add the filter
+
+    **Green:** `grep -c filter log.txt` prints 2.
+
+    #### Additional context
+
+    - **Details.** The feed reads the log.
+
+    ### Stage 4 — T1: last
+
+    **Green:** `grep -q last log.txt` passes.
+    """
+
+
+def green_steps_case(folder: Path) -> None:
+    _write(folder, {PLAN: STEPS_PLAN})
+    bold = "Stage 2, with the bold lettered steps 2a and 2b"
+    script = _script(folder, "2", bold)
+    _lines(script, ["set -e", "grep -q reader log.txt", 'test "$(grep -c viewer log.txt)" -eq 1'], bold)
+    _runs(folder / "bold", script, [
+        ("each step check is true", ["reader", "viewer"], True),
+        ("the check of Step 2a is false", ["viewer"], False),
+        ("the check of Step 2b is false", ["reader"], False),
+    ], bold)
+    headed = "Stage 3, with its own Green line and the step headings 3a and 3b"
+    script = _script(folder, "3", headed)
+    _lines(script, ["set -e", "grep -q feed log.txt", "grep -q source log.txt",
+                    'test "$(grep -c filter log.txt)" -eq 2'], headed)
+    _runs(folder / "headed", script, [
+        ("each check is true", ["feed", "source", "filter", "filter"], True),
+        ("the check of Stage 3 is false", ["source", "filter", "filter"], False),
+        ("the check of Step 3a is false", ["feed", "filter", "filter"], False),
+        ("the check of Step 3b is false", ["feed", "source", "filter"], False),
+    ], headed)
+
+
+# The two stages have one Green text. Stage 1 has a text after it, and the Green text of Stage 2 ends the file.
+WRAP_PLAN = """
+    # T1: demo
+
+    ## Staging
+
+    ### Stage 1 — T1: wrap
+
+    **Green:** `grep -c pear
+    log.txt` prints 2
+    or more, and `grep -c plum log.txt` prints 1 or
+    more, and `cat log.txt` prints `ripe
+    quince`.
+
+    #### Additional context
+
+    - **Details.** The log holds fruit.
+
+    ### Stage 2 — T1: wrap at the end
+
+    **Green:** `grep -c pear
+    log.txt` prints 2
+    or more, and `grep -c plum log.txt` prints 1 or
+    more, and `cat log.txt` prints `ripe
+    quince`.
+    """
+# The Green lines of Stages 1 to 5 of the binc_scripts plan, as the plan wraps them, and the script of each.
+REAL_GREENS = [
+    ("""**Green:** `python3 plugins/binc/skills/qc/scripts/qc_record.py --selftest`
+        prints `qc_record: selftest passed`, and
+        `grep -c 'green_token_test' plugins/binc/skills/qc/scripts/qc_record_test.py`
+        prints 2 or more.""",
+     ["python3 plugins/binc/skills/qc/scripts/qc_record.py --selftest | grep -qF -- 'qc_record: selftest passed'",
+      """test "$(grep -c 'green_token_test' plugins/binc/skills/qc/scripts/qc_record_test.py)" -ge 2"""]),
+    ("""**Green:** `python3 plugins/binc/scripts/commit_amend.py --selftest`
+        prints `commit_amend: selftest passed`, and
+        `grep -c 'remap_test' plugins/binc/scripts/commit_amend_test.py` prints 2
+        or more.""",
+     ["python3 plugins/binc/scripts/commit_amend.py --selftest | grep -qF -- 'commit_amend: selftest passed'",
+      """test "$(grep -c 'remap_test' plugins/binc/scripts/commit_amend_test.py)" -ge 2"""]),
+    ("""**Green:** `python3 plugins/binc/skills/qc/scripts/qc_parts.py --selftest`
+        prints `qc_parts: selftest passed`, and
+        `grep -c 'pair_test' plugins/binc/skills/qc/scripts/qc_parts_test.py`
+        prints 2 or more.""",
+     ["python3 plugins/binc/skills/qc/scripts/qc_parts.py --selftest | grep -qF -- 'qc_parts: selftest passed'",
+      """test "$(grep -c 'pair_test' plugins/binc/skills/qc/scripts/qc_parts_test.py)" -ge 2"""]),
+    ("""**Green:** `python3 plugins/binc/scripts/teams.py --selftest` prints
+        `teams: selftest passed`, and
+        `grep -c 'start_unknown_team_test' plugins/binc/scripts/teams_test.py`
+        prints 2 or more.""",
+     ["python3 plugins/binc/scripts/teams.py --selftest | grep -qF -- 'teams: selftest passed'",
+      """test "$(grep -c 'start_unknown_team_test' plugins/binc/scripts/teams_test.py)" -ge 2"""]),
+    ("""**Green:** `python3 skills/staged-plan/scripts/plan_tool.py --selftest`
+        prints `plan_tool: selftest passed`, and
+        `grep -c 'green_refusal_case' skills/staged-plan/scripts/plan_tool_test.py`
+        prints 2 or more, and
+        `grep -c 'plan_tool.py green' skills/staged-plan/SKILL.md` prints 1 or
+        more.""",
+     ["python3 skills/staged-plan/scripts/plan_tool.py --selftest | grep -qF -- 'plan_tool: selftest passed'",
+      """test "$(grep -c 'green_refusal_case' skills/staged-plan/scripts/plan_tool_test.py)" -ge 2""",
+      """test "$(grep -c 'plan_tool.py green' skills/staged-plan/SKILL.md)" -ge 1"""]),
+]
+
+
+def green_wrap_case(folder: Path) -> None:
+    _write(folder, {PLAN: WRAP_PLAN})
+    for stage, place in (("1", "before a text"), ("2", "at the end of the file")):
+        behaviour = (f"a Green text {place}, with a command over two lines, 'prints 2', line end, 'or more', "
+                     "and 'prints 1 or', line end, 'more'")
+        script = _script(folder, stage, behaviour)
+        _lines(script, ["set -e", 'test "$(grep -c pear log.txt)" -ge 2', 'test "$(grep -c plum log.txt)" -ge 1',
+                        "cat log.txt | grep -qF -- 'ripe quince'"], behaviour)
+        log = ["pear", "pear", "plum", "ripe quince"]
+        _runs(folder / f"stage{stage}", script, [
+            ("pear is there 2 times and plum 1 time", log, True),
+            ("pear is there 3 times and plum 2 times", log + ["pear", "plum"], True),
+            ("pear is there 1 time", _without(log, "pear"), False),
+            ("plum is not there", _without(log, "plum"), False),
+            ("ripe and quince are on two lines", _without(log, "ripe quince") + ["ripe", "quince"], False),
+        ], behaviour)
+    stages = ["# T4: scripts", "", "## Staging", ""]
+    for number, (green, _) in enumerate(REAL_GREENS, start=1):
+        stages += [f"### Stage {number} — T4: stage {number}", "", textwrap.dedent("        " + green), "",
+                   "#### Additional context", "", "- **Design.** The stage adds one script.", ""]
+    (folder / "real").mkdir()
+    (folder / "real" / PLAN).write_text("\n".join(stages), encoding="utf-8")
+    for number, (_, want) in enumerate(REAL_GREENS, start=1):
+        real = f"the Green line of Stage {number} of the binc_scripts plan"
+        _lines(_script(folder / "real", str(number), real), ["set -e", *want], real)
+
+
+# Stages 2 and 17 pass. Each other stage gives one refusal. Stage 3 has no Green line, and Stage 17 comes next.
+REFUSAL_PLAN = """
+    # T1: demo
+
+    ## Staging
+
+    ### Stage 2 — T1: good
+
+    **Green:** `grep -q apple log.txt` passes.
+
+    ### Stage 3 — T1: no Green line
+
+    **Result:** the reader works.
+
+    1. Add the reader
+
+    ### Stage 17 — T1: far
+
+    **Green:** `grep -q fig log.txt` passes.
+
+    ### Stage 4 — T1: prose after a clause
+
+    **Green:** `grep -q apple log.txt` passes, and the page shows the price.
+
+    ### Stage 5 — T1: a word between two clauses
+
+    **Green:** `grep -q apple log.txt` passes, then `grep -q berry log.txt` passes.
+
+    ### Stage 6 — T1: a word after a count
+
+    **Green:** `grep -c apple log.txt` prints 2 lines.
+
+    ### Stage 7 — T1: no code font
+
+    **Green:** the base test passes.
+
+    ### Stage 8 — T1: a placeholder
+
+    **Green:** `git diff <base> HEAD` passes.
+
+    ### Stage 9 — T1: prose in a lettered step
+
+    **Step 9a** — read
+
+    **Green:** `grep -q apple log.txt` passes.
+
+    **Step 9b** — show
+
+    **Green:** the viewer test passes.
+    """
+
+
+def green_refusal_case(folder: Path) -> None:
+    _write(folder, {PLAN: REFUSAL_PLAN})
+    for stage in ("2", "17"):
+        _script(folder, stage, f"Stage {stage} of a plan whose other stages each give a refusal")
+    # Each stage, the refusal, a pattern of the text that the error names, and a text of the Green line whose number
+    # starts the error. A refusal with no Green line has no line number.
+    refusals = [
+        ("1", "a stage that is not in the plan, which has a Stage 17", r"(?<![\w.])1(?![\w.])", None),
+        ("3", "a stage with no Green line", r"(?i)(?=.*\bgreen\b)(?=.*(?<![\w.])3(?![\w.]))", None),
+        ("4", "a text outside code font after a clause", re.escape("the page shows the price"), "the page shows"),
+        ("5", "the word 'then' between two clauses", r"\bthen\b", "then `grep"),
+        ("6", "the word 'lines' after 'prints 2'", r"\blines\b", "prints 2 lines"),
+        ("7", "a Green line with no code font", re.escape("the base test passes"), "the base test passes"),
+        ("8", "the placeholder <base> in a command", re.escape("<base>"), "<base>"),
+        ("9", "a text outside code font in Step 9b", re.escape("the viewer test passes"), "the viewer test"),
+    ]
+    for stage, behaviour, names, green in refusals:
+        code, out, err = _run_all(folder, "green", PLAN, stage)
+        assert code == 1, f"plan_tool.py green {PLAN} {stage} exits {code} on {behaviour}, wants 1: " \
+                          f"{out} {err.strip()!r}"
+        assert "set -e" not in out, f"plan_tool.py green prints a script on {behaviour}: {out}"
+        printed = [line.strip() for line in out + err.splitlines() if line.strip().startswith("plan_tool: ")]
+        assert any(re.search(names, line) for line in printed), \
+            f"plan_tool.py green prints no 'plan_tool: <error>' line that matches {names!r} on {behaviour}: " \
+            f"{out} {err.strip()!r}"
+        if green is not None:
+            prefix = f"{PLAN}:{_line_of(REFUSAL_PLAN, green)}: "
+            assert any(re.match(rf"plan_tool: (?:.*/)?{re.escape(prefix)}", line) and re.search(names, line)
+                       for line in printed), \
+                f"plan_tool.py green on {behaviour} prints no error line that starts with 'plan_tool: {prefix}', " \
+                f"the plan and the number of its Green line: {out} {err.strip()!r}"
+    assert (folder / PLAN).read_text(encoding="utf-8") == _plan(REFUSAL_PLAN), "plan_tool.py green changes the plan"
+
+
+def green_words_case(folder: Path) -> None:
+    plan = """
+    # T1: demo
+
+    ## Staging
+
+    ### Stage 1 — T1: words
+
+    **Green:** `echo 'a<b then c else d>e'` passes.
+    """
+    _write(folder, {PLAN: plan})
+    behaviour = "a command with 4 words between < and >, which is no placeholder"
+    _lines(_script(folder, "1", behaviour), ["set -e", "echo 'a<b then c else d>e'"], behaviour)
+
+
+# A heading of level 4, 3, or 2 comes directly after each Green text, with no empty line between them.
+HEADING_PLAN = """
+    # T1: demo
+
+    ## Staging
+
+    ### Stage 1 — T1: a context heading next
+    **Green:** `grep -q apple log.txt` passes, and `grep -q berry
+    log.txt` passes.
+    #### Additional context
+    - **Details.** `grep -q kiwi log.txt` passes.
+    ### Stage 2 — T1: a stage heading next
+    **Green:** `grep -q fig log.txt` passes.
+    ### Stage 3 — T1: a section heading next
+    **Green:** `grep -q lime log.txt` passes.
+    ## Verification
+    """
+
+
+def green_heading_case(folder: Path) -> None:
+    _write(folder, {PLAN: HEADING_PLAN})
+    for stage, heading, want in (("1", "#### Additional context", ["grep -q apple log.txt", "grep -q berry log.txt"]),
+                                 ("2", "### Stage 3", ["grep -q fig log.txt"]),
+                                 ("3", "## Verification", ["grep -q lime log.txt"])):
+        behaviour = f"a Green text of Stage {stage} that ends at the heading '{heading}' on the next line"
+        _lines(_script(folder, stage, behaviour), ["set -e", *want], behaviour)
+
+
+def green_gap_case(folder: Path) -> None:
+    plan = """
+    # T1: demo
+
+    ## Staging
+
+    ### Stage 1 — T1: white space between clauses
+
+    **Green:** `grep -q apple log.txt` passes `grep -q berry log.txt`
+    `grep -c cherry log.txt` prints 1 `cat log.txt` prints `ripe fig`
+    """
+    _write(folder, {PLAN: plan})
+    behaviour = "four clauses with only a space or a line end between them"
+    script = _script(folder, "1", behaviour)
+    _lines(script, ["set -e", "grep -q apple log.txt", "grep -q berry log.txt",
+                    'test "$(grep -c cherry log.txt)" -eq 1', "cat log.txt | grep -qF -- 'ripe fig'"], behaviour)
+    log = ["apple", "berry", "cherry", "ripe fig"]
+    _runs(folder, script, [
+        ("each check is true", log, True),
+        ("berry of the second clause, with no form, is not there", _without(log, "berry"), False),
+        ("the text of the last clause is not there", _without(log, "ripe fig"), False),
+    ], behaviour)
+
+
+def green_redirect_case(folder: Path) -> None:
+    plan = """
+    # T1: demo
+
+    ## Staging
+
+    ### Stage 1 — T1: redirects
+
+    **Green:** `grep -c apple < log.txt` prints 1, and `sort < log.txt > sorted.txt` passes, and
+    `sort < log>sorted.txt` passes.
+    """
+    _write(folder, {PLAN: plan})
+    behaviour = "commands with the redirect '< file', a space after '<', which is no placeholder"
+    _lines(_script(folder, "1", behaviour), ["set -e", 'test "$(grep -c apple < log.txt)" -eq 1',
+                                             "sort < log.txt > sorted.txt", "sort < log>sorted.txt"], behaviour)
+
+
 CASES = [
-    stage_order_case, step_order_case, bold_label_case, bold_label_check_case, side_file_case, bare_number_case,
+    green_words_case, stage_order_case, step_order_case, bold_label_case, bold_label_check_case, side_file_case, bare_number_case,
     question_case, fence_case, range_case, second_run_case, dry_run_case, duplicate_renumber_case,
     check_good_case, check_faults_case, check_targets_case, check_wrapped_code_case,
     team_good_case, tree_two_groups_case, tree_write_case, tree_refuses_case, tree_long_row_case,
     tree_long_fence_case, renumber_tree_case, depends_missing_case, depends_later_case, depends_same_time_case, touches_missing_case,
     touches_overlap_case, main_line_open_case, sync_missing_team_case, sync_closed_team_case,
     team_no_sync_case, group_three_case, group_one_case, tree_missing_case, tree_wrong_team_case,
-    tree_missing_row_case,
+    tree_missing_row_case, green_case, green_steps_case, green_wrap_case, green_refusal_case,
+    green_heading_case, green_gap_case, green_redirect_case,
 ]
 
 

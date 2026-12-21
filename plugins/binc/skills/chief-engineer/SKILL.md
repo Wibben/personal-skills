@@ -138,6 +138,9 @@ does not take the quick path to `/binc:design`.
 8. **Report** to the Client: the result first, then what the Client must
    decide. When the `decision_open` tool is available, record each such
    decision with it. Close it with `decision_close` when the Client answers.
+   The Client's approval covers each item of the message that it
+   answers. A decision that the Client closed stays closed: do not list
+   it again, and do not record it again with `decision_open`.
 
 ## Run alone
 

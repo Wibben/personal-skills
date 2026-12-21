@@ -313,6 +313,10 @@ the tree of the session:
    `diff_lines`, and each block over a limit from its `files` list. An
    inspector runs no command, so it reads them there.
 
+   Write each source but the commit messages, and the "Change metrics",
+   to `$qc/scope-head.md`. Then `$qc/scope.md` is that file, plus the
+   heading "Commit messages" with the output of the `git log` command.
+
    If the only source is the commit messages, tell the Client that the scope
    is thin, and continue.
 4. **Write the diff:** `git diff <base> <branch> > "$qc/change.diff"`.
@@ -326,11 +330,9 @@ the tree of the session:
    The workflow refuses a diff of more than 500 lines in more than one
    file. One file of more than 400 lines cannot split by file, so it is
    one part. To split a diff:
-   - Write each part with `git diff <base> <branch> -- <files>` to
-     `$qc/parts/NN/change.diff`, with its own `scope.md` in that folder.
-   - Give each shift the `diffFile` and `scopeFile` of one part folder.
-     Before you start the shifts, compare the file that each shift names
-     with the `diff --git` lines of its part diff.
+   - Run
+     `binc qc parts --base <base> --repo <tree> --scope-head "$qc/scope-head.md" --out "$qc"`,
+     and give its output as `parts`.
    - Start one workflow run for all the parts. Give it `parts`: one
      entry for each part folder, in the order of the folder numbers.
    - The workflow reviews the parts at the same time. Then it merges
@@ -496,21 +498,19 @@ the tree of the session:
    no edit passes, no merge runs, and the entry holds the report of one
    judging call. When no crew gets a judging call and the shift has no
    Green call, the Chief Inspector has no entry. Then its file is in
-   `workers_not_run`. Record each entry as one task. For each
-   report, run `binc hr report <worker> <json>`, as `/binc:hr` describes:
+   `workers_not_run`. Record each entry as one task. Run
+   `binc qc record <task output> <run folder> --commit <hash>`. The task
+   output is the output file of the Workflow task of step 6. The run
+   folder is `subagents/workflows/<run ID>/` in the session's transcript
+   folder. When step 7 reverted a file, add `--reverted` with one count
+   for each Chief Inspector entry, in part order. Each count is the
+   number of files of that part that step 7 reverted. The command
+   records:
    - an inspector: the `metrics` from its entry, `edit_taken`. The Record
      Clerk's task has `metrics: {}`, also in a history shift
    - the Chief Inspector: `qc_revert` as `[reverted, applied]`. `applied`
      is in its entry, and `reverted` is the count of files that step 7
      reverted. Add `escaped` as `[0, 1]`, and the stage's `commit`
-   - `tokens`: run `binc hr tokens <run folder>`. The run folder is
-     `subagents/workflows/<run ID>/` in the session's transcript folder.
-     The Chief Inspector's tokens are the sum of every label that starts
-     with "Chief Inspector".
-   - with `parts`: each entry has the key `part`. The tokens of a worker
-     in part n are the totals of its labels that start with `Part <n>: `.
-     The Chief Inspector's labels of part n start with
-     `Part <n>: Chief Inspector`
    - When step 5 opened the period, run `binc hr period end` after the
      last report. Then run `binc hr review inspector` and
      `binc hr review chief-inspector`, and act on each line as
@@ -583,7 +583,9 @@ differences:
   changed.
 - **The parts** of step 4. A stack has one or more parts for each branch,
   in the order of the stack. Each entry of `parts` gets `branch`, `repo`,
-  and `base`.
+  and `base`. `binc qc parts` takes one base and one tree. So for a
+  stack, write the part folders of each branch by hand, each with its
+  `change.diff` and its `scope.md`.
 - **The staff** of step 5. The count of Inspectors is the count of a
   normal shift without the Record Clerk, plus 1 for the Stack Reviewer of
   a stack. Each Inspector works from the card `binc:reviewer`. The size
