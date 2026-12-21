@@ -96,6 +96,10 @@
     "finance": "Treasury",
     "consulting": "Library"
   },
+  "units": {
+    "tiger-team": "Fellowship",
+    "shift": "Vigil"
+  },
   "names": [
     "Arthur",
     "Edmund",

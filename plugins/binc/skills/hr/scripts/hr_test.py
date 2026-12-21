@@ -124,7 +124,8 @@ def selftest() -> None:
                      directives_test, directive_command_test, correction_test, state_folder_cli_test,
                      correction_message_test, message_cli_test, message_check_cli_test, take_inbox_test,
                      send_cli_test, send_limit_test, remap_test, remap_cli_test, ledger_tokens_test,
-                     ledger_unbound_test, bind_space_test, forgive_test, reset_test, reset_missing_test,
+                     ledger_unbound_test, bind_space_test, bind_tree_test, bind_tree_cli_test, forgive_test,
+                     reset_test, reset_missing_test,
                      reset_unbound_tree_test, report_whole_test, report_fault_test, report_type_test,
                      log_file_test, report_chars_test, drop_lesson_test, no_lessons_drop_test,
                      compact_period_end_test, compact_logs_test, compact_no_period_test):
@@ -850,6 +851,79 @@ def bind_space_test(base: Path) -> None:
     bindings = [(b["worker"], b["paths"]) for b in load_bindings(hr.state)]
     assert bindings == [(str(worker), ["src/**", "docs/**"])], \
         f"a bind of the two paths src/** and docs/** does not write one binding with both: {bindings}"
+
+
+def git_worktrees(base: Path, name: str) -> tuple[Path, Path]:
+    """Make the git repository <name>-a, with src/a.py and one commit, and its linked worktree <name>-b."""
+    main, linked = base / f"{name}-a", base / f"{name}-b"
+    (main / "src").mkdir(parents=True)
+    (main / "src" / "a.py").write_text("x = 1\n")
+    commit = ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    for args in (("init", "-q"), ("add", "-A"), commit, ("worktree", "add", "-q", "--detach", str(linked))):
+        subprocess.run(["git", *args], cwd=main, check=True, capture_output=True)
+    return main.resolve(), linked.resolve()
+
+
+def bind_tree_test(base: Path) -> None:
+    """Stage 2: bind with a tree stores the root of a git worktree as tree. Another path fails, and records nothing."""
+    main, linked = git_worktrees(base, "bind-tree")
+    hr = hr_for(base, "bind-tree-000000")
+    worker = hr.hire("machinist")
+    hr.bind(str(worker), "binc:machinist", ["src/**"])
+    plain = [b.get("tree") for b in load_bindings(hr.state)]
+    assert plain == [None], f"a bind with no tree stores a tree: {plain}"
+    claim_binding(hr.state, "t0", "binc:machinist")
+    for number, tree in enumerate((linked, main), start=1):
+        hr.bind(str(worker), "binc:machinist", ["src/**"], tree=tree)
+        stored = [(b.get("tree"), b["paths"]) for b in load_bindings(hr.state) if b["worker"] == str(worker)]
+        assert stored == [(str(tree), ["src/**"])], \
+            f"a bind with the worktree root {tree} does not store it as tree, with the paths ['src/**']: {stored}"
+        claim_binding(hr.state, f"t{number}", "binc:machinist")
+    plain_folder = base / "bind-tree-plain"
+    plain_folder.mkdir()
+    before = (hr.state / "bindings.json").read_bytes()
+    for bad, what in ((linked / "src", "a folder inside a worktree"), (plain_folder, "a folder outside git"),
+                      (base / "bind-tree-missing", "a path that does not exist")):
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                hr.bind(str(worker), "binc:machinist", ["src/**"], tree=bad)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError(f"a bind with the tree {bad}, {what}, did not fail")
+        assert (hr.state / "bindings.json").read_bytes() == before, \
+            f"a failed bind with the tree {bad}, {what}, changed bindings.json: {load_bindings(hr.state)}"
+
+
+def bind_tree_cli_test(base: Path) -> None:
+    """Stage 2: binc hr bind --tree, run in tree A, stores the absolute root of tree B. Another path fails."""
+    main, linked = git_worktrees(base, "bind-cli")
+    state = state_dir(main)
+    worker = Hr(HrParams(state=state)).hire("machinist")
+
+    def bind(tree: str) -> subprocess.CompletedProcess:
+        return run_binc(main, "bind", str(worker), "binc:machinist", "--paths", "src/**", "--tree", tree,
+                        timeout_s=CLI_TIMEOUT_S)
+
+    relative = os.path.relpath(linked, main)
+    out = bind(relative)
+    assert out.returncode == 0, \
+        f"binc hr bind --tree {relative}, run in {main}, exits {out.returncode}: {out.stderr.strip()!r}"
+    stored = [b.get("tree") for b in load_bindings(state) if b["worker"] == str(worker)]
+    assert len(stored) == 1 and stored[0] and Path(stored[0]).is_absolute() and Path(stored[0]).resolve() == linked, \
+        f"binc hr bind --tree {relative}, run in {main}, does not store the absolute path of {linked}: {stored}"
+    claim_binding(state, "c1", "binc:machinist")
+    plain_folder = base / "bind-cli-plain"
+    plain_folder.mkdir()
+    before = (state / "bindings.json").read_bytes()
+    for bad in ("src", str(plain_folder), str(base / "bind-cli-missing")):
+        out = bind(bad)
+        assert out.returncode != 0 and "Traceback" not in out.stderr, \
+            f"binc hr bind --tree {bad}, run in {main}, does not fail cleanly: exit {out.returncode}, " \
+            f"stderr {out.stderr.strip()!r}"
+        assert (state / "bindings.json").read_bytes() == before, \
+            f"binc hr bind --tree {bad} changed bindings.json: {load_bindings(state)}"
 
 
 def restart_test(base: Path) -> None:

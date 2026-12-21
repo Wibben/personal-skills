@@ -22,7 +22,7 @@ When the Chief Engineer runs, it does every step in this skill. When
 
 | Role | Job | Count |
 |---|---|---|
-| **Chief Inspector** | Judges each crew's edits when the crew reports, applies the edits that pass, and measures before and after | 1 worker: 1 judging call per crew, plus 1 merge, and 1 Green call in a stage shift |
+| **Chief Inspector** | Judges each crew's edits when the crew reports, applies the edits that pass, and measures before and after | 1 worker: 1 judging call for each crew that proposes an edit, a design finding, or a missing-work note, plus 1 merge, and 1 Green call in a stage shift |
 | **Line Inspectors** | Review the whole change, each from a different starting point: the scope, the diff, or the callers | 3 |
 | **Specialist pair** | Two inspectors who review through one specialty, so the Chief Inspector can compare them | 2 per specialty |
 | **Surveyor** | Reads the report of `binc qc survey`, and proposes reuse edits and design findings. The Chief Inspector judges its edits like a crew's | 1, in a branch shift and in the integration shift |
@@ -121,8 +121,10 @@ or a second trace gives, not only the judge's reading:
 `/binc:execute` runs one integration shift after the last stage of a plan.
 It runs `/binc:qc` with `mode: "plan"` over `<commit before Stage 1>..HEAD`,
 with the plan file as the scope. Plan mode runs 3 Line Inspectors and no
-specialty crews, because each stage already had its specialty crews. The
-Line Inspectors start from:
+specialty crews, because each stage already had its specialty crews. A
+plan with the line `**Path:** quick` under its title has no integration
+shift, because its stage shift reviewed the same diff. "A quick change"
+in `/binc:execute` describes it. The Line Inspectors start from:
 
 1. each **Result:** line against the code
 2. each interface that one stage makes and a later stage uses
@@ -277,8 +279,9 @@ the tree of the session:
    edits are the only uncommitted change afterwards. If it shows changes,
    tell the Client that QC needs them committed, and stop. The tree stays
    clean for the whole shift. For a stage shift, no Toolmaker and no
-   Machinist of the next stage starts before the QC edits are in the stage
-   commit.
+   Machinist of the next stage in the same tree starts before the QC
+   edits are in the stage commit. The rule is for one tree: a tiger team
+   in another worktree continues.
 2. **Find the base.**
    - A plan stage: the commit before the stage commit.
    - An MR or PR: `git merge-base <target branch> <branch>`. The target
@@ -342,7 +345,7 @@ the tree of the session:
    inspectors and one Chief Inspector. Add 1 inspector for the Surveyor
    and 1 for the Record Clerk when step 6 gives their files. Staff a split
    diff once: each part runs with the same workers. A worker runs as one
-   agent for each part. The reviews run at the same time, and the merges
+   agent for each part that runs its crew. The reviews run at the same time, and the merges
    run one after the other. A history shift needs 1 inspector and no Chief
    Inspector.
    - **Size the shift to the change,** when the stage has no **QC.** line.
@@ -358,7 +361,10 @@ the tree of the session:
      file under a firmware path that the project rules name. Add
      `validation` and `errors` for a file that decides pass or fail: a
      test file, a test configuration, or a path that the project rules
-     name.
+     name. With `parts`, give these crews in the `specialties` of each
+     part that holds a file of the rule. Only those parts run them. Count
+     each crew key once in N. A **QC.** line still adds its crews to each
+     part.
    - Take the models from the project's `finance.json`, as `/binc:finance`
      describes. Run Finance first if the project has none.
    - Give a crew its own model with one more entry in `models`. Its key
@@ -385,9 +391,11 @@ the tree of the session:
    - `diffLines`, `diffFiles`: the counts of step 4
    - `parts`: `[{diffFile, scopeFile, diffLines, diffFiles}]`, one entry
      for each part folder of step 4. Give it in place of `diffFile`,
-     `scopeFile`, `diffLines`, and `diffFiles` for a split diff
+     `scopeFile`, `diffLines`, and `diffFiles` for a split diff.
+     An entry can also hold `specialties`: the crew keys of that part only.
    - `specialties`: the keys to add to the defaults (`readability`, `docs`,
-     and `reuse`), from the stage's **QC.** line and from step 5
+     and `reuse`), from the stage's **QC.** line, and from step 5 when the
+     diff has no parts. Each part runs them
    - `without`: `docs`, `reuse`, or both, from the stage's **QC.** line,
      or from the size rule of step 5. Never `readability`
    - `standardsDir`: the folder of the `coding-standards` skill, if you have it
@@ -429,9 +437,11 @@ the tree of the session:
    The workflow gives an edit that several Inspectors propose to one
    judging call, and credits each of them.
 
-   A shift with N specialties uses 5 + 3N agents. The Surveyor and the
-   Record Clerk add 3: the Surveyor, its judging call, and the Record
-   Clerk. This skill asks for that scale, which can exceed the default
+   A crew that proposes no edit, no design finding, and no missing-work
+   note gets no judging call. Its `out_of_scope` and `scope_stale` notes
+   still reach the report. So a shift with N specialties uses
+   at most 5 + 3N agents. The Surveyor and the Record Clerk add at most
+   3: the Surveyor, its judging call, and the Record Clerk. This skill asks for that scale, which can exceed the default
    workflow size.
 
    If the Workflow tool refuses that path, because the session cannot
@@ -478,10 +488,12 @@ the tree of the session:
    uncommitted change.
 9. **Record each worker's task with HR.** The workflow returns
    `worker_reports`, one for each worker that ran in each part, and
-   `workers_not_run`. The Chief Inspector has one entry for each shift.
+   `workers_not_run`. The Chief Inspector has at most one entry for each shift.
    Its report is the summary of the shift that the merge call writes. When
    no edit passes, no merge runs, and the entry holds the report of one
-   judging call. Record it as one task. For each
+   judging call. When no crew gets a judging call and the shift has no
+   Green call, the Chief Inspector has no entry. Then its file is in
+   `workers_not_run`. Record each entry as one task. For each
    report, run `binc hr report <worker> <json>`, as `/binc:hr` describes:
    - an inspector: the `metrics` from its entry, `edit_taken`. The Record
      Clerk's task has `metrics: {}`, also in a history shift
@@ -602,9 +614,12 @@ differences:
   findings. Also report `change_verdict`, each `fact_conflicts` note, and
   each Reviewer that returned nothing.
 - **The record** of step 9. A Reviewer's task has the `metrics` of its
-  entry: `edit_taken`, or nothing when the verifying call of its crew
-  returned nothing. The Chief Inspector has one entry for the run, with
-  `metrics: {}` and no `commit`. Its tokens are the sum of each label
+  entry: `edit_taken`. A crew that reports no finding gets no verifying
+  call, and each of its Reviewers has `edit_taken` of `[0, 0]`. A
+  Reviewer's task has no metric only when the verifying call of its crew
+  ran and returned nothing. The findings call runs in each review, so the
+  Chief Inspector has one entry for the run, with `metrics: {}` and no
+  `commit`. Its tokens are the sum of each label
   that holds `Chief Inspector`.
 - **Patches.** Make a patch only when the Client asks, and only for the
   findings that the Client chooses. Run a normal shift on the branch of

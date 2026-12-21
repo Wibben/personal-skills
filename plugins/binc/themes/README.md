@@ -1,6 +1,6 @@
 # binc themes
 
-A theme renames binc's people, roles, crews, and departments. The roles
+A theme renames binc's people, roles, crews, departments, and units. The roles
 are only for fun, so a theme changes no behaviour. It changes only the
 titles that the Client reads. The company name stays "binc", and the slogan
 stays "One project. Forever hooked.", in every theme.
@@ -20,6 +20,7 @@ defines. Every theme must have every key, and no other key.
 | `lenses` | A singular title for each Tech Lead lens: `scheduler`, `auditor`, `pruner`, `new-hire` |
 | `crews` | A plural title for `line` (the Line Inspectors) and for each QC specialty: `readability`, `docs`, `logic`, `errors`, `validation`, `concurrency`, `firmware`, `security`, `reuse`, `api`, `performance`, `observability`, `data`. Also one for `survey` (the Surveyor) and one for `history` (the Record Clerk) |
 | `departments` | A name for `design`, `execution`, `qc`, `debug`, `pm`, `consulting`, `hr`, and `finance`, as written in a sentence |
+| `units` | A singular title for each organizational unit. `tiger-team`: a small group that builds the stages of one line of a plan in its own worktree. It works at the same time as other tiger teams, and it merges back at a sync stage. It forms for one plan, and then it disbands. `shift`: one QC shift, where the inspectors review one change and the Chief Inspector judges their edits |
 
 A role entry has two keys:
 
@@ -54,7 +55,8 @@ Rules for the titles:
 - **The Consultant is outside the hierarchy too.** binc asks it for
   knowledge, and it gives no orders.
 - **Each title is different** inside `people`, `roles`, and `lenses`
-  together, inside `crews`, and inside `departments`. If two roles share a
+  together, inside `crews`, inside `departments`, and inside `units`. A
+  title can be the same in two of these groups. If two roles share a
   rank, put the job before the rank: "Street Crew Capo".
 - Use no slurs, no real organizations, and no real people.
 
@@ -84,6 +86,11 @@ and the Consultant are outside the hierarchy.
 The Chief Engineer is the top title. "Chief Inspector" leads only QC, and
 "Principal" leads only the design review. The departments are Design,
 Execution, QC, Debug, Project Management, Consulting, HR, and Finance.
+
+| Unit | Name | Why |
+|---|---|---|
+| `tiger-team` | Tiger Team | A small team that forms for one job and works apart from the rest, as in engineering companies |
+| `shift` | Shift | One work period of the QC inspectors, as on a factory floor |
 
 ### `kingdom`: a medieval kingdom
 
@@ -121,6 +128,11 @@ workers hold the low ranks.
 | `hr` | Household | The office that takes on and dismisses the King's servants |
 | `finance` | Treasury | The royal accounts |
 
+| Unit | Name | Why |
+|---|---|---|
+| `tiger-team` | Fellowship | A small band of Squires sworn together for one quest. It goes its own road, and it parts when the quest ends |
+| `shift` | Vigil | One night of the Watch: the Guards keep watch over one change, and the Marquis judges what they report |
+
 ### `mafia`: a mafia family
 
 | Rank | Role | Title | Why |
@@ -151,6 +163,11 @@ workers hold the low ranks.
 | `consulting` | Contacts | The people outside the family who know things |
 | `hr` | Family Affairs | Who joins the family, and who leaves it |
 | `finance` | Counting Room | Where the family counts its money |
+
+| Unit | Name | Why |
+|---|---|---|
+| `tiger-team` | Racket | A few Soldiers that run one operation of their own. Each racket runs at the same time as the others, and the take comes back to the family at the sync |
+| `shift` | Sitdown | A meeting where the Appraisers state their case on one change, and the Underboss decides |
 
 ## Make your own theme
 
@@ -208,7 +225,7 @@ The Client sets the theme with a `userConfig` option in
 "theme": {
   "type": "string",
   "title": "Theme",
-  "description": "Titles for binc's people, roles, crews, and departments: binc, kingdom, mafia, or a theme of your own. Only the titles change.",
+  "description": "Titles for binc's people, roles, crews, departments, and units: binc, kingdom, mafia, or a theme of your own. Only the titles change.",
   "default": "binc"
 }
 ```
@@ -236,7 +253,7 @@ These stay the same in every theme:
 
 - The company name, "binc", and its slogan.
 - The internal keys: role keys, lens keys, crew specialties, department
-  keys, and event names such as `STRIKE` and `BREACH` in the ledger.
+  keys, unit keys, and event names such as `STRIKE` and `BREACH` in the ledger.
 - The names of the places: the office, the lab, and the factory floor.
 - The words for events, such as a hire, a firing, or a commit.
 - File and folder names: role cards (`agents/machinist.md`), personnel

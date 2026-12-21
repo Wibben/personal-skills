@@ -35,6 +35,11 @@ def worktree_root(cwd: Path) -> Path:
     return Path(result.stdout.strip()) if result.returncode == 0 else cwd
 
 
+def binding_root(binding: dict, cwd: Path) -> Path:
+    """Return the tree of the binding, or else the worktree root of cwd."""
+    return Path(binding["tree"]) if binding.get("tree") else worktree_root(cwd)
+
+
 def dirty_files(root: Path) -> dict[str, list]:
     """Map each file that git reports as changed or untracked to its size and mtime."""
     result = subprocess.run(["git", "-C", str(root), "status", "--porcelain=v1", "-z", "-uall"],
@@ -93,7 +98,7 @@ class HrLedger:
             binding = hr.claim_binding(self.state, agent_id, self.event.get("agent_type", ""))
         if event == "PreToolUse":
             if binding:
-                self.snapshot_path().write_text(json.dumps(dirty_files(worktree_root(self.cwd))))
+                self.snapshot_path().write_text(json.dumps(dirty_files(binding_root(binding, self.cwd))))
             return
         record = {"event": event, "agent_id": agent_id, "agent_type": self.event.get("agent_type"),
                   "worker": binding["worker"] if binding else None}
@@ -131,14 +136,14 @@ class HrLedger:
         elif tool == "Bash" and binding and self.snapshot_path().is_file():
             before = json.loads(self.snapshot_path().read_text())
             self.snapshot_path().unlink()
-            after = dirty_files(worktree_root(self.cwd))
+            after = dirty_files(binding_root(binding, self.cwd))
             record["paths"] = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p)
                                      or (p in before) != (p in after))
         if self.event.get("hook_event_name") == "PostToolUseFailure":
             record["command"] = tool_command(tool, tool_input)
             record["error"] = str(self.event.get("error", ""))[:ERROR_CHARS]
         if binding and record["paths"]:
-            record["outside"] = hr.outside_scope(record["paths"], binding["paths"], worktree_root(self.cwd))
+            record["outside"] = hr.outside_scope(record["paths"], binding["paths"], binding_root(binding, self.cwd))
             if not binding.get("allow_test_changes"):
                 deleted = [p for p in record["paths"] if hr.is_test_file(p) and not Path(p).exists()]
                 if deleted:

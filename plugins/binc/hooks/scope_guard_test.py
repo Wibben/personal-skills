@@ -75,6 +75,78 @@ def test_of_test_case(state: Path, repo: Path, decide) -> None:  # noqa: ANN001
         f"an Edit of {target} by the main session was denied"
 
 
+def tree_binding_case(base: Path, decide) -> None:  # noqa: ANN001
+    """Stage 2: the cwd of the agent is tree A, and its binding has the tree B, a linked worktree of A.
+
+    The guard reads the globs of the binding relative to B. A binding with no tree
+    reads them relative to the worktree root of the cwd. decide(path, agent_id,
+    session_id, cwd, **tool_input) sends an Edit.
+    """
+    import subprocess
+
+    def git(*args: str, cwd: Path) -> None:
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+    def denied(result: dict | None) -> bool:
+        return bool(result) and result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    tree_a, tree_b = base / "bind-a", base / "bind-b"
+    (tree_a / "src").mkdir(parents=True)
+    (tree_a / "src" / "a.py").write_text("x = 1\n")
+    git("init", "-q", cwd=tree_a)
+    git("add", "-A", cwd=tree_a)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x", cwd=tree_a)
+    git("worktree", "add", "-q", "--detach", str(tree_b), cwd=tree_a)
+    state = state_dir(tree_a)
+    ledger = state / "ledger" / "s1.jsonl"
+    boss = hr.Hr(hr.HrParams(state=state, session="s1"))
+    worker = str(boss.hire("machinist"))
+    boss.bind(worker, "binc:machinist", ["src/**"], tree=tree_b)
+    hr.claim_binding(state, "g1", "binc:machinist")
+
+    for path, cwd in ((tree_b / "src" / "a.py", tree_a), (tree_b / "src" / "new" / "b.py", tree_a),
+                      (tree_b / "src" / "a.py", tree_a / "src")):
+        result = decide(str(path), agent_id="g1", cwd=cwd)
+        assert result is None, \
+            f"an Edit of {path}, inside src/** of the tree B, by a worker bound to B, with the cwd {cwd}, was " \
+            f"denied: {result}"
+    assert not ledger.exists() or not ledger.read_text(), "an allowed edit of a worker bound to B wrote a ledger line"
+
+    same = tree_a / "src" / "a.py"
+    denial = decide("src/a.py", agent_id="g1", cwd=tree_a)
+    assert denied(denial), \
+        f"an Edit of src/a.py with the cwd {tree_a}, by a worker bound to src/** of the tree B, was allowed: {denial}"
+    last = json.loads(ledger.read_text().splitlines()[-1]) if ledger.is_file() else {}
+    assert last.get("event") == "ScopeDenied" and last.get("worker") == worker and last.get("outside") == [str(same)], \
+        f"the last ledger line is not a ScopeDenied line of {worker} with outside [{same}]: {last}"
+    for path in (same, tree_b / "notes.md"):
+        assert denied(decide(str(path), agent_id="g1", cwd=tree_a)), \
+            f"an Edit of {path} by a worker bound to src/** of the tree B was allowed"
+
+    plain = str(boss.hire("machinist"))
+    boss.bind(plain, "binc:machinist", ["src/**"])
+    hr.claim_binding(state, "g2", "binc:machinist")
+    result = decide("a.py", agent_id="g2", cwd=tree_a / "src")
+    assert result is None, \
+        f"an Edit of a.py with the cwd {tree_a / 'src'}, by a worker bound to src/** with no tree, was denied: {result}"
+    assert denied(decide("../notes.md", agent_id="g2", cwd=tree_a / "src")), \
+        f"an Edit of ../notes.md with the cwd {tree_a / 'src'}, by a worker bound to src/** with no tree, was allowed"
+
+    # The tree can be given through a symbolic link. The guard resolves each path, so it resolves the tree too.
+    link = base / "bind-link"
+    link.symlink_to(tree_b, target_is_directory=True)
+    through = str(boss.hire("machinist"))
+    boss.bind(through, "binc:machinist", ["src/**"], tree=link)
+    hr.claim_binding(state, "g3", "binc:machinist")
+    for path in (tree_b / "src" / "a.py", link / "src" / "a.py"):
+        result = decide(str(path), agent_id="g3", cwd=tree_a)
+        assert result is None, \
+            f"an Edit of {path} by a worker bound to src/** of the tree {link}, a symbolic link to {tree_b}, was " \
+            f"denied: {result}"
+    assert denied(decide("src/a.py", agent_id="g3", cwd=tree_a)), \
+        f"an Edit of src/a.py with the cwd {tree_a}, by a worker bound to the tree {link}, was allowed"
+
+
 def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # noqa: ANN001
     """Steps 10b and 10d: the guard of a session that uses a secondary instance. Return the failed cases.
 
@@ -433,6 +505,12 @@ def selftest() -> None:
             failed.append(test_of_test_case.__name__)
             detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
             print(f"scope_guard: FAIL {test_of_test_case.__name__}: {detail}", file=sys.stderr)
+        try:
+            tree_binding_case(base, decide)
+        except (Exception, SystemExit) as error:  # noqa: BLE001  # Hr.fail exits: report it with the cases above
+            failed.append(tree_binding_case.__name__)
+            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
+            print(f"scope_guard: FAIL {tree_binding_case.__name__}: {detail}", file=sys.stderr)
     if failed:
         sys.exit(f"scope_guard: selftest failed: {', '.join(failed)}")
     print("scope_guard: selftest passed")

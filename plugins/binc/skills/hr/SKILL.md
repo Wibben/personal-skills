@@ -88,12 +88,16 @@ gives it, and no role card changes.
 The roles with `live: true` in `roles.json` run bound. A bound worker can
 edit only the paths in its binding.
 
-1. Run `binc hr bind <worker> <agent_type> --paths <glob>...`.
+1. Run `binc hr bind <worker> <agent_type> --paths <glob>... [--tree <path>]`.
    - `<agent_type>` is the agent that runs the worker, such as
      `binc:machinist`.
    - A relative glob is relative to the worker's worktree root. `**`
      matches across folders, and `*` matches inside one folder. An
      absolute glob matches an absolute path.
+   - Add `--tree <path>` when the worker works in a worktree that is not
+     the worktree of its working folder. `<path>` is the root folder of
+     that worktree. The scope guard and the ledger then use that tree.
+     `bind` fails when `<path>` is not the root folder of a git worktree.
    - Add `--allow-test-changes` only when the Client approved that the
      stage deletes or weakens a test.
 2. Start the agent.
@@ -360,7 +364,9 @@ the role cards.
 
 1. After the last `binc hr review` of a plan, keep the Process Engineer of
    the last plan while its record is clean. Otherwise, run
-   `binc hr hire process-engineer`.
+   `binc hr hire process-engineer`. A quick change, which is a plan with
+   the line `**Path:** quick` under its title, starts no Process Engineer.
+   The next plan's Process Engineer reads its records too.
 2. Start it with the paths of the period's personnel files and their log
    files, `alumni/`, the ledger, the lessons files, and the review output.
 3. It returns proposals. Each one gives a file, the old text and the new

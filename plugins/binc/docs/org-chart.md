@@ -58,7 +58,7 @@ flowchart LR
     route -- question --> consult[Consultant]
     design --> answer([Client: answers<br/>the Questions])
     answer --> review[Design review]
-    review --> build[Execution + QC,<br/>stage by stage,<br/>then an integration shift<br/>and the cleanup]
+    review --> build[Execution + QC,<br/>stage by stage or<br/>in tiger teams,<br/>then an integration shift<br/>and the cleanup]
     onestage --> build
     debug --> build
     build --> report([Report to the Client])
@@ -96,8 +96,16 @@ The Client picks the mode when execution starts:
 - **`independent`**: the Chief Engineer commits each stage when the
   Machinist reports, amends the QC edits into that commit, and starts the
   next stage. It never pushes.
-  It pauses for the Client in the five cases of
+  It pauses for the Client in the six cases of
   [Modes](../skills/execute/SKILL.md#modes).
+
+In `independent` mode, a plan can put independent stages in tiger teams.
+Each tiger team builds its stages in its own worktree, with its own
+Toolmaker and Machinist, at the same time as the other tiger team. Each
+stage of a tiger team goes through this loop, and the QC workers serve
+each tiger team. At the sync stage, `binc teams sync` puts the commits
+of the tiger team branches on the main branch, with no merge commit.
+[Tiger teams](../skills/execute/SKILL.md#tiger-teams) has the procedure.
 
 ## Consultants: one per subject
 
@@ -224,8 +232,9 @@ flowchart LR
 ```
 
 There is one Chief Inspector, with one personnel file. The QC workflow
-calls it once for each crew as soon as that crew reports, so it judges one
-crew while the others still work. Then it merges what passes.
+calls it once for each crew that proposes an edit, a design finding, or a
+missing-work note, as soon as that crew reports. So it judges one crew
+while the others still work. Then it merges what passes.
 
 The QC skill holds the rules of a shift:
 [The crew](../skills/qc/SKILL.md#the-crew),

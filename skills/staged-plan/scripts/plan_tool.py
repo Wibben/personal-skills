@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Give the stages, the steps, and the questions of a plan their numbers again, and check a plan.
+"""Give the stages, the steps, and the questions of a plan their numbers again, check a plan, and draw its execution tree.
 
-Usage: plan_tool.py renumber <plan> [--dry-run] | plan_tool.py check <plan> | plan_tool.py --selftest
+Usage: plan_tool.py renumber <plan> [--dry-run] | plan_tool.py check <plan> | plan_tool.py tree <plan> [--dry-run]
+       | plan_tool.py --selftest
 """
 
 from __future__ import annotations
 
 import argparse
 import bisect
+import itertools
 import re
 import sys
 from dataclasses import dataclass
@@ -36,6 +38,12 @@ CHECK_LINE = re.compile(r"\s*\*\*(?:Check|Green):\*\*")
 CODE_FONT = re.compile(r"(`+)(?:(?!\n[ \t]*\n).)+?\1", re.DOTALL)
 MARKER = re.compile(r"\[default[^\]\n]*\]?")
 GOOD_MARKER = re.compile(r"\[default; other: [^\]]+\]")
+# One of the four lines of a stage summary. It starts in the first column.
+STAGE_LINE = re.compile(r"- \*\*(?P<name>Depends on|Tiger team|Touches|Sync):\*\* (?P<value>.*?)\s*$")
+TREE_HEAD = "**Execution tree:**"
+TREE_FAULT = "the execution tree is not the tree of the stages. Run plan_tool.py tree"
+FENCE_OPEN = re.compile(r"\s*(`{3,}|~{3,})")
+TEAM_NAMES = re.compile(r"\s*,\s*(?:and\s+)?|\s+and\s+")
 
 
 class Heading(NamedTuple):
@@ -57,7 +65,7 @@ class PlanToolParams:
 
     Attributes:
         plan: The plan file. Its side files are the files `<plan stem>_*_plan.md` in its folder.
-        dry_run: `renumber` prints its changes, and writes no file.
+        dry_run: `renumber` and `tree` print their changes, and write no file.
     """
 
     plan: Path
@@ -84,6 +92,9 @@ class PlanTool:
         out = [f"{self._shown(h.kind, h.label)} -> {self._shown(h.kind, new[h.kind, h.label])}"
                for h in self.headings if new[h.kind, h.label] != h.label]
         notes = []
+        # The tree is the one fence that renumber writes, so a reference in a row of it is not skipped.
+        fence = self._tree_fence() if self._has_teams() else None
+        tree_rows = set(range(fence[0] + 1, fence[1])) if fence else set()
         for path in self.paths:
             edits = [(h.start, h.end, new[h.kind, h.label]) for h in self.headings
                      if h.path == path and h.kind in ("question", "section")]
@@ -97,13 +108,41 @@ class PlanTool:
                         notes.append(f"range: {path}:{self._line_of(path, previous[0])}")
                     previous = (start, moved)
             notes += [f"skipped: {path}:{number + 1}" for number in sorted(self.fenced[path])
-                      if any(self._references(self.lines[path][number]))]
+                      if not (path == self.params.plan and number in tree_rows)
+                      and any(self._references(self.lines[path][number]))]
             text = self.texts[path]
             for start, end, label in sorted(edits, reverse=True):
                 text = text[:start] + label + text[end:]
             if text != self.texts[path] and not self.params.dry_run:
                 path.write_text(text, encoding="utf-8")
+        if fence and not self.params.dry_run:
+            # The headings have their new labels only in the files, so read them again.
+            self._load()
+            faults, rows = self._teams()
+            fence = self._tree_fence()
+            if not faults and fence:
+                self._write_tree(rows, fence)
         return out + notes + [f"{len(out)} labels changed"]
+
+    def tree(self) -> list[str]:
+        """Draw the execution tree from the four lines of each stage, write it in its fence, and return its rows.
+
+        Raises:
+            ValueError: a stage line has a fault, the plan has no Tiger team line, or Staging has no execution tree.
+                No file changes.
+        """
+        self._load()
+        if not self._has_teams():
+            raise ValueError("the plan has no Tiger team line. No file changed")
+        fence = self._tree_fence()
+        if not fence:
+            raise ValueError("Staging has no execution tree. No file changed")
+        faults, rows = self._teams()
+        if faults:
+            raise ValueError(f"the stage lines have {len(faults)} problems. Run plan_tool.py check. No file changed")
+        if not self.params.dry_run:
+            self._write_tree(rows, fence)
+        return rows
 
     def check(self) -> tuple[list[str], int]:
         """Return the output lines of the check, and the number of problems."""
@@ -116,6 +155,18 @@ class PlanTool:
                              for label, start, _, _ in items if (kind, label) not in labels]
         problems += [(self.params.plan, line, f"no Verification row for {self._shown(*key)}")
                      for key, line in self.checked.items() if key not in self.covered]
+        # An older plan has no Depends on line, and still passes.
+        if self._has_teams() or any("Depends on" in lines for lines in self.stage_lines.values()):
+            faults, rows = self._teams()
+            problems += faults
+            fence = self._tree_fence()
+            if self._has_teams() and not fence:
+                first = next(lines["Tiger team"][1] for lines in self.stage_lines.values() if "Tiger team" in lines)
+                problems.append((self.params.plan, first, "Staging has no execution tree"))
+            elif self._has_teams() and not faults:
+                have = [line.rstrip() for line in self.lines[self.params.plan][fence[0] + 1:fence[1]]]
+                problems += [(self.params.plan, fence[0] + 2 + index if index < len(have) else fence[1] + 1, TREE_FAULT)
+                             for index, (want, got) in enumerate(itertools.zip_longest(rows, have)) if want != got]
         defaults = 0
         for path in self.paths:
             # Code font, also over a line end, becomes NUL characters of the same length, so a marker there does not count.
@@ -155,6 +206,10 @@ class PlanTool:
         self.headings: list[Heading] = []
         self.checked: dict[tuple[str, str], int] = {}
         self.covered: set[tuple[str, str]] = set()
+        # The four lines of each stage: the name of a line gives its value and its line number.
+        self.stage_lines: dict[str, dict[str, tuple[str, int]]] = {}
+        self.titles: dict[str, str] = {}
+        self.tree_head: int | None = None
         self._read_plan()
         for path in self.paths[1:]:
             self._read_side_file(path)
@@ -173,7 +228,14 @@ class PlanTool:
             if heading:
                 stage, step = heading["label"], None
                 self._add("stage", heading, path, number)
+                self.stage_lines[stage] = {}
+                self.titles[stage] = line[heading.end():].strip().lstrip("—–-").strip()
                 continue
+            item = STAGE_LINE.match(line)
+            if item and stage:
+                self.stage_lines[stage].setdefault(item["name"], (item["value"], number + 1))
+            if part == "Staging" and stage is None and line.strip() == TREE_HEAD and self.tree_head is None:
+                self.tree_head = number
             heading = STEP_HEADING.match(line)
             if heading:
                 step = heading["label"]
@@ -255,6 +317,116 @@ class PlanTool:
             seen.add((h.kind, h.label))
         return twice
 
+    def _has_teams(self) -> bool:
+        return any("Tiger team" in lines for lines in self.stage_lines.values())
+
+    def _teams(self) -> tuple[list[tuple[Path, int, str]], list[str]]:
+        """Return the faults of the four stage lines, and the rows of the execution tree that the lines draw.
+
+        The rows are the tree of the stages only when there is no fault.
+        """
+        path = self.params.plan
+        faults: list[tuple[Path, int, str]] = []
+        rows: list[list[str]] = []
+        # Each open tiger team gives the line of its first Tiger team line. A group gives the line of its first stage,
+        # and its tiger teams in column order. Each stage of the open group gives its tiger team and its paths.
+        open_teams: dict[str, int] = {}
+        groups: list[tuple[int, list[str]]] = []
+        group_stages: list[tuple[str, str, list[str]]] = []
+        team_of: dict[str, str] = {}
+        earlier: set[str] = set()
+        for heading in (h for h in self.headings if h.kind == "stage"):
+            label, lines = heading.label, self.stage_lines[heading.label]
+            team, sync = lines.get("Tiger team"), lines.get("Sync")
+            depends = lines.get("Depends on")
+            if not depends:
+                faults.append((path, heading.line, f"Stage {label} has no Depends on line"))
+            needs = [item[0] for kind, items in self._references(depends[0] if depends else "") if kind == "stage"
+                     for item in items]
+            for other in needs:
+                if other not in earlier:
+                    faults.append((path, depends[1],
+                                   f"Stage {label} depends on Stage {other}, which is not an earlier stage"))
+                elif team and team_of.get(other, team[0]) != team[0] and team_of[other] in open_teams:
+                    faults.append((path, depends[1], f"Stage {label} depends on Stage {other} of the tiger team "
+                                                     f"{team_of[other]}, which runs at the same time"))
+                elif team and team_of.get(other) == team[0] and team[0] in open_teams:
+                    faults.append((path, depends[1], f"Stage {label} depends on Stage {other} of its own tiger team "
+                                                     f"{team[0]}, which builds in number order"))
+            if team:
+                name, touches = team[0], lines.get("Touches")
+                if not touches:
+                    faults.append((path, heading.line, f"Stage {label} is in a tiger team and has no Touches line"))
+                if name not in open_teams:
+                    if not open_teams:
+                        groups.append((heading.line, []))
+                        group_stages = []
+                        rows.append(["|\\"])
+                    open_teams[name] = team[1]
+                    groups[-1][1].append(name)
+                paths = re.findall(r"`([^`]+)`", touches[0]) if touches else []
+                for other, other_team, other_paths in group_stages:
+                    both = next((mine for mine in paths for theirs in other_paths if self._overlap(mine, theirs)), None)
+                    if both and other_team != name:
+                        faults.append((path, touches[1], f"Stage {other} and Stage {label} run at the same time, "
+                                                         f"and both touch {both}"))
+                group_stages.append((label, name, paths))
+                team_of[label] = name
+                rows.append(["| *" if groups[-1][1].index(name) else "* |", label, name, self.titles[label]])
+            elif sync:
+                names = [name for name in TEAM_NAMES.split(sync[0]) if name]
+                faults += [(path, sync[1], f"Stage {label} syncs the tiger team {name}, which is not open")
+                           for name in names if name not in open_teams]
+                faults += [(path, sync[1], f"Stage {label} does not sync the open tiger team {name}")
+                           for name in open_teams if name not in names]
+                if open_teams:
+                    rows.append(["|/"])
+                for name in names:
+                    open_teams.pop(name, None)
+                rows.append(["*", label, "sync", self.titles[label]])
+            else:
+                faults += [(path, heading.line,
+                            f"Stage {label} is on the main line while the tiger team {name} is open")
+                           for name in open_teams]
+                rows.append(["*", label, "", self.titles[label]])
+            earlier.add(label)
+        faults += [(path, line, f"the tiger team {name} has no sync stage") for name, line in open_teams.items()]
+        faults += [(path, line, f"the group of the tiger team {teams[0]} has {len(teams)} tiger teams. "
+                                "A group has 2 tiger teams")
+                   for line, teams in groups if len(teams) != 2]
+        widths = [max((len(row[column]) for row in rows if len(row) == 4), default=0) for column in range(3)]
+        drawn = []
+        for row in rows:
+            if len(row) == 4:
+                row = [row[0].ljust(widths[0]), row[1].rjust(widths[1]), row[2].ljust(widths[2]), row[3]]
+            text = "  ".join(row).rstrip()
+            drawn.append(text if len(text) <= 80 else text[:77] + "...")
+        return faults, drawn
+
+    def _overlap(self, one: str, other: str) -> bool:
+        """True when two paths are equal, or when one ends with `/**` and the other is in its folder."""
+        return one == other or any(glob.endswith("/**") and (path + "/").startswith(glob[:-2])
+                                   for glob, path in ((one, other), (other, one)))
+
+    def _tree_fence(self) -> tuple[int, int] | None:
+        """The index of the opening and the closing line of the fence after the execution tree line, or None."""
+        if self.tree_head is None:
+            return None
+        lines, fenced = self.lines[self.params.plan], self.fenced[self.params.plan]
+        opening = next((number for number in range(self.tree_head + 1, len(lines)) if lines[number].strip()), None)
+        if opening not in fenced:
+            return None
+        mark, close = FENCE_OPEN.match(lines[opening]).group(1), opening + 1
+        while close in fenced and not self._closes(mark, lines[close]):
+            close += 1
+        return opening, close
+
+    def _write_tree(self, rows: list[str], fence: tuple[int, int]) -> None:
+        lines = self.lines[self.params.plan]
+        text = "".join(lines[:fence[0] + 1] + [row + "\n" for row in rows] + lines[fence[1]:])
+        if text != self.texts[self.params.plan]:
+            self.params.plan.write_text(text, encoding="utf-8")
+
     def _references(self, text: str) -> Iterator[tuple[str, list[tuple[str, int, int, bool]]]]:
         """Yield the kind and the items of each reference: a word and its list of labels.
 
@@ -279,14 +451,18 @@ class PlanTool:
         for number, line in enumerate(lines):
             if fence:
                 fenced.add(number)
-                if re.fullmatch(rf"\s*{re.escape(fence[0])}{{{len(fence)},}}\s*", line):
+                if self._closes(fence, line):
                     fence = None
                 continue
-            opening = re.match(r"\s*(`{3,}|~{3,})", line)
+            opening = FENCE_OPEN.match(line)
             if opening:
                 fence = opening.group(1)
                 fenced.add(number)
         return fenced
+
+    def _closes(self, mark: str, line: str) -> bool:
+        """True when the line closes a fence that opens with `mark`: the same character, at that length or longer."""
+        return re.fullmatch(rf"\s*{re.escape(mark[0])}{{{len(mark)},}}\s*", line) is not None
 
     def _line_starts(self, lines: list[str]) -> list[int]:
         starts, offset = [], 0
@@ -305,6 +481,9 @@ def main() -> None:
     renumber.add_argument("--dry-run", action="store_true", help="Print the changes, and write no file.")
     check = commands.add_parser("check", help="Print each mechanical fault of a plan. Exits 1 on any fault.")
     check.add_argument("plan", type=Path, help="The plan file.")
+    tree = commands.add_parser("tree", help="Draw the execution tree from the stage lines, and write it in Staging.")
+    tree.add_argument("plan", type=Path, help="The plan file.")
+    tree.add_argument("--dry-run", action="store_true", help="Print the tree, and write no file.")
     args = parser.parse_args()
     if args.selftest:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -317,6 +496,8 @@ def main() -> None:
         tool = PlanTool(PlanToolParams(plan=args.plan, dry_run=getattr(args, "dry_run", False)))
         if args.command == "renumber":
             out, problems = tool.renumber(), 0
+        elif args.command == "tree":
+            out, problems = tool.tree(), 0
         else:
             out, problems = tool.check()
     except (OSError, ValueError) as error:

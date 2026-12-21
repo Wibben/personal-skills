@@ -65,6 +65,29 @@ copy them into it.
   steps, the checks, and the Additional context stay in the plan. The
   first paragraph of a side file names each kind of note in it that does
   not ship, such as a source ID.
+- **Give each stage its dependencies.** The `**Depends on:**` line of a
+  stage names `none`, or each earlier stage whose result the stage needs.
+  The stage numbers stay a valid build order. So a reader with no
+  support for tiger teams builds the stages in number order, and a sync
+  stage is then only its **Green:** check.
+- **Put independent stages in tiger teams.** Stages in two tiger teams can
+  run at the same time. Follow these rules:
+  - A tiger team is open from its first stage to the next sync stage that
+    names it. While a tiger team is open, each stage is in a tiger team.
+  - A group is the set of tiger teams that are open at the same time. A
+    group has exactly 2 tiger teams. A sync stage names each open tiger
+    team.
+  - A stage does not depend on a stage of another open tiger team. It does
+    not list an earlier stage of its own tiger team, because a tiger team
+    builds in number order.
+  - Two stages of different tiger teams in one group do not touch the same
+    path. Two paths overlap when they are equal, or when one ends with
+    `/**` and the other is in its folder.
+- **Let the tool draw the execution tree.** A plan with a `**Tiger team:**`
+  line has one execution tree in "Staging", before the first stage. The
+  stage lines are the source, and the tree is a drawing of them. Run
+  `scripts/plan_tool.py tree <plan>` to draw it. Do not draw it by hand.
+  `renumber` draws it again after it changes the labels.
 - **Name only real things.** Every file, function, type, field, route, and
   config key in the plan exists, or a stage creates it. A name from a
   research finding goes in only after you read the cited lines.
@@ -72,7 +95,9 @@ copy them into it.
   so search for them. Run `scripts/plan_tool.py check` first. It finds a
   reference with no target, a check with no row in the verification table,
   a marker with a fault, a section of a side file that does not exist, a
-  template comment, and a TODO. Then search for what a tool cannot find.
+  template comment, and a TODO. It also finds each fault of the stage
+  lines, and an execution tree that is not the tree of the stages. Then
+  search for what a tool cannot find.
   Each **Green:** line needs a matching row in the verification table.
   Nothing that an edit deleted may still appear in a later stage. No
   template comment is left.

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Wibben/personal-skills/plugins/binc/themes/theme.schema.json",
   "title": "binc theme",
-  "description": "Maps the fixed internal keys of binc's people, roles, lenses, crews, and departments to the titles that the Client sees. A theme changes no behaviour.",
+  "description": "Maps the fixed internal keys of binc's people, roles, lenses, crews, departments, and units to the titles that the Client sees. A theme changes no behaviour.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,7 +12,8 @@
     "roles",
     "lenses",
     "crews",
-    "departments"
+    "departments",
+    "units"
   ],
   "properties": {
     "key": {
@@ -237,6 +238,23 @@
           "$ref": "#/$defs/title"
         },
         "consulting": {
+          "$ref": "#/$defs/title"
+        }
+      }
+    },
+    "units": {
+      "description": "The organizational units: a tiger team, which builds one line of a plan in its own worktree, and a QC shift. Singular titles.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tiger-team",
+        "shift"
+      ],
+      "properties": {
+        "tiger-team": {
+          "$ref": "#/$defs/title"
+        },
+        "shift": {
           "$ref": "#/$defs/title"
         }
       }

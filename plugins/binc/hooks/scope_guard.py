@@ -37,7 +37,7 @@ import re  # noqa: E402
 
 import hr  # noqa: E402
 from binc_state import instance_info, session_tree, state_dir  # noqa: E402
-from hr_ledger import worktree_root  # noqa: E402
+from hr_ledger import binding_root  # noqa: E402
 
 
 # Commands that no binc agent runs, bound or not. The Chief Engineer pushes and resets, with the Client's permission.
@@ -88,7 +88,7 @@ class ScopeGuard:
             return self.deny(state, binding, tool, path, reason, tree=[path])
         if binding is None:
             return None
-        outside = hr.outside_scope([path], binding["paths"], worktree_root(cwd))
+        outside = hr.outside_scope([path], binding["paths"], binding_root(binding, cwd))
         if outside:
             reason = (f"binc HR: {path} is outside your scope. You may edit only {', '.join(binding['paths'])}, "
                       "relative to your worktree root. Report the edit you need as a blocker.")

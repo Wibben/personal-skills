@@ -96,6 +96,10 @@
     "finance": "Counting Room",
     "consulting": "Contacts"
   },
+  "units": {
+    "tiger-team": "Racket",
+    "shift": "Sitdown"
+  },
   "names": [
     "Vito",
     "Salvatore",

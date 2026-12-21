@@ -24,6 +24,7 @@ COMMANDS = {
     ("qc", "survey"): "skills/qc/scripts/qc_survey.py",
     ("roles", "check"): "scripts/check_roles.py",
     ("state",): "scripts/binc_state.py",
+    ("teams",): "scripts/teams.py",
     ("tests",): "scripts/freeze_tests.py",
     ("themes",): "themes/check_themes.py",
 }

@@ -4,7 +4,7 @@ export const meta = {
   whenToUse: 'Started by the binc:qc skill, which passes the args. Do not start it by hand.',
   phases: [
     { title: 'Inspect', detail: '3 Line Inspectors, 2 inspectors for each specialty, and the Surveyor and the Record Clerk when the skill passes their files. History mode runs the Record Clerk alone. Review mode runs Reviewers, and a Stack Reviewer for a stack of branches' },
-    { title: 'Judge', detail: 'the Chief Inspector judges each crew as soon as it reports. In review mode, it verifies the findings of each crew' },
+    { title: 'Judge', detail: 'the Chief Inspector judges each crew as soon as it reports, when the crew proposes an edit, a design finding, or a missing-work note. In review mode, it verifies the findings of each crew that reports a finding' },
     { title: 'Merge', detail: 'the Chief Inspector applies the edits that pass and measures again. In review mode, it merges the findings of all crews in one findings call' },
   ],
 }
@@ -318,8 +318,9 @@ if (historyMode && !(args.commitsFile && args.scopeFile)) throw new Error('qc ne
 if (!args || !args.repo || !args.base || !args.workers || !(historyMode || args.parts || (args.diffFile && args.scopeFile))) {
   throw new Error('qc needs args: repo, base, workers, and parts or diffFile, scopeFile, diffLines, and diffFiles. Optional: specialties, without, mode, standardsDir, projectRules, models, digests, survey, commitsFile, green.')
 }
-// args.parts: [{diffFile, scopeFile, diffLines, diffFiles, branch, repo, base}], one for each part folder of a split diff, in order.
+// args.parts: [{diffFile, scopeFile, diffLines, diffFiles, branch, repo, base, specialties}], one for each part folder of a split diff, in order.
 // Only review mode reads branch, repo, and base. A part's repo and base default to args.repo and args.base.
+// A part's specialties are crew keys that only that part runs.
 const parts = (args.parts || [{ diffFile: args.diffFile, scopeFile: args.scopeFile, diffLines: args.diffLines, diffFiles: args.diffFiles }])
   .map(part => ({ repo: args.repo, base: args.base, ...part }))
 for (const part of historyMode ? [] : parts) {
@@ -339,11 +340,13 @@ const stackBranches = reviewMode ? [...new Set(parts.map(part => part.branch).fi
 const stacked = stackBranches.length > 1
 const starts = planMode ? PLAN_STARTS : LINE_STARTS
 if ((args.without || []).includes('readability')) throw new Error('The readability crew works every shift. Remove readability from without.')
-// args.specialties adds crews to the defaults, and args.without turns off docs or reuse.
-const specialties = planMode ? [] : [...new Set([
+// args.specialties adds crews to the defaults, and args.without turns off docs or reuse. Each part runs these crews.
+const shiftSpecialties = planMode ? [] : [
   ...DEFAULT_SPECIALTIES.filter(key => !(args.without || []).includes(key)),
   ...(args.specialties || []),
-])]
+]
+// One crew for each key of the union, so a key that two parts name staffs one crew.
+const specialties = planMode ? [] : [...new Set([...shiftSpecialties, ...parts.flatMap(part => part.specialties || [])])]
 const unknown = specialties.filter(key => !SPECIALTIES[key])
 if (unknown.length) throw new Error(`Unknown specialties: ${unknown.join(', ')}. Known: ${Object.keys(SPECIALTIES).join(', ')}.`)
 if (specialties.length > MAX_SPECIALTIES) throw new Error(`At most ${MAX_SPECIALTIES} specialties, got ${specialties.length}.`)
@@ -678,6 +681,13 @@ async function judgeCrew(crew, reports, { part, prefix, judgedEdits, chiefReport
   if (missing.length === crew.inspectors.length || (greenCall && !(await greenCall).passed)) {
     return { crew: crew.name, verdicts: [], out_of_scope: [], missing_work: [], missing }
   }
+  // A crew with no edit, design finding, or missing-work note gets no judging call. Its out_of_scope and scope_stale notes still reach the report.
+  const ran = reports.filter(Boolean)
+  if (!ran.some(report => report.edits.length || (report.design_findings || []).length || report.missing_work.length)) {
+    log(`${prefix}${crew.name} proposed nothing to judge.`)
+    const unique = key => [...new Map(ran.flatMap(report => report[key] || []).map(note => [JSON.stringify(note), note])).values()]
+    return { crew: crew.name, verdicts: [], out_of_scope: unique('out_of_scope'), missing_work: [], scope_stale: unique('scope_stale'), missing }
+  }
   let held
   while ((held = heldEdits(reports, judgedEdits)).length) await Promise.all(held)
   // No await between the last heldEdits and withoutDuplicates, so a crew keeps only an edit that no running call holds.
@@ -709,6 +719,11 @@ async function verifyCrew(crew, reports, { part, prefix, chiefReports }) {
   const missing = crew.inspectors.filter((inspector, index) => !reports[index]).map(inspector => inspector.label)
   if (missing.length) log(`${prefix}${missing.join(', ')} returned nothing.`)
   if (missing.length === crew.inspectors.length) return { crew: crew.name, findings: [], rejected: [], missing, returned: false }
+  // Nothing failed, so returned is true: each Reviewer gets edit_taken, and the findings call still runs.
+  if (!reports.some(report => report && report.findings.length)) {
+    log(`${prefix}${crew.name} reported nothing to verify.`)
+    return { crew: crew.name, findings: [], rejected: [], missing, returned: true }
+  }
   let verification = null
   try {
     verification = await runAs('chief-inspector', verifyPrompt(crew, reports, part),
@@ -729,7 +744,8 @@ async function verifyCrew(crew, reports, { part, prefix, chiefReports }) {
 // Review mode verifies each crew in place of the judging call, and returns before the credit for a removed edit.
 async function inspectShift(part, number) {
   const prefix = args.parts ? `Part ${number}: ` : ''
-  const shiftCrews = number === 1 ? [...crews, ...surveyCrews, ...stackCrews] : crews
+  const partCrews = crews.filter(crew => crew.key === 'line' || shiftSpecialties.includes(crew.key) || (part.specialties || []).includes(crew.key))
+  const shiftCrews = number === 1 ? [...partCrews, ...surveyCrews, ...stackCrews] : partCrews
   const clerk = number === 1 ? recordClerk : null
   const inspectorReports = {}
   const inspectorFacts = {}

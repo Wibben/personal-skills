@@ -2,13 +2,14 @@
 // Self-test of skills/qc/workflow.js: the review calls and merges of a QC shift, the prompts, the worker reports, and the model of each crew.
 // It runs the workflow with stub agents, and uses only the modules of node.
 // Usage: node qc_workflow_selftest.js
+// Set QC_WORKFLOW to the path of another copy of workflow.js to test that copy.
 
 'use strict'
 
 const fs = require('fs')
 const path = require('path')
 
-const WORKFLOW = path.join(__dirname, '..', 'skills', 'qc', 'workflow.js')
+const WORKFLOW = process.env.QC_WORKFLOW || path.join(__dirname, '..', 'skills', 'qc', 'workflow.js')
 // A wrong build can wait forever, so each case has a time limit.
 const CASE_TIMEOUT_MS = 10000
 const MERGE_LABEL = 'Chief Inspector: merge'
@@ -1232,6 +1233,355 @@ async function reviewStack(check) {
   }
 }
 
+// The reply of a stub Inspector that proposes no edit and no note.
+function emptyInspection(call, keys) {
+  return { ...stubReply(call, keys), edits: [], out_of_scope: [], missing_work: [], design_findings: [], scope_stale: [] }
+}
+
+// The Inspector reply of the cases with no judging call: an empty reply, with notes for the Inspectors that notes(label) names.
+function inspections(notes) {
+  return (call, keys) => keys.includes('edits') ? { ...emptyInspection(call, keys), ...(notes(call.label) || {}) } : null
+}
+
+const LABELLERS = ['Labellers 1', 'Labellers 2']
+const LABELLERS_JUDGE = 'Chief Inspector: Labellers'
+// The Chief Inspector label of each crew except the Labellers, sorted.
+const OTHER_CREW_CALLS = Object.keys(CREW_LABELS).filter(crew => crew !== 'Labellers').map(crew => `Chief Inspector: ${crew}`).sort()
+
+// Check that each Inspector of own has edit_taken of [0, 0].
+function checkNoneTaken(check, name, run, own) {
+  const entries = inspectorEntries(run)
+  for (const label of own) {
+    const entry = entries.find(item => item.label === label)
+    const got = entry && entry.metrics && entry.metrics.edit_taken
+    check(show(got) === show([0, 0]), `${name}: "${label}" has edit_taken ${show(got)}, not [0, 0]`)
+  }
+}
+
+function logCount(run, line) {
+  return run.logs.filter(entry => entry === line).length
+}
+
+// No Inspector proposes an edit or a note: no crew gets a judging call, and no merge starts.
+async function nothingToJudge(check) {
+  const first = await runWorkflow(oneDiff({ workers: workers(9) }), { reply: inspections(() => null) })
+  if (ran(check, first)) {
+    const judges = first.calls.filter(isJudge)
+    check(judges.length === 0, `run 1: no Inspector proposed anything, and judging calls ran: ${show(labels(judges))}`)
+    const merges = first.calls.filter(isMerge)
+    check(merges.length === 0, `run 1: no Inspector proposed anything, and a merge ran: ${show(labels(merges))}`)
+    checkNoneTaken(check, 'run 1', first, Object.values(CREW_LABELS).flat())
+    const result = first.result || {}
+    check(show(result.missing_inspectors) === show([]), `run 1: missing_inspectors is ${show(result.missing_inspectors)}, not empty`)
+    check(show(result.applied) === show([]), `run 1: the result holds applied ${show(result.applied)}, not an empty list`)
+    const chiefs = (result.worker_reports || []).filter(entry => entry.role === 'chief-inspector')
+    check(chiefs.length === 0, `run 1: no Chief Inspector call ran, and worker_reports has ${chiefs.length} entries with the role chief-inspector`)
+    check((result.workers_not_run || []).includes(workers(9)['chief-inspector'][0]),
+      `run 1: workers_not_run is ${show(result.workers_not_run)}, and does not list the Chief Inspector`)
+    for (const crew of Object.keys(CREW_LABELS)) {
+      const line = `${crew} proposed nothing to judge.`
+      check(logCount(first, line) === 1, `run 1: the log line "${line}" occurs ${logCount(first, line)} times, not once: ${show(first.logs)}`)
+    }
+  }
+
+  const second = await runWorkflow(twoParts({ workers: workers(9) }), { reply: inspections(() => null) })
+  if (ran(check, second)) {
+    const busy = second.calls.filter(call => isJudge(call) || isMerge(call))
+    check(busy.length === 0, `run 2: no Inspector of either part proposed anything, and judging or merge calls ran: ${show(labels(busy))}`)
+    for (const line of ['Part 1: Line Inspectors proposed nothing to judge.', 'Part 2: Labellers proposed nothing to judge.']) {
+      check(logCount(second, line) === 1, `run 2: the log line "${line}" occurs ${logCount(second, line)} times, not once: ${show(second.logs)}`)
+    }
+  }
+}
+
+// The two notes that both Labellers return, each Labeller in its own objects.
+const OUT_NOTE = { file: 'b.py', line: 3, note: 'A problem in code that the diff did not touch.' }
+const STALE_NOTE = { file: 'scope.md', line: 1, note: 'A claim of the scope that the diff does not support.' }
+
+function labellerNotes(label) {
+  return LABELLERS.includes(label) ? { out_of_scope: [{ ...OUT_NOTE }], scope_stale: [{ ...STALE_NOTE }] } : null
+}
+
+// Check that the list holds note exactly once, with the crew Labellers, and nothing else.
+function checkOneNote(check, name, key, list, note) {
+  const ok = Array.isArray(list) && list.length === 1 && list[0].crew === 'Labellers'
+    && list[0].file === note.file && list[0].line === note.line && list[0].note === note.note
+  check(ok, `${name}: the result holds ${key} ${show(list)}, not the one note of the Labellers with the crew name`)
+}
+
+// Both Labellers return the same out_of_scope and scope_stale notes, and nothing else. The other crews propose their default edit.
+async function notesWithoutCall(check) {
+  const isLabellerCall = call => LABELLERS.includes(call.label)
+  const reply = (call, keys) => isLabellerCall(call) ? inspections(labellerNotes)(call, keys) : null
+  const first = await runWorkflow(oneDiff({ workers: workers(9) }), { reply })
+  if (ran(check, first)) {
+    check(count(first.calls, LABELLERS_JUDGE) === 0, `run 1: the Labellers proposed only notes, and "${LABELLERS_JUDGE}" ran ${count(first.calls, LABELLERS_JUDGE)} times`)
+    const judges = labels(first.calls.filter(isJudge)).sort()
+    check(show(judges) === show(OTHER_CREW_CALLS), `run 1: the judging calls are ${show(judges)}, not ${show(OTHER_CREW_CALLS)}`)
+    const result = first.result || {}
+    checkOneNote(check, 'run 1', 'out_of_scope', result.out_of_scope, OUT_NOTE)
+    checkOneNote(check, 'run 1', 'scope_stale', result.scope_stale, STALE_NOTE)
+    checkNoneTaken(check, 'run 1', first, LABELLERS)
+    const line = 'Labellers proposed nothing to judge.'
+    check(logCount(first, line) === 1, `run 1: the log line "${line}" occurs ${logCount(first, line)} times, not once: ${show(first.logs)}`)
+  }
+
+  // A failed Green judges no crew, so the notes of the Labellers do not reach the result either.
+  const failing = (call, keys) => keys.includes('passed') ? { ...stubReply(call, keys), passed: false, output: 'FAIL x' } : reply(call, keys)
+  const second = await runWorkflow(oneDiff({ workers: workers(9), green: GREEN_COMMAND }),
+    { turns: call => isGreen(call) ? GREEN_TURNS : 1, reply: failing })
+  if (ran(check, second)) {
+    const judges = second.calls.filter(isJudge)
+    check(judges.length === 0, `run 2: Green failed, and judging calls ran: ${show(labels(judges))}`)
+    const result = second.result || {}
+    check(show(result.out_of_scope) === show([]) && show(result.scope_stale) === show([]),
+      `run 2: Green failed, and the result holds out_of_scope ${show(result.out_of_scope)} and scope_stale ${show(result.scope_stale)}, not empty lists`)
+  }
+}
+
+// Labellers 1 proposes only one kind of note, and each other Inspector proposes nothing: only the Labellers get a judging call.
+async function onlyCrewJudged(check, notes, text) {
+  const run = await runWorkflow(oneDiff({ workers: workers(9) }), { reply: inspections(label => label === 'Labellers 1' ? notes : null) })
+  if (!ran(check, run)) return
+  const judges = run.calls.filter(isJudge)
+  check(show(labels(judges)) === show([LABELLERS_JUDGE]),
+    `the judging calls are ${show(labels(judges))}, not only "${LABELLERS_JUDGE}", the one crew with a note to judge`)
+  const judge = judges.find(call => call.label === LABELLERS_JUDGE)
+  if (judge) check(judge.prompt.includes(text), `the prompt of "${LABELLERS_JUDGE}" does not hold the note "${text}"`)
+}
+
+const MISSING_NOTE = { file: 'a.py', line: 2, note: 'The scope asks for a check that the change does not add.' }
+const DESIGN_NOTE = {
+  files: ['a.py (120 lines)'], kind: 'duplicate', evidence: 'a.py:10 parses the header a second time.',
+  existing: 'b.py:4', direction: 'Call the parser of b.py.', severity: 'medium',
+}
+
+async function missingWorkJudged(check) {
+  await onlyCrewJudged(check, { missing_work: [{ ...MISSING_NOTE }] }, MISSING_NOTE.note)
+}
+
+async function designFindingJudged(check) {
+  await onlyCrewJudged(check, { design_findings: [{ ...DESIGN_NOTE }] }, DESIGN_NOTE.direction)
+}
+
+// The reply of a stub Reviewer that reports no finding.
+function noFindings(call, keys) {
+  return keys.includes('change_verdict') ? { ...stubReply(call, keys), findings: [] } : null
+}
+
+// A review shift: both Labellers report no finding, so their crew gets no verifying call.
+// Wiring Inspectors 2 reports no finding too, and its crew still gets its call for the finding of Wiring Inspectors 1.
+async function reviewCrewNoFinding(check) {
+  const silent = [...LABELLERS, 'Wiring Inspectors 2']
+  const run = await runWorkflow(review(), { reply: (call, keys) => silent.includes(call.label) ? noFindings(call, keys) : null })
+  if (!ran(check, run)) return
+  check(count(run.calls, LABELLERS_JUDGE) === 0,
+    `the Labellers reported no finding, and "${LABELLERS_JUDGE}" ran ${count(run.calls, LABELLERS_JUDGE)} times`)
+  const verifying = labels(run.calls.filter(isVerify)).sort()
+  check(show(verifying) === show(OTHER_CREW_CALLS), `the verifying calls are ${show(verifying)}, not ${show(OTHER_CREW_CALLS)}`)
+  const findings = run.calls.filter(isFindings)
+  check(findings.length === 1, `the findings call ran ${findings.length} times, not once`)
+  checkNoneTaken(check, 'the review', run, LABELLERS)
+  const result = run.result || {}
+  check(show(result.missing_inspectors) === show([]), `missing_inspectors is ${show(result.missing_inspectors)}, not empty`)
+  const line = 'Labellers reported nothing to verify.'
+  check(logCount(run, line) === 1, `the log line "${line}" occurs ${logCount(run, line)} times, not once: ${show(run.logs)}`)
+}
+
+// A review shift where no Reviewer reports a finding: no verifying call, and the findings call still runs once.
+async function reviewNoFinding(check) {
+  const run = await runWorkflow(review(), { reply: noFindings })
+  if (!ran(check, run)) return
+  const verifying = run.calls.filter(isVerify)
+  check(verifying.length === 0, `no Reviewer reported a finding, and verifying calls ran: ${show(labels(verifying))}`)
+  const findings = run.calls.filter(isFindings)
+  check(findings.length === 1, `the findings call ran ${findings.length} times, not once`)
+  if (findings.length) {
+    const kept = titled(findings[0].prompt)
+    check(show(kept) === show([]), `the prompt of the findings call holds the kept findings ${show(kept)}, not an empty list`)
+  }
+  const result = run.result || {}
+  check(result.rejected === 0, `the result has rejected ${show(result.rejected)}, not 0`)
+  checkNoneTaken(check, 'the review', run, Object.values(CREW_LABELS).flat())
+  const chiefs = (result.worker_reports || []).filter(entry => entry.role === 'chief-inspector')
+  check(chiefs.length === 1, `${chiefs.length} entries with the role chief-inspector, not 1 from the findings call`)
+  check(show(result.workers_not_run) === show([]), `workers_not_run is ${show(result.workers_not_run)}, not empty`)
+}
+
+// The crew that the key validation adds, and its judging or verifying call in part 2.
+const TEST_ENGINEERS = 'Test Engineers'
+const PART_TWO_JUDGE = `Part 2: Chief Inspector: ${TEST_ENGINEERS}`
+
+// Two parts. Entry i of own is the specialties of part i + 1, or null for a part with none.
+function partCrews(extra, own = [null, ['validation']]) {
+  const entries = [part(1, 201, 1), part(2, 200, 1)].map((entry, index) => own[index] ? { ...entry, specialties: own[index] } : entry)
+  return { ...BASE, parts: entries, ...extra }
+}
+
+function partCalls(run, number) {
+  return run.calls.filter(call => call.label.startsWith(`Part ${number}: `))
+}
+
+// The personnel file that the prompt of a call names.
+function workerOf(call) {
+  return (call.prompt.match(/Your personnel file is (\S+)\. Read it first/) || [])[1]
+}
+
+// Check that part number starts want Inspector calls of the agent type, each with its own worker of the shift.
+function checkPartCalls(check, name, run, number, want, agentType, staff) {
+  const own = partCalls(run, number).filter(call => call.agentType === agentType)
+  check(own.length === want, `${name}: part ${number} starts ${own.length} Inspector calls, not ${want}: ${show(labels(own))}`)
+  const named = new Set(own.map(workerOf))
+  check(named.size === own.length && [...named].every(worker => staff.includes(worker)),
+    `${name}: the Inspector calls of part ${number} name the workers ${show([...named])}, not ${own.length} different workers of the shift`)
+}
+
+// Check that no label of part number starts with a crew of crews.
+function checkNoCrew(check, name, run, number, crews) {
+  const found = labels(partCalls(run, number)).filter(label => crews.some(crew =>
+    label.startsWith(`Part ${number}: ${crew}`) || label === `Part ${number}: Chief Inspector: ${crew}`))
+  check(found.length === 0, `${name}: part ${number} runs calls of ${show(crews)}, a crew of another part: ${show(found)}`)
+}
+
+// Check that each label of the run occurs once, so no crew runs twice in one part.
+function checkNoRepeat(check, name, run) {
+  const repeated = labels(run.calls).filter((label, index, all) => all.indexOf(label) !== index)
+  check(repeated.length === 0, `${name}: these labels run more than once: ${show(repeated)}`)
+}
+
+// A crew that the specialties of a part add works only in that part. The shift staffs each crew once.
+async function partCrewsShift(check) {
+  const first = await runWorkflow(partCrews({ workers: workers(11) }))
+  if (ran(check, first)) {
+    checkPartCalls(check, 'run 1', first, 1, 9, 'binc:inspector', workers(11).inspector)
+    checkPartCalls(check, 'run 1', first, 2, 11, 'binc:inspector', workers(11).inspector)
+    checkNoCrew(check, 'run 1', first, 1, [TEST_ENGINEERS])
+    check(count(first.calls, PART_TWO_JUDGE) === 1, `run 1: the label "${PART_TWO_JUDGE}" ran ${count(first.calls, PART_TWO_JUDGE)} times, not once`)
+    const engineers = first.calls.filter(call => /^Part 2: Test Engineers \d$/.test(call.label))
+    check(engineers.length === 2 && engineers.every(call => call.prompt.includes(part(2).diffFile)),
+      `run 1: the Test Engineers calls of part 2 are ${show(labels(engineers))}, not 2 calls on the diff ${part(2).diffFile}`)
+    const result = first.result || {}
+    const entries = (result.worker_reports || []).filter(entry => entry.label.startsWith(TEST_ENGINEERS))
+    check(entries.length === 2 && entries.every(entry => entry.part === 2),
+      `run 1: the entries of the Test Engineers are ${show(entries.map(entry => [entry.label, entry.part]))}, not 2 entries of part 2`)
+    check(show(result.workers_not_run) === show([]), `run 1: workers_not_run is ${show(result.workers_not_run)}, not empty`)
+  }
+
+  // Each part adds its own crew: Test Engineers in part 1, Gate Guards in part 2.
+  const second = await runWorkflow(partCrews({ workers: workers(13) }, [['validation'], ['security']]))
+  if (ran(check, second)) {
+    for (const number of [1, 2]) checkPartCalls(check, 'run 2', second, number, 11, 'binc:inspector', workers(13).inspector)
+    checkNoCrew(check, 'run 2', second, 1, ['Gate Guards'])
+    checkNoCrew(check, 'run 2', second, 2, [TEST_ENGINEERS])
+    check(show((second.result || {}).workers_not_run) === show([]), `run 2: workers_not_run is ${show((second.result || {}).workers_not_run)}, not empty`)
+  }
+
+  // A key of a part that args.specialties or the defaults already hold adds no crew and no worker.
+  const third = await runWorkflow(partCrews({ specialties: ['validation'], workers: workers(11) }, [['validation'], ['docs']]))
+  if (ran(check, third)) {
+    for (const number of [1, 2]) checkPartCalls(check, 'run 3', third, number, 11, 'binc:inspector', workers(11).inspector)
+    checkNoRepeat(check, 'run 3', third)
+  }
+
+  // Plan mode runs no specialty crew, also with the specialties of a part.
+  const fourth = await runWorkflow(partCrews({ mode: 'plan', workers: workers(3) }))
+  if (ran(check, fourth)) {
+    const crews = labels(fourth.calls).filter(label => label.includes(TEST_ENGINEERS))
+    check(crews.length === 0, `run 4: a specialty crew of a part ran in plan mode: ${show(crews)}`)
+  }
+
+  // Two parts that name the same key staff one crew, and the crew works in each part.
+  const fifth = await runWorkflow(partCrews({ workers: workers(11) }, [['validation'], ['validation']]))
+  if (ran(check, fifth)) {
+    for (const number of [1, 2]) {
+      checkPartCalls(check, 'run 5', fifth, number, 11, 'binc:inspector', workers(11).inspector)
+      const judge = `Part ${number}: Chief Inspector: ${TEST_ENGINEERS}`
+      check(count(fifth.calls, judge) === 1, `run 5: the label "${judge}" ran ${count(fifth.calls, judge)} times, not once`)
+    }
+    checkNoRepeat(check, 'run 5', fifth)
+    check(show((fifth.result || {}).workers_not_run) === show([]), `run 5: workers_not_run is ${show((fifth.result || {}).workers_not_run)}, not empty`)
+  }
+}
+
+// Check that the run throws a message with each text of texts, before any agent call.
+function checkThrows(check, name, run, texts) {
+  if (!run.error) {
+    check(false, `${name}: the workflow does not throw`)
+    return
+  }
+  for (const text of texts) check(run.error.message.includes(text), `${name}: the message does not hold "${text}": ${run.error.message}`)
+  check(run.calls.length === 0, `${name}: ${run.calls.length} agent calls ran before the throw`)
+}
+
+async function partCrewUnknown(check) {
+  checkThrows(check, 'a part with the key validaton', await runWorkflow(partCrews({ workers: workers(11) }, [null, ['validaton']])),
+    ['Unknown specialties', 'validaton'])
+}
+
+// The limit applies to the union of the defaults, args.specialties, and the specialties of each part.
+async function partCrewLimit(check) {
+  const limit = 'At most 6 specialties, got 7.'
+  checkThrows(check, 'run 1, part 2 adds a seventh key',
+    await runWorkflow(partCrews({ specialties: ['logic', 'errors', 'security'], workers: workers(17) })), [limit])
+  checkThrows(check, 'run 2, each part adds one key',
+    await runWorkflow(partCrews({ specialties: ['logic', 'errors'], workers: workers(17) }, [['validation'], ['security']])), [limit])
+  const third = await runWorkflow(partCrews({ specialties: ['logic', 'errors'], workers: workers(15) }))
+  if (ran(check, third)) {
+    checkPartCalls(check, 'run 3', third, 1, 13, 'binc:inspector', workers(15).inspector)
+    checkPartCalls(check, 'run 3', third, 2, 15, 'binc:inspector', workers(15).inspector)
+  }
+}
+
+// The shift of part-crews needs 11 Inspectors. 9 leaves out the crew of part 2, and 13 counts it twice.
+async function partCrewWorkers(check) {
+  for (const staffed of [9, 13]) {
+    checkThrows(check, `${staffed} workers`, await runWorkflow(partCrews({ workers: workers(staffed) })),
+      [`args.workers.inspector must list 11 workers for this shift, got ${staffed}`])
+  }
+}
+
+// A review shift gives each part its own crews too, also for a stack of branches.
+async function partCrewsReview(check) {
+  const first = await runWorkflow(partCrews({ mode: 'review', workers: workers(11) }))
+  if (ran(check, first)) {
+    checkPartCalls(check, 'run 1', first, 1, 9, REVIEWER, workers(11).inspector)
+    checkPartCalls(check, 'run 1', first, 2, 11, REVIEWER, workers(11).inspector)
+    checkNoCrew(check, 'run 1', first, 1, [TEST_ENGINEERS])
+    check(count(first.calls, PART_TWO_JUDGE) === 1, `run 1: the label "${PART_TWO_JUDGE}" ran ${count(first.calls, PART_TWO_JUDGE)} times, not once`)
+    const findings = first.calls.filter(isFindings)
+    if (findings.length === 1) {
+      const titles = titled(findings[0].prompt).map(item => item.title)
+      check(titles.includes(findingOf(PART_TWO_JUDGE).title), `run 1: the findings call does not get the kept finding of "${PART_TWO_JUDGE}": ${show(titles)}`)
+    } else {
+      check(false, `run 1: the findings call ran ${findings.length} times, not once`)
+    }
+    const result = first.result || {}
+    const entries = inspectorEntries(first).filter(entry => entry.label.startsWith(TEST_ENGINEERS))
+      .map(entry => [entry.label, entry.part, (entry.metrics || {}).edit_taken])
+    const want = [[`${TEST_ENGINEERS} 1`, 2, [1, 1]], [`${TEST_ENGINEERS} 2`, 2, [0, 1]]]
+    check(show(entries) === show(want), `run 1: the entries of the Test Engineers are ${show(entries)}, not ${show(want)}`)
+    check(show(result.workers_not_run) === show([]), `run 1: workers_not_run is ${show(result.workers_not_run)}, not empty`)
+  }
+
+  // A part of a stack holds specialties next to branch, repo, and base. The Stack Reviewer stays in part 1.
+  const args = stack(12, ['feat-a', 'feat-b'])
+  args.parts[1] = { ...args.parts[1], specialties: ['validation'] }
+  const second = await runWorkflow(args)
+  if (ran(check, second)) {
+    checkPartCalls(check, 'run 2', second, 1, 10, REVIEWER, workers(12).inspector)
+    checkPartCalls(check, 'run 2', second, 2, 11, REVIEWER, workers(12).inspector)
+    checkNoCrew(check, 'run 2', second, 1, [TEST_ENGINEERS])
+    check(count(second.calls, 'Part 1: Stack Reviewer') === 1, `run 2: the label "Part 1: Stack Reviewer" ran ${count(second.calls, 'Part 1: Stack Reviewer')} times, not once`)
+    check(count(second.calls, PART_TWO_JUDGE) === 1, `run 2: the label "${PART_TWO_JUDGE}" ran ${count(second.calls, PART_TWO_JUDGE)} times, not once`)
+    const engineer = second.calls.find(call => call.label === `Part 2: ${TEST_ENGINEERS} 1`)
+    if (!engineer) {
+      check(false, `run 2: no call has the label "Part 2: ${TEST_ENGINEERS} 1": ${show(labels(second.calls))}`)
+    } else {
+      for (const text of ['/t/b', 'b1', 'feat-b']) check(engineer.prompt.includes(text), `run 2: the prompt of "${engineer.label}" does not hold "${text}"`)
+    }
+  }
+}
+
 const CASES = [
   ['guards', guards],
   ['dedupe', dedupe],
@@ -1252,6 +1602,17 @@ const CASES = [
   ['green-gate', greenGate],
   ['review-mode', reviewMode],
   ['review-stack', reviewStack],
+  ['nothing-to-judge', nothingToJudge],
+  ['notes-without-call', notesWithoutCall],
+  ['missing-work-judged', missingWorkJudged],
+  ['design-finding-judged', designFindingJudged],
+  ['review-crew-no-finding', reviewCrewNoFinding],
+  ['review-no-finding', reviewNoFinding],
+  ['part-crews', partCrewsShift],
+  ['part-crew-unknown', partCrewUnknown],
+  ['part-crew-limit', partCrewLimit],
+  ['part-crew-workers', partCrewWorkers],
+  ['part-crews-review', partCrewsReview],
 ]
 
 function withTimeout(promise) {

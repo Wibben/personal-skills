@@ -95,5 +95,9 @@
     "hr": "HR",
     "finance": "Finance",
     "consulting": "Consulting"
+  },
+  "units": {
+    "tiger-team": "Tiger Team",
+    "shift": "Shift"
   }
 }

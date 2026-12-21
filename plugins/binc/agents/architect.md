@@ -41,6 +41,11 @@ plugin, for each step that names the Architect:
 - Leave out the **QC.** line of a stage that adds no code. The size rule
   of `qc/SKILL.md` then picks a light shift. Write a **QC.** line only to
   add a specialty.
+- Each stage has a `**Depends on:**` line. Independent stages are in tiger
+  teams, and each tiger team ends at a sync stage.
+- A plan with tiger teams has the execution tree of `plan_tool.py tree` in
+  its "Staging" section. The tree shows each tiger team, each split, and
+  each sync, in at most 80 columns.
 
 ## Your KPI
 

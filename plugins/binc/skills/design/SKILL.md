@@ -88,10 +88,11 @@ Read the template and the conventions again after a compaction.
    `finance.json`.
 3. **Scout.** The Architect reads the core sources in full. These are the
    files that the goal and the tickets name, and the code, configs, and
-   scripts that they use. It does not guess a name. It drafts a stage outline. Some
-   stages need answers that it has not read yet. For each such question, it
-   writes a research topic: the question, the stage it serves, and the
-   files to start from. A question about a subject that has a Consultant
+   scripts that they use. It does not guess a name. It drafts a stage outline.
+   For each stage, the outline gives the stages that it depends on and the
+   files that it changes. Some stages need answers that it has not read
+   yet. For each such question, it writes a research topic: the question,
+   the stage it serves, and the files to start from. A question about a subject that has a Consultant
    names that `subject` too. It returns the topics, also when the brief
    defers research. The Chief Engineer decides when to run them. A check
    of many rules or sources against their targets is a topic, not the
@@ -112,6 +113,19 @@ Read the template and the conventions again after a compaction.
    lists the files it read in Files to reference. It marks each default
    choice, and it puts literal text of more than about 40 lines in a side
    file, as the `staged-plan` conventions describe.
+   - The Architect writes the `**Depends on:**` line of each stage. A tiger
+     team stage does not list an earlier stage of its own tiger team.
+   - Two sets of stages can be tiger teams when they do not depend on each
+     other and change no common file. The Architect makes groups of 2
+     tiger teams, and adds the sync stage. A change that two tiger teams
+     need in one file goes to a main-line stage.
+   - When the plan has a tiger team, the Architect writes the line
+     `**Execution tree:**` and an empty `text` fence in "Staging", before
+     the first stage. Then it runs
+     `python3 <skillDir>/scripts/plan_tool.py tree <plan file>`, which
+     draws the execution tree, and `plan_tool.py check`. `<skillDir>` is
+     the `staged-plan` skill's folder. The Architect does not draw the
+     tree by hand.
 6. **Answer.** The Client answers the Questions in the file, one at a
    time, or in the chat for a pressing one. To change a default, the
    Client names its marker. The Architect folds each answer into the
@@ -123,7 +137,9 @@ Read the template and the conventions again after a compaction.
    stages themselves, not only the wording. After the Architect adds,
    moves, or deletes a stage or a step, it runs
    `python3 <skillDir>/scripts/plan_tool.py renumber <plan file>`.
-   `<skillDir>` is the `staged-plan` skill's folder.
+   `renumber` also draws the execution tree again. After a change to a
+   `**Tiger team:**` or a `**Sync:**` line, or to a stage heading, the
+   Architect runs `plan_tool.py tree`.
 8. **Design review**, once, before the first stage runs. First, the Chief
    Engineer runs `python3 <skillDir>/scripts/plan_tool.py check <plan file>`,
    and the Architect fixes each problem that it prints. The Chief Engineer

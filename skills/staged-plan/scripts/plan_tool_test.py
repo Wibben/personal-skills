@@ -768,10 +768,411 @@ def check_wrapped_code_case(folder: Path) -> None:
     assert code == 0, f"check exits {code}, wants 0"
 
 
+# Each stage of a tiger team plan: its number, its heading text, and its four lines. A missing key is a missing line.
+FOUR_LINES = (("depends", "Depends on"), ("team", "Tiger team"), ("touches", "Touches"), ("sync", "Sync"))
+TRIP = [
+    {"n": 1, "title": "T1: the server returns a role", "depends": "none", "team": "api", "touches": "`server/**`"},
+    {"n": 2, "title": "T2: the page hides the prices", "depends": "none", "team": "web",
+     "touches": "`web/**`, `docs/viewer.md`"},
+    {"n": 3, "title": "T1: the server checks the role", "depends": "none", "team": "api",
+     "touches": "`server/check.py`"},
+    {"n": 4, "title": "Sync: the tiger teams `api` and `web` merge", "depends": "Stages 1, 2, and 3",
+     "sync": "api, web"},
+    {"n": 5, "title": "T3: the docs show the viewer link", "depends": "Stage 4",
+     "touches": "`docs/viewer.md`, `server/**`"},
+]
+TRIP_TREE = [
+    "|\\",
+    "* |  1  api   T1: the server returns a role",
+    "| *  2  web   T2: the page hides the prices",
+    "* |  3  api   T1: the server checks the role",
+    "|/",
+    "*    4  sync  Sync: the tiger teams `api` and `web` merge",
+    "*    5        T3: the docs show the viewer link",
+]
+# Two groups after two main-line stages. The tiger team `feed` has the first column, because its first stage is first.
+TWO_GROUPS = [
+    {"n": 1, "title": "T1: the server stores the trips", "depends": "none"},
+    {"n": 2, "title": "T1: the server returns a role", "depends": "Stage 1"},
+    {"n": 3, "title": "T2: the server checks the role", "depends": "Stage 2", "team": "api",
+     "touches": "`server/**`"},
+    {"n": 4, "title": "T2: the page hides the prices", "depends": "Stage 2", "team": "web", "touches": "`web/**`"},
+    {"n": 5, "title": "Sync: the tiger teams `api` and `web` merge", "depends": "Stages 3 and 4", "sync": "api, web"},
+    {"n": 6, "title": "T2: the feed hides the prices", "depends": "Stage 4", "team": "feed",
+     "touches": "`web/**`, `feed/**`"},
+    {"n": 7, "title": "T3: the docs show the viewer link", "depends": "Stage 3", "team": "docs",
+     "touches": "`docs/**`, `server/**`"},
+    {"n": 8, "title": "T1: the feed shows the role", "depends": "none", "team": "feed", "touches": "`feed/role.js`"},
+    {"n": 9, "title": "T3: the docs show the price rules", "depends": "none", "team": "docs",
+     "touches": "`docs/rules.md`"},
+    {"n": 10, "title": "Sync: the tiger teams `docs` and `feed` merge", "depends": "Stages 6, 7, 8, and 9",
+     "sync": "docs, feed"},
+]
+TWO_GROUPS_TREE = [
+    "*     1        T1: the server stores the trips",
+    "*     2        T1: the server returns a role",
+    "|\\",
+    "* |   3  api   T2: the server checks the role",
+    "| *   4  web   T2: the page hides the prices",
+    "|/",
+    "*     5  sync  Sync: the tiger teams `api` and `web` merge",
+    "|\\",
+    "* |   6  feed  T2: the feed hides the prices",
+    "| *   7  docs  T3: the docs show the viewer link",
+    "* |   8  feed  T1: the feed shows the role",
+    "| *   9  docs  T3: the docs show the price rules",
+    "|/",
+    "*    10  sync  Sync: the tiger teams `docs` and `feed` merge",
+]
+TREE_FAULT = "the execution tree is not the tree of the stages. Run plan_tool.py tree"
+MAIN_LINE_PLAN = """
+    # T1: demo
+
+    ## Staging
+
+    **Execution tree:**
+
+    ```text
+    *  1  Stage 3 builds on it
+    ```
+
+    ### Stage 1 — T1: base
+
+    **Result:** the base works.
+
+    - **Depends on:** none
+
+    1. Add the base
+
+    **Green:** the base test passes.
+
+    ### Stage 3 — T1: reader
+
+    **Result:** the reader works.
+
+    - **Depends on:** Stage 1
+
+    1. Add the reader
+
+    **Green:** the reader test passes.
+
+    ## Verification
+
+    | Check | Pattern | Applies to |
+    |---|---|---|
+    | Each stage works | exit 0 | Stages 1 and 3 |
+    """
+
+
+def _teams_plan(stages: list[dict], tree: list[str] | None) -> str:
+    """The text of a plan with `stages`. Staging holds the execution tree `tree`, when it is not None."""
+    lines = ["# T2: trips", "", "## Staging", ""]
+    if tree is not None:
+        lines += ["**Execution tree:**", "", "```text", *tree, "```", ""]
+    for stage in stages:
+        lines += [f"### Stage {stage['n']} — {stage['title']}", "", "**Result:** the change works.", ""]
+        four = [f"- **{name}:** {stage[key]}" for key, name in FOUR_LINES if key in stage]
+        lines += four + [""] if four else []
+        # A sync stage builds nothing.
+        lines += [] if "sync" in stage else ["1. Build the change", ""]
+        lines += ["**Green:** the test passes.", ""]
+    lines += ["## Verification", "", "| Check | Pattern | Applies to |", "|---|---|---|",
+              f"| Each stage works | exit 0 | Stages {stages[0]['n']} to {stages[-1]['n']} |"]
+    return "\n".join(lines) + "\n"
+
+
+def _with(stages: list[dict], label: int, **changes: str | int | None) -> list[dict]:
+    """A copy of `stages` with the changes to the stage `label`. A change to None removes the line."""
+    out = []
+    for stage in stages:
+        stage = dict(stage)
+        if stage["n"] == label:
+            stage.update(changes)
+            stage = {key: value for key, value in stage.items() if value is not None}
+        out.append(stage)
+    return out
+
+
+def _put(folder: Path, text: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / PLAN).write_text(text, encoding="utf-8")
+    return folder / PLAN
+
+
+def _span(text: str, n: int) -> set[int]:
+    """The line numbers of the section of Stage `n`: from its heading to the line before the next heading."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f"### Stage {n} "))
+    end = next((i for i in range(start + 1, len(lines)) if re.match(r"#{1,3} ", lines[i])), len(lines))
+    return set(range(start + 1, end + 1))
+
+
+def _row_line(text: str, row: str) -> int:
+    return next(n for n, line in enumerate(text.splitlines(), start=1) if line.rstrip() == row)
+
+
+def _faults(folder: Path, text: str, wants: list[tuple[str, set[int] | None, int]]) -> list[tuple[int, str]]:
+    """Run check on `text`. Each want is (pattern, lines, most): each pattern matches 1 to `most` problems.
+
+    Each match is at one of `lines`, or at any line when `lines` is None. Each problem matches a want.
+    """
+    _put(folder, text)
+    code, out = _run(folder, "check", PLAN)
+    found = _problems(out)
+    for pattern, lines, most in wants:
+        hits = [(n, t) for n, t in found if re.fullmatch(pattern, t)]
+        shown = re.sub(r"\\(.)", r"\1", pattern)
+        assert hits, f"check prints no 'problem: <file>:<line>: {shown}' line: {out}"
+        assert len(hits) <= most, f"check prints {len(hits)} '{shown}' lines, wants at most {most}: {out}"
+        assert lines is None or all(n in lines for n, _ in hits), \
+            f"check prints '{shown}' at lines {[n for n, _ in hits]}, wants lines in {sorted(lines)}: {out}"
+    other = [(n, t) for n, t in found if not any(re.fullmatch(p, t) for p, _, _ in wants)]
+    assert not other, f"check prints problems that the plan does not have: {other}"
+    assert _last(out) == f"{len(found)} problems", f"check last line is {_last(out)!r}, wants '{len(found)} problems'"
+    assert code == 1, f"check exits {code} for a plan with faults, wants 1"
+    return found
+
+
+def _check_clean(folder: Path, behaviour: str) -> None:
+    code, out = _run(folder, "check", PLAN)
+    assert not _problems(out) and _last(out) == "0 problems", f"check on {behaviour}: {out}"
+    assert code == 0, f"check exits {code} on {behaviour}, wants 0"
+
+
+def _tree_dry_run(folder: Path, text: str, rows: list[str], behaviour: str) -> None:
+    path = _put(folder, text)
+    code, out, err = _run_all(folder, "tree", PLAN, "--dry-run")
+    assert code == 0, f"tree --dry-run exits {code} on {behaviour}, wants 0: {err.strip()!r}"
+    got = [line for line in out if line.strip()]
+    for number, (line, want) in enumerate(zip(got, rows), start=1):
+        assert line == want, f"tree --dry-run on {behaviour}: row {number} is {line!r}, wants {want!r}"
+    assert len(got) == len(rows), f"tree --dry-run on {behaviour} prints {len(got)} rows, wants {len(rows)}: {out}"
+    assert path.read_text(encoding="utf-8") == text, f"tree --dry-run changes the plan of {behaviour}"
+
+
+def team_good_case(folder: Path) -> None:
+    text = _teams_plan(TRIP, TRIP_TREE)
+    _tree_dry_run(folder, text, TRIP_TREE, "a plan with the tiger teams api and web and a sync stage")
+    _check_clean(folder, "a good plan with two tiger teams, a sync stage, and its tree finds a problem")
+    _put(folder, _teams_plan(TRIP, [row + "  " for row in TRIP_TREE]))
+    _check_clean(folder, "a good tree with spaces at the end of each row finds a problem")
+
+
+def tree_two_groups_case(folder: Path) -> None:
+    text = _teams_plan(TWO_GROUPS, TWO_GROUPS_TREE)
+    _tree_dry_run(folder, text, TWO_GROUPS_TREE, "a plan with 10 stages and two groups")
+    _check_clean(folder, "a good plan with two groups, which depend on and touch the same paths, finds a problem")
+
+
+def tree_write_case(folder: Path) -> None:
+    want = _teams_plan(TRIP, TRIP_TREE)
+    for name, stale in (("stale", TRIP_TREE[:3] + ["| *  9  web   T2: an old row"]), ("empty", [])):
+        _tree_dry_run(folder / name, _teams_plan(TRIP, stale), TRIP_TREE, f"a plan with a {name} tree")
+        path = folder / name / PLAN
+        code, _, err = _run_all(folder / name, "tree", PLAN)
+        assert code == 0, f"tree exits {code} on a plan with a {name} tree, wants 0: {err.strip()!r}"
+        _same(folder / name, PLAN, want, f"tree writes the tree of the stages in the {name} fence of Staging")
+        heads = path.read_text(encoding="utf-8").count("**Execution tree:**")
+        assert heads == 1, f"tree leaves {heads} 'Execution tree:' lines in the plan with a {name} tree, wants 1"
+
+
+def tree_refuses_case(folder: Path) -> None:
+    # Each plan, and the reason that tree gives when it refuses it.
+    plans = {
+        "a stage with no Depends on line": (_teams_plan(_with(TRIP, 3, depends=None), TRIP_TREE[:2]),
+                                            "the stage lines have 1 problems. Run plan_tool.py check. No file changed"),
+        "a plan with no Tiger team line": (_plan(MAIN_LINE_PLAN), "the plan has no Tiger team line. No file changed"),
+        "a plan with no Execution tree line": (_teams_plan(TRIP, None),
+                                               "Staging has no execution tree. No file changed"),
+    }
+    for number, (behaviour, (text, reason)) in enumerate(plans.items()):
+        path = _put(folder / str(number), text)
+        code, out, err = _run_all(folder / str(number), "tree", PLAN)
+        assert code == 1, f"tree exits {code} on {behaviour}, wants 1: {err.strip()!r}"
+        printed = [line.strip() for line in out + err.splitlines()]
+        assert any(line.startswith("plan_tool: ") for line in printed), \
+            f"tree prints no 'plan_tool: <text>' line on {behaviour}: {out} {err!r}"
+        assert f"plan_tool: {reason}" in printed, \
+            f"tree prints no 'plan_tool: {reason}' line on {behaviour}: {out} {err!r}"
+        assert path.read_text(encoding="utf-8") == text, f"tree changes the plan on {behaviour}"
+
+
+def tree_long_row_case(folder: Path) -> None:
+    long = "T2: the page hides the price, the fee, and the tax of each trip from each viewer and each guest"
+    exact = "T1: the server checks the role of each link before it gets an edit"
+    stages = _with(_with(TRIP, 2, title=long), 3, title=exact)
+    rows = list(TRIP_TREE)
+    rows[2] = ("| *  2  web   " + long)[:77] + "..."
+    rows[3] = "* |  3  api   " + exact
+    assert len(rows[3]) == 80, f"the row of Stage 3 has {len(rows[3])} characters, wants 80 with no cut"
+    _tree_dry_run(folder, _teams_plan(stages, rows), rows, "a plan with a row of 80 characters and a longer row")
+    _check_clean(folder, "a plan whose tree cuts a long row to 80 characters finds a problem")
+
+
+def _long_fence(text: str) -> str:
+    """`text` with a fence of 4 backticks around the execution tree. A row `INNER` becomes a line of 3 backticks."""
+    lines = ["`" + line if line in ("```text", "```") else line for line in text.split("\n")]
+    return "\n".join("```" if line == "INNER" else line for line in lines)
+
+
+def tree_long_fence_case(folder: Path) -> None:
+    # A line of 3 backticks does not close a fence of 4 backticks, so it is a row of the tree.
+    stale = _long_fence(_teams_plan(TRIP, TRIP_TREE[:3] + ["INNER", "| *  9  web   T2: an old row"]))
+    path = _put(folder / "write", stale)
+    code, _, err = _run_all(folder / "write", "tree", PLAN)
+    assert code == 0, f"tree exits {code} on a tree in a fence of 4 backticks, wants 0: {err.strip()!r}"
+    _same(folder / "write", PLAN, _long_fence(_teams_plan(TRIP, TRIP_TREE)),
+          "tree writes all the fence of 4 backticks, past a line of 3 backticks")
+    closes = path.read_text(encoding="utf-8").splitlines().count("````")
+    assert closes == 1, f"tree leaves {closes} '````' lines in the plan, wants 1"
+    _check_clean(folder / "write", "a plan after tree writes a fence of 4 backticks finds a problem")
+    text = _long_fence(_teams_plan(TRIP, TRIP_TREE + ["INNER"]))
+    _faults(folder / "check", text, [(re.escape(TREE_FAULT), {_row_line(text, "```")}, 1)])
+
+
+def renumber_tree_case(folder: Path) -> None:
+    link = "T3: the docs show the link of Stage 4"
+    gone = _with(_with(TRIP[1:], 4, depends="Stages 2 and 3"), 5, title=link)
+    stale = TRIP_TREE[:-1] + ["*    5        " + link]
+    _put(folder, _teams_plan(gone, stale))
+    code, out = _run(folder, "renumber", PLAN)
+    after = [dict(stage, n=stage["n"] - 1) for stage in gone]
+    after = _with(_with(after, 3, depends="Stages 1 and 2"), 4, depends="Stage 3",
+                  title="T3: the docs show the link of Stage 3")
+    tree = ["|\\", "* |  1  web   T2: the page hides the prices", "| *  2  api   T1: the server checks the role",
+            "|/", "*    3  sync  Sync: the tiger teams `api` and `web` merge",
+            "*    4        T3: the docs show the link of Stage 3"]
+    _same(folder, PLAN, _teams_plan(after, tree),
+          "renumber after Stage 1 of the api tiger team is gone draws the tree again with the new numbers")
+    assert not any(line.startswith("skipped: ") for line in out), f"renumber prints a 'skipped:' line for a row: {out}"
+    assert code == 0, f"renumber exits {code}, wants 0"
+    _check_clean(folder, "a plan after renumber draws its tree again finds a problem")
+    # A plan with no Tiger team line keeps its fence, and a plan with no Execution tree line gets no tree.
+    _put(folder / "main", _plan(MAIN_LINE_PLAN))
+    code, out = _run(folder / "main", "renumber", PLAN)
+    assert code == 0, f"renumber exits {code} on a plan with no Tiger team line, wants 0"
+    _same(folder / "main", PLAN, MAIN_LINE_PLAN.replace("### Stage 3", "### Stage 2").replace("1 and 3", "1 and 2"),
+          "renumber on a plan with no Tiger team line changes no text in the fence after 'Execution tree:'")
+    fenced = _line_of(MAIN_LINE_PLAN, "Stage 3 builds on it")
+    assert any(line.rstrip().endswith(f"{PLAN}:{fenced}") for line in out if line.startswith("skipped: ")), \
+        f"renumber on a plan with no Tiger team line prints no 'skipped: <file>:{fenced}' line: {out}"
+    _put(folder / "bare", _teams_plan(_with(TRIP, 5, n=7), None))
+    code, _ = _run(folder / "bare", "renumber", PLAN)
+    assert code == 0, f"renumber exits {code} on a plan with no Execution tree line, wants 0"
+    _same(folder / "bare", PLAN, _teams_plan(TRIP, None),
+          "renumber on a plan with no Execution tree line adds no tree")
+
+
+def depends_missing_case(folder: Path) -> None:
+    text = _teams_plan(_with(TRIP, 3, depends=None), TRIP_TREE)
+    _faults(folder, text, [(re.escape("Stage 3 has no Depends on line"), _span(text, 3), 1)])
+    # A plan with Tiger team lines and no Depends on line in any stage is not an older plan.
+    bare = [{key: value for key, value in stage.items() if key != "depends"} for stage in TRIP]
+    _faults(folder / "bare", _teams_plan(bare, TRIP_TREE), [(r"Stage \d has no Depends on line", None, 5)])
+
+
+def depends_later_case(folder: Path) -> None:
+    text = _teams_plan(_with(_with(TRIP, 1, depends="Stage 4"), 5, depends="Stages 4 and 5"), TRIP_TREE)
+    _faults(folder, text, [
+        (re.escape("Stage 1 depends on Stage 4, which is not an earlier stage"), _span(text, 1), 1),
+        (re.escape("Stage 5 depends on Stage 5, which is not an earlier stage"), _span(text, 5), 1),
+    ])
+
+
+def depends_same_time_case(folder: Path) -> None:
+    text = _teams_plan(_with(TRIP, 3, depends="Stage 2"), TRIP_TREE)
+    _faults(folder, text, [(re.escape("Stage 3 depends on Stage 2 of the tiger team web, which runs at the same time"),
+                            _span(text, 3), 1)])
+    own = _teams_plan(_with(TRIP, 3, depends="Stage 1"), TRIP_TREE)
+    _faults(folder / "own", own,
+            [(re.escape("Stage 3 depends on Stage 1 of its own tiger team api, which builds in number order"),
+              _span(own, 3), 1)])
+
+
+def touches_missing_case(folder: Path) -> None:
+    text = _teams_plan(_with(TRIP, 2, touches=None), TRIP_TREE)
+    _faults(folder, text, [(re.escape("Stage 2 is in a tiger team and has no Touches line"), _span(text, 2), 1)])
+
+
+def touches_overlap_case(folder: Path) -> None:
+    stages = _with(_with(TRIP, 2, touches="`web/**`, `docs/viewer.md`, `server/role.py`"), 3,
+                   touches="`server/check.py`, `docs/viewer.md`")
+    text = _teams_plan(stages, TRIP_TREE)
+    same = r"Stage ({a} and Stage {b}|{b} and Stage {a}) run at the same time, and both touch `?{path}`?"
+    _faults(folder, text, [
+        (same.format(a=1, b=2, path=r"server/(\*\*|role\.py)"), _span(text, 1) | _span(text, 2), 1),
+        (same.format(a=2, b=3, path=r"docs/viewer\.md"), _span(text, 2) | _span(text, 3), 1),
+    ])
+
+
+def main_line_open_case(folder: Path) -> None:
+    text = _teams_plan(_with(TRIP, 3, team=None, touches=None), TRIP_TREE)
+    _faults(folder, text, [(r"Stage 3 is on the main line while the tiger team (api|web) is open", _span(text, 3), 2)])
+
+
+def sync_missing_team_case(folder: Path) -> None:
+    text = _teams_plan(_with(_with(TRIP, 4, sync="api"), 5, sync="web"), TRIP_TREE)
+    _faults(folder, text, [(re.escape("Stage 4 does not sync the open tiger team web"), _span(text, 4), 1)])
+
+
+def sync_closed_team_case(folder: Path) -> None:
+    text = _teams_plan(_with(_with(TRIP, 4, sync="api, web, docs"), 5, sync="web"), TRIP_TREE)
+    _faults(folder, text, [
+        (re.escape("Stage 4 syncs the tiger team docs, which is not open"), _span(text, 4), 1),
+        (re.escape("Stage 5 syncs the tiger team web, which is not open"), _span(text, 5), 1),
+    ])
+
+
+def team_no_sync_case(folder: Path) -> None:
+    text = _teams_plan(TRIP[:3], TRIP_TREE[:4])
+    _faults(folder, text, [(re.escape(f"the tiger team {name} has no sync stage"), None, 1) for name in ("api", "web")])
+
+
+def group_three_case(folder: Path) -> None:
+    text = _teams_plan(_with(_with(TRIP, 3, team="docs", touches="`help/**`"), 4, sync="api, web, docs"), TRIP_TREE)
+    _faults(folder, text,
+            [(r"the group of the tiger team (api|web|docs) has 3 tiger teams\. A group has 2 tiger teams", None, 3)])
+
+
+def group_one_case(folder: Path) -> None:
+    stages = [TRIP[0], dict(TRIP[2], n=2),
+              {"n": 3, "title": "Sync: the tiger team `api` merges", "depends": "Stages 1 and 2", "sync": "api"}]
+    text = _teams_plan(stages, ["|\\", "* |  1  api   T1: the server returns a role"])
+    _faults(folder, text,
+            [(r"the group of the tiger team api has 1 tiger teams?\. A group has 2 tiger teams", None, 1)])
+
+
+def tree_missing_case(folder: Path) -> None:
+    _faults(folder, _teams_plan(TRIP, None), [(re.escape("Staging has no execution tree"), None, 1)])
+    _put(folder / "main", _plan(MAIN_LINE_PLAN).replace("**Execution tree:**", "The order:"))
+    _check_clean(folder / "main",
+                 "a plan with Depends on lines and no Tiger team line, and so no tree, finds a problem")
+
+
+def tree_wrong_team_case(folder: Path) -> None:
+    wrong = "| *  2  api   T2: the page hides the prices"
+    text = _teams_plan(TRIP, [wrong if row == TRIP_TREE[2] else row for row in TRIP_TREE])
+    _faults(folder, text, [(re.escape(TREE_FAULT), {_row_line(text, wrong)}, 1)])
+
+
+def tree_missing_row_case(folder: Path) -> None:
+    text = _teams_plan(TRIP, [row for row in TRIP_TREE if row != TRIP_TREE[3]])
+    first, close = _row_line(text, TRIP_TREE[0]), _row_line(text, "```")
+    found = _faults(folder, text, [(re.escape(TREE_FAULT), set(range(first, close + 1)), len(TRIP_TREE))])
+    lines = [n for n, _ in found]
+    assert min(lines) == _row_line(text, "|/"), \
+        f"check prints the first tree fault at line {min(lines)}, wants the line of the missing row: {found}"
+
+
 CASES = [
     stage_order_case, step_order_case, bold_label_case, bold_label_check_case, side_file_case, bare_number_case,
     question_case, fence_case, range_case, second_run_case, dry_run_case, duplicate_renumber_case,
     check_good_case, check_faults_case, check_targets_case, check_wrapped_code_case,
+    team_good_case, tree_two_groups_case, tree_write_case, tree_refuses_case, tree_long_row_case,
+    tree_long_fence_case, renumber_tree_case, depends_missing_case, depends_later_case, depends_same_time_case, touches_missing_case,
+    touches_overlap_case, main_line_open_case, sync_missing_team_case, sync_closed_team_case,
+    team_no_sync_case, group_three_case, group_one_case, tree_missing_case, tree_wrong_team_case,
+    tree_missing_row_case,
 ]
 
 

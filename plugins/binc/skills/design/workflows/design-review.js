@@ -17,7 +17,10 @@ const LENSES = [
 - stages in the wrong order: groundwork and refactors go before the features that need them
 - a step that cannot run before an earlier step in the same stage
 - an entry point or a caller of a changed function that no stage converts, or that a stage breaks until a later stage
-- a shared block or a base type that carries a field that most of its users do not have`,
+- a shared block or a base type that carries a field that most of its users do not have
+- a Depends on: line that leaves out a stage whose result the stage uses
+- two stages that run at the same time and change one file or one interface
+- a tiger team with no sync stage`,
   },
   {
     name: 'the Auditor',
@@ -74,7 +77,7 @@ const FINDING_ITEM = {
     quote: { type: 'string', description: 'The exact plan text that has the problem, if any' },
     problem: { type: 'string' },
     fix: { type: 'string', description: 'The change to the plan that fixes it' },
-    severity: { type: 'string', enum: ['blocking', 'should_fix', 'nit'] },
+    severity: { type: 'string', enum: ['blocking', 'should_fix'] },
   },
   required: ['section', 'problem', 'fix', 'severity'],
 }
@@ -161,7 +164,7 @@ ${CONTEXT}
 
 Your lens is ${lead.lens}
 
-Report only problems in your lens. Other Tech Leads cover the rest. For each problem, quote the plan text, say what is wrong, and give the fix. Severity: blocking (the Machinist cannot build the plan correctly), should_fix (the plan works but misleads or wastes work), or nit. Report nothing you cannot point at in the plan or the code.`
+Report only problems in your lens. Other Tech Leads cover the rest. For each problem, quote the plan text, say what is wrong, and give the fix. Severity: blocking (the Machinist cannot build the plan correctly), or should_fix (the plan works but misleads or wastes work). Do not report a nit: a problem that changes neither what the Machinist builds nor what a reader understands. Report nothing you cannot point at in the plan or the code.`
 }
 
 phase('Review')
@@ -182,8 +185,8 @@ ${CONTEXT}
 For each finding below:
 1. Check it against the plan text and the code. Keep it only if you can confirm it, and say what confirms it.
 2. Merge findings that describe the same problem, and list every Tech Lead who found it. In sources, give the id of each finding that you merged into it. Give each id in one kept finding at most.
-3. Correct the severity if it is wrong.
-Put every finding that you cannot confirm in rejected, with the reason. Order the kept findings: blocking first, then should_fix, then nit.
+3. Correct the severity if it is wrong. Put a finding that is only a nit in rejected, with the reason nit. A nit changes neither what the Machinist builds nor what a reader understands.
+Put every finding that you cannot confirm in rejected, with the reason. Order the kept findings: blocking first, then should_fix.
 
 The findings, as JSON:
 ${JSON.stringify(all, null, 1)}`

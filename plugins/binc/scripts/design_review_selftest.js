@@ -32,7 +32,7 @@ async function runWorkflow(reviews, principal) {
   const text = fs.readFileSync(WORKFLOW, 'utf8').replace('export const meta', 'const meta')
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
   const workflow = new AsyncFunction('args', 'agent', 'parallel', 'pipeline', 'phase', 'log', text)
-  const seen = { principalPrompt: null, principalCalls: 0 }
+  const seen = { principalPrompt: null, principalCalls: 0, schemas: [] }
   const args = {
     repo: '/repo',
     planFile: '/repo/demo_plan.md',
@@ -44,6 +44,7 @@ async function runWorkflow(reviews, principal) {
   }
   async function agent(prompt, options) {
     const label = options.label || ''
+    seen.schemas.push({ label, schema: options.schema })
     if (label.startsWith('Tech Lead: ')) {
       const value = reviews[label.slice('Tech Lead: '.length)]
       return value === undefined ? null : JSON.parse(JSON.stringify(value))
@@ -173,8 +174,52 @@ async function case4() {
   checkIds('case 4', seen, ['1.1', '3.1', '4.1'], ['7.7', '2.1'])
 }
 
+// The severity list in the schema of a call: the enum of findings[].severity, or undefined.
+function severities(schema) {
+  const severity = (((((schema || {}).properties || {}).findings || {}).items || {}).properties || {}).severity
+  return severity && severity.enum
+}
+
+// Assert that each call whose label passes the filter has the severity list blocking and should_fix only.
+function checkSeverities(name, seen, who, filter) {
+  const calls = seen.schemas.filter(call => filter(call.label))
+  check(name, calls.length > 0, `no call of ${who} ran`)
+  for (const call of calls) {
+    const given = severities(call.schema)
+    const sorted = Array.isArray(given) ? [...given].sort() : given
+    check(name, JSON.stringify(sorted) === JSON.stringify(['blocking', 'should_fix']),
+      `${call.label}: the severity list of its schema is ${JSON.stringify(given)}, the case expects ["blocking","should_fix"] with no nit`)
+  }
+}
+
+// Two lenses return a finding each, so the Principal runs. It keeps one and rejects the other as a nit.
+async function runNitReview() {
+  const reviews = {
+    'the Scheduler': review([finding('s1')]),
+    'the Auditor': review([finding('a1')]),
+    'the Pruner': review([]),
+    'the New Hire': review([]),
+  }
+  const principal = {
+    findings: [kept('G', ['1.1'], ['the Scheduler'])],
+    rejected: [{ problem: 'a1', found_by: 'the Auditor', why: 'nit' }],
+    report: { did: 'Confirmed one finding.', learned: '', blockers: '' },
+  }
+  return (await runWorkflow(reviews, principal)).seen
+}
+
+async function case5() {
+  // A Tech Lead cannot report a nit: the severity list of each Tech Lead schema is blocking and should_fix.
+  checkSeverities('case 5', await runNitReview(), 'a Tech Lead', label => label.startsWith('Tech Lead: '))
+}
+
+async function case6() {
+  // The Principal cannot keep a nit: the severity list of the Principal schema is blocking and should_fix.
+  checkSeverities('case 6', await runNitReview(), 'the Principal', label => label === 'The Principal')
+}
+
 async function main() {
-  for (const run of [case1, case2, case3, case4]) {
+  for (const run of [case1, case2, case3, case4, case5, case6]) {
     try {
       await run()
     } catch (error) {

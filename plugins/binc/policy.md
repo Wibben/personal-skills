@@ -121,6 +121,10 @@ binc removes what it makes. `binc qc cleanup` does that, as "Clean up" in
   folders of `/binc:qc`.** The one exception is the worktree that the
   Agent tool makes for a part of a split stage. The Chief Engineer
   records each one with `binc qc cleanup --made <path>`.
+- **For a tiger team, binc makes the branch `binc/<plan stem>/<team>`
+  and its worktree.** The worktree is in the shift folder of the branch,
+  so the rule for worktrees holds. The Chief Engineer records it with
+  `binc qc cleanup --made <path>`.
 
 ## Instances
 

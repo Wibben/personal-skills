@@ -261,7 +261,88 @@ def selftest() -> None:
             assert open_after == open_before, \
                 f"r2 of session s2 claimed a binding of the primary folder: open {open_before} became {open_after}"
 
-        for case in (one_run_case, read_paths_case, call_case, unbound_denial_case, instance_ledger_case):
+        tree_a, tree_b = base / "tree-a", base / "tree-b"
+        (tree_a / "src").mkdir(parents=True)
+        (tree_a / "src" / "a.py").write_text("x = 1\n")
+        git("init", "-q", cwd=tree_a)
+        git("add", "-A", cwd=tree_a)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x", cwd=tree_a)
+        git("worktree", "add", "-q", "--detach", str(tree_b), cwd=tree_a)
+
+        def binding_root_case() -> None:
+            # Stage 2: binding_root gives the tree of the binding, or else the worktree root of the cwd.
+            from hr_ledger import binding_root
+
+            bound = {"worker": "w.md", "agent_type": "binc:machinist", "paths": ["src/**"], "agent_id": "x"}
+            root = binding_root({**bound, "tree": str(tree_b)}, tree_a / "src")
+            assert root is not None and Path(root) == tree_b, \
+                f"binding_root of a binding with the tree {tree_b}, from the cwd {tree_a / 'src'}, gives {root}"
+            root = binding_root(bound, tree_a / "src")
+            assert root is not None and Path(root) == tree_a, \
+                f"binding_root of a binding with no tree, from the cwd {tree_a / 'src'}, gives {root}, not {tree_a}"
+
+        def tree_binding_case() -> None:
+            # Stage 2: the cwd of the agent is tree A, and its binding has the tree B. The record of a Bash
+            # command holds the changes in B, with outside from B. A change in A, also by another worker, is not in it.
+            own = state_dir(tree_a)
+            own_ledger = own / "ledger" / "s1.jsonl"
+            boss = hr.Hr(hr.HrParams(state=own, session="s1"))
+            worker = boss.hire("machinist")
+            boss.bind(str(worker), "binc:machinist", ["src/**"], tree=tree_b)
+            (tree_a / "src" / "dirty.py").write_text("x\n")
+
+            def send_in(cwd: Path, **event: object) -> dict:
+                HrLedger(HrLedgerParams(event={"session_id": "s1", "cwd": str(cwd), **event})).run()
+                return json.loads(own_ledger.read_text().splitlines()[-1])
+
+            agent = {"agent_id": "t1", "agent_type": "binc:machinist"}
+            send_in(tree_a, hook_event_name="SubagentStart", **agent)
+
+            def bash_in(cwd: Path, command: str, *changes: Path, other: dict | None = None) -> dict:
+                """Send the PreToolUse and the PostToolUse of a Bash command that writes each file of changes."""
+                event = {**(other or agent), "tool_name": "Bash", "tool_input": {"command": command}}
+                send_in(cwd, hook_event_name="PreToolUse", **event)
+                for path in changes:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("x\n")
+                return send_in(cwd, hook_event_name="PostToolUse", tool_response={}, **event)
+
+            inside, other_worker = tree_b / "src" / "b.py", tree_a / "src" / "other.py"
+            record = bash_in(tree_a, "touch src/b.py", inside, other_worker)
+            assert record.get("worker") == str(worker), f"the record of the Bash command has no worker: {record}"
+            assert record.get("paths") == [str(inside)], \
+                f"a Bash command of a worker bound to the tree B changed {inside}, and in the same time another " \
+                f"worker changed {other_worker} in A. The paths are not [{inside}]: {record}"
+            assert not record.get("outside"), \
+                f"a Bash change of {inside}, inside src/** of the tree B, has an entry in outside: {record}"
+            notes = tree_b / "notes.md"
+            record = bash_in(tree_a, "touch notes.md", notes)
+            assert record.get("paths") == [str(notes)] and record.get("outside") == [str(notes)], \
+                f"a Bash change of {notes}, outside src/** of the tree B, does not give paths and outside " \
+                f"[{notes}]: {record}"
+
+            edits = {tree_b / "src" / "e.py": None, tree_a / "src" / "e.py": [str(tree_a / "src" / "e.py")]}
+            for path, outside in edits.items():
+                record = send_in(tree_a, hook_event_name="PostToolUse", tool_name="Edit", tool_response={},
+                                 tool_input={"file_path": str(path)}, **agent)
+                assert record.get("paths") == [str(path)] and (record.get("outside") or None) == outside, \
+                    f"an Edit of {path} by a worker bound to src/** of the tree B does not give outside {outside}: " \
+                    f"{record}"
+
+            # A binding with no tree uses the worktree root of the cwd, also from a subfolder.
+            plain = boss.hire("machinist")
+            boss.bind(str(plain), "binc:machinist", ["src/**"])
+            second = {"agent_id": "t2", "agent_type": "binc:machinist"}
+            send_in(tree_a / "src", hook_event_name="SubagentStart", **second)
+            changed = tree_a / "src" / "c.py"
+            record = bash_in(tree_a / "src", "touch c.py", changed, other=second)
+            assert record.get("worker") == str(plain) and record.get("paths") == [str(changed)] \
+                and not record.get("outside"), \
+                f"a Bash change of {changed} by a worker bound to src/** with no tree, from the cwd " \
+                f"{tree_a / 'src'}, does not give paths [{changed}] and no outside: {record}"
+
+        for case in (one_run_case, read_paths_case, call_case, unbound_denial_case, instance_ledger_case,
+                     binding_root_case, tree_binding_case):
             run_case(case)
     if failed:
         sys.exit(f"hr_ledger: selftest failed: {', '.join(failed)}")

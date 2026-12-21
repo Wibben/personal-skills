@@ -88,11 +88,31 @@ When the kind of brief is not clear, ask the Client one question.
 When the Client adds a work item to a plan in Design, follow
 "A plan that grows" in `/binc:design`.
 
-You decide whether a change needs the design crew. A change to one or two
-files, with an obvious approach and no design question, does not. Write a
-one-stage plan from the `staged-plan` template, with its **Green:** line,
-in `binc-out/` in the current working directory. Run `/binc:execute` on
-it. Send every other change to `/binc:design`.
+You decide whether a change takes the quick path. A change takes it when
+it is one stage and changes one or two files besides their tests. Its
+approach is obvious, and no design question is open. Write a one-stage
+plan from the `staged-plan` template, with its **Green:** line, in
+`binc-out/` in the current working directory. Put the line
+`**Path:** quick` under its title. Run `/binc:execute` on it, as
+"A quick change" in `/binc:execute` describes.
+
+A change never takes the quick path in these cases:
+
+1. The change needs more than one stage, or more than 400 changed lines,
+   which is the limit of one QC part.
+2. The change is in code that guards, locks, or shares state between
+   processes: a hook, a guard, a state file, or concurrent code. In the
+   QC A/B test, the defects that only the larger crew found were in such
+   code.
+3. The behaviour depends on an engine, a device, or an API whose rules
+   are not in the repository, and no Consultant subject covers it.
+   Three past stages recorded an escaped defect of this kind.
+4. The Client asked for a plan, a design review, or the full process.
+5. The change fixes a bug whose root cause is not proven.
+6. You are not sure.
+
+Send a change of case 5 to `/binc:debug`. Send every other change that
+does not take the quick path to `/binc:design`.
 
 ## The operating loop
 

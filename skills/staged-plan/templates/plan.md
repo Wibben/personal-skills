@@ -95,7 +95,39 @@ Opening lines: before the first stage, state what is true for all of them:
 - which doc files must be updated before a stage counts as done
 
 Stage order: groundwork and refactors first, before the features that need
-them.
+them. The stage numbers are always a valid build order.
+
+Dependencies and tiger teams: each stage has the line
+`- **Depends on:**` after **Result:**. It names `none`, or the earlier
+stages whose result the stage needs. Three more lines let stages run at
+the same time. Each line is one list item, in the first column:
+- `- **Tiger team:** <name>` puts the stage in a tiger team. A name has
+  lower-case letters, digits, and hyphens. A stage with no Tiger team
+  line is on the main line.
+- `- **Touches:**` lists, in code font, each path or glob that a tiger
+  team stage changes.
+- `- **Sync:** <team>, <team>` makes a main-line stage a sync stage.
+  The tiger teams that it names merge there. A sync stage builds nothing,
+  and its **Green:** line checks the merged tree.
+
+A plan with a Tiger team line has an execution tree in Staging, before
+the first stage. The tree is the line **Execution tree:**, an empty line,
+and a `text` fence. Do not draw it by hand.
+`scripts/plan_tool.py tree <plan>` draws it from the stage lines. A row
+with `*` is a stage, `|\` is a split, and
+`|/` is a sync. Example:
+
+**Execution tree:**
+
+```text
+|\
+* |  1  api   T1: the server returns a role
+| *  2  web   T2: the page hides the prices
+* |  3  api   T1: the server checks the role
+|/
+*    4  sync  Sync: the tiger teams `api` and `web` merge
+*    5        T3: the docs show the viewer link
+```
 
 Each stage has two parts. The summary is for the user, who reads the
 plan. The Additional context is for the implementer, who builds it.
@@ -147,6 +179,8 @@ Example:
 
 **Result:** a viewer share link shows the trip without any price.
 
+- **Depends on:** Stage 1
+
 1. Add a `role` column to `share_tokens` in `server/db/schema.ts`
 2. Delete the price fields for viewers in `GET /share/:token`
 3. Add a viewer case to `server/routes/share.test.ts`
@@ -165,6 +199,8 @@ viewer link returns the trip with no price field in any activity.
 ### Stage 1 — <work item>: <what it enables>
 
 **Result:** <what works after this stage>
+
+- **Depends on:** <none, or the earlier stages whose result this stage needs>
 
 1. <one bounded action>
 

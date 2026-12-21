@@ -638,12 +638,23 @@ class Hr:
             person.save(path)
         return path
 
-    def bind(self, worker: str, agent_type: str, paths: list[str], allow_test_changes: bool = False) -> None:
-        """Record that the next SubagentStart of agent_type belongs to worker."""
+    def bind(self, worker: str, agent_type: str, paths: list[str], allow_test_changes: bool = False,
+             tree: Path | None = None) -> None:
+        """Record that the next SubagentStart of agent_type belongs to worker.
+
+        With tree, the relative globs match in that worktree, whatever the working folder of the agent is.
+        """
         # A shell that does not split a variable passes several globs as one path, which matches no file.
         spaced = next((path for path in paths if any(char.isspace() for char in path)), None)
         if spaced is not None:
             self.fail(f"a path holds white space: {spaced}. Give each path as its own argument")
+        if tree is not None:
+            # The hooks resolve each path, and git gives real paths: so store the resolved tree.
+            tree = tree.resolve()
+            top = subprocess.run(["git", "-C", str(tree), "rev-parse", "--show-toplevel"],
+                                 capture_output=True, text=True)
+            if top.returncode != 0 or Path(top.stdout.strip()).resolve() != tree:
+                self.fail(f"the tree {tree} is not the root folder of a git worktree")
         self.read_worker(worker)
         with locked(self.state):
             bindings = load_bindings(self.state)
@@ -651,7 +662,7 @@ class Hr:
                 self.fail(f"an earlier {agent_type} binding is not claimed yet. Wait for `binc hr bound`")
             bindings = [b for b in bindings if b["worker"] != worker]
             bindings.append({"worker": worker, "agent_type": agent_type, "paths": paths,
-                             "allow_test_changes": allow_test_changes,
+                             "allow_test_changes": allow_test_changes, "tree": str(tree) if tree else None,
                              "agent_id": None, "bound_timestamp": now_timestamp()})
             save_bindings(self.state, bindings)
 
@@ -1372,6 +1383,9 @@ def main() -> None:
                       help="Globs that the worker may edit, relative to its worktree root, or absolute.")
     bind.add_argument("--allow-test-changes", action="store_true",
                       help="Let the worker delete or weaken tests. Only with the Client's approval.")
+    bind.add_argument("--tree", type=Path,
+                      help="The root folder of the worker's git worktree. The relative globs match there. "
+                           "Default: the worktree of the agent's working folder.")
     bound = commands.add_parser("bound", help="Wait until an agent claims the worker's binding.")
     bound.add_argument("worker", help="The worker's personnel file path.")
     bound.add_argument("--timeout-s", type=float, default=60.0, help="Seconds to wait. Default: 60.")
@@ -1455,7 +1469,7 @@ def main() -> None:
     if args.command == "hire":
         print(hr.hire(args.role))
     elif args.command == "bind":
-        hr.bind(args.worker, args.agent_type, args.paths, args.allow_test_changes)
+        hr.bind(args.worker, args.agent_type, args.paths, args.allow_test_changes, args.tree)
     elif args.command == "bound":
         print(hr.bound(args.worker, args.timeout_s))
     elif args.command in ("period", "compact-logs"):

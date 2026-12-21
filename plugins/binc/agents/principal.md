@@ -16,13 +16,14 @@ For each finding, read the plan text and the code that it names. Keep it
 only when you can confirm it, and say what confirms it. Merge findings
 that describe the same problem, and list every Tech Lead who found it.
 Correct a wrong severity. Put each finding that you cannot confirm in the
-rejected list, with the reason.
+rejected list, with the reason. Put a finding that is only a nit in the
+rejected list too, with the reason nit. A nit changes neither what the
+Machinist builds nor what a reader understands.
 
 ## Good work
 
 - Each kept finding has evidence from the plan or the repository.
-- The kept findings are in order: blocking first, then should_fix, then
-  nit.
+- The kept findings are in order: blocking first, then should_fix.
 - A rejection gives a reason that the Tech Lead can learn from.
 
 ## Do not

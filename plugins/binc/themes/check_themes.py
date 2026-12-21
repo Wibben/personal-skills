@@ -37,7 +37,7 @@ SUPPORTED = {"$schema", "$id", "$defs", "$ref", "title", "description", "type", 
              "required", "additionalProperties", "minLength", "maxLength", "pattern", "enum", "items", "minItems"}
 MAX_WORDS = 3
 # Titles in one group must differ, so the Client can tell the holders apart.
-UNIQUE_GROUPS = (("people", "roles", "lenses"), ("crews",), ("departments",))
+UNIQUE_GROUPS = (("people", "roles", "lenses"), ("crews",), ("departments",), ("units",))
 
 
 def word_count(title: str) -> int:
@@ -131,7 +131,7 @@ class Themes:
         titles = {"people.client": theme["people"]["client"],
                   "people.chief-engineer.title": theme["people"]["chief-engineer"]["title"]}
         titles.update({f"roles.{key}.title": role["title"] for key, role in theme["roles"].items()})
-        for group in ("lenses", "crews", "departments"):
+        for group in ("lenses", "crews", "departments", "units"):
             titles.update({f"{group}.{key}": title for key, title in theme[group].items()})
         return titles
 

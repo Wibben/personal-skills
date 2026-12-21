@@ -25,7 +25,8 @@ The Client may say "phase" for a stage. The two words mean the same thing.
 
 ## Build loop
 
-Do these steps for each stage, in the plan's order.
+Do these steps for each stage. The stages run in number order, or as
+tiger teams, as [Tiger teams](#tiger-teams) describes.
 
 1. **Staff.** Take the models from the project's `finance.json`, as
    `/binc:finance` describes.
@@ -39,9 +40,10 @@ Do these steps for each stage, in the plan's order.
    - Before the first worker of the stage starts, `git status --porcelain`
      must show nothing. If it shows a change, stop and ask the Client.
      The QC shift of the stage before is done by then, and its edits are
-     in that stage's commit. A stage's QC shift can run while the Green
-     check of the same stage runs, but never while the Toolmaker or the
-     Machinist of the next stage works.
+     in that stage's commit. The rule on overlap is for one tree. A
+     stage's QC shift can run while the Green check of the same stage
+     runs. It never overlaps the Toolmaker or the Machinist of the next
+     stage in the same tree.
 2. **Tools.** When the stage adds or changes behaviour that a test can
    check, staff a Toolmaker first: keep one with a clean record, or run
    `binc hr hire toolmaker`. Run `binc hr bind <worker> binc:toolmaker
@@ -193,7 +195,8 @@ and the end of the plan, after the cleanup. At the end of the plan, give the
 Project Manager the new commit of each stage from the map file of the
 cleanup. When the cleanup changed no commit, give the recorded stage commits.
 
-After the last stage, do these steps in this order:
+After the last stage, do these steps in this order. A quick change drops
+some of them, as [A quick change](#a-quick-change) describes.
 
 1. Run the plan's full verification command.
 2. Run the integration shift: `/binc:qc` with `mode: "plan"` over the
@@ -258,6 +261,113 @@ Foreman's report, never a Machinist's work. The Foreman's first Green
 result is the `green_first_try` metric of the Foreman and of each
 Machinist of the stage.
 
+## Tiger teams
+
+A plan can put independent stages in tiger teams, as the `staged-plan`
+skill describes. Each tiger team builds its stages in its own worktree,
+at the same time as the other tiger team of its group. At the sync stage,
+the tiger teams merge into the main tree. The main tree is the worktree
+of the session. The main branch is the branch that is checked out there.
+The main line is the stages with no `**Tiger team:**` line.
+
+1. **When.** The mode is `independent`, the instance is the primary
+   instance, and the plan has a `**Tiger team:**` line. In each other
+   case, build the stages in number order. Then a sync stage is only its
+   **Green:** check.
+2. **Start the tiger teams of a group** when the first tiger team stage
+   of the group is next. The main tree is clean. For each tiger team of
+   the group, run these commands in the main tree. Each tiger team starts
+   from the same HEAD:
+
+   ```sh
+   qc="$(git rev-parse --path-format=absolute --git-common-dir)/binc/qc/binc-<plan stem>-<team>"
+   mkdir -p "$qc"
+   git worktree add -b binc/<plan stem>/<team> "$qc/worktree" HEAD
+   binc qc cleanup --made "$qc/worktree"
+   ```
+
+   `<plan stem>` is the plan's file name without `_plan.md`, and `<team>`
+   is the name on the `**Tiger team:**` line. `$qc` is also the shift
+   folder of the QC shifts of the tiger team.
+3. **Staff** one Toolmaker and one Machinist for each tiger team. The QC
+   workers serve each tiger team.
+4. **Build** each tiger team with the [build loop](#build-loop), one stage
+   after the other. The tiger teams run at the same time. In a tiger
+   team, each step of the loop uses the worktree of the tiger team:
+   - Each `git` command runs with `-C <worktree>`.
+   - Each binding has `--tree <worktree>`.
+   - The Machinist's paths are the globs of the stage's `**Touches:**`
+     line.
+   - Each brief names the worktree, and tells the worker to start each
+     Bash command with `cd <worktree>`.
+   - The QC shift gets the worktree as `repo`.
+   - A Green script names each file outside the repository, such as the
+     plan, by its absolute path. A worktree does not hold `binc-out/`.
+5. **One at a time.** Bind and start workers of one type one at a time,
+   as `/binc:hr` describes. End and start a period only on the main line,
+   never while a tiger team is open.
+6. **A tiger team that stops.** When a stage of one tiger team stops for
+   the Client, the other tiger team continues to its last stage. Then ask
+   the Client.
+7. **Sync** at the sync stage, when each tiger team recorded its last
+   stage. Do these steps in order:
+   1. Run
+      `binc teams sync --repo <main tree> --map <map file> <branch>...`,
+      with the branches in the order of the `**Sync:**` line. The map
+      file is `<state>/handoffs/<stage>/teams-map.json`, in the handoff
+      folder of the sync stage.
+   2. Run `binc hr remap <map file>`.
+   3. Run the **Green:** check of the sync stage in the main tree.
+   4. Run `binc qc cleanup --sweep --repo <main tree>`.
+8. **A sync that fails** is a pause for the Client: a conflict, or a
+   failed **Green:** check. When a rebase stops, `binc teams sync`
+   changes no branch.
+
+These limits apply:
+
+- A tiger team stage does not split into parts.
+- No QC shift runs at a sync stage, because the integration shift
+  reviews the whole plan.
+- Only the primary instance runs tiger teams. A secondary instance has
+  its shift folders in `binc/qc-<instance name>/`. With `tree: shared`,
+  each of its shifts removes `$qc/worktree` and makes it again.
+
+## A quick change
+
+A plan with the line `**Path:** quick` under its title is a quick change.
+The Chief Engineer sends a small change down this path, as "Routing" in
+`/binc:chief-engineer` describes.
+
+The [build loop](#build-loop) does not change. The Toolmaker's test fails
+first, the Machinist builds, and the cold read comes before the commit.
+The QC shift runs with the Green check, at the size that step 5 of
+`qc/SKILL.md` gives. A quick change gets the same crews as each other
+change of its size. Green runs again, the second cold read follows an
+amend, and HR records each worker.
+
+After the stage, the list of "After the last stage" drops three things.
+The stage shift reviewed the same diff, and one commit has nothing to
+fold:
+
+- Step 2, the integration shift.
+- The fold of the commits in step 3. Do only step 8 of "Clean up" in
+  `qc/SKILL.md`: the sweep of what binc made.
+- The start of the Process Engineer in step 6. The next plan's Process
+  Engineer reads the records of the quick change. Retire the plan as
+  step 6 describes.
+
+The other steps stay: the full verification command, the last `/binc:pm`
+milestone, `binc hr period end`, `binc hr review`, and `binc finance cost`.
+
+**Leave the quick path** after the stage commit in two cases:
+
+- `git diff --numstat` of the commit shows more than 400 changed lines.
+- The commit changes code of case 2 of "Routing": code that guards,
+  locks, or shares state between processes.
+
+Then delete the line `**Path:** quick` from the plan, and run the whole
+list of "After the last stage".
+
 ## Modes
 
 The Client picks the mode when execution starts. Otherwise, the
@@ -290,15 +400,20 @@ default is `staged`.
     ("Clean up" in `qc/SKILL.md`), a new order included, at the end of the
     plan. This covers only this plan's own commits that are not pushed. A
     cleanup of other commits waits for the Client.
+  - The choice of this mode also allows each sync of
+    [tiger teams](#tiger-teams): its rebase and its fast-forward. This
+    covers only this plan's own commits that are not pushed.
   - Never push. Permission to commit never includes permission to push.
 
-In `independent` mode, pause and ask the Client in five cases:
+In `independent` mode, pause and ask the Client in six cases:
 
 1. Green fails after QC, and reverting the QC edits does not fix it.
 2. A stage hits a "stop and ask" assumption.
 3. HR reaches the firing limit: 3 workers of one role fired in one task.
 4. A ticket needs to be created or closed.
 5. A stage reaches the restart cap.
+6. A sync fails: a conflict, or a failed **Green:** check of the sync
+   stage.
 
 ## Keep the context clean
 

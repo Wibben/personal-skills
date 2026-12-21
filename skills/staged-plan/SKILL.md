@@ -16,7 +16,7 @@ plan and the repository can continue the work.
 |---|---|
 | `templates/plan.md` | The plan skeleton. Copy it to start a plan. Its comments say how to fill each section |
 | `references/conventions.md` | The rules for every plan: content, extension points, questions, style, and prose. Read it before you write or edit a plan |
-| `scripts/plan_tool.py` | Gives the stages, the steps, and the questions of a plan their numbers again after a change, and checks a plan for mechanical faults. Run it with `python3` |
+| `scripts/plan_tool.py` | Gives the stages, the steps, and the questions of a plan their numbers again after a change, and checks a plan for mechanical faults. It also draws the execution tree of a plan with tiger teams. Run it with `python3` |
 
 Read the template and the conventions again after a compaction.
 
@@ -59,10 +59,11 @@ Steps 2 to 7 are discussion. Commit nothing during them.
 
 ## Execute the plan
 
-1. **Build each stage in order** to its **Green:** check. "Execute stage
-   N" allows one commit for that stage, after its green run. Follow-up
-   fixes stay uncommitted until the user asks. A `[default` marker is a
-   note for the user: build the text before it.
+1. **Build each stage in order** to its **Green:** check. A tool with
+   support for tiger teams can build the tiger teams at the same time.
+   "Execute stage N" allows one commit for that stage, after its green run.
+   Follow-up fixes stay uncommitted until the user asks. A `[default`
+   marker is a note for the user: build the text before it.
 2. **Review each stage commit** in a fresh context, with the review
    procedure of the `coding-standards` skill if it is installed. Its edits
    stay uncommitted until the user asks.
