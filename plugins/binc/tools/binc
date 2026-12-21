@@ -17,6 +17,7 @@ COMMANDS = {
     ("consult",): "skills/consult/scripts/consult.py",
     ("finance",): "skills/finance/scripts/finance.py",
     ("hr",): "skills/hr/scripts/hr.py",
+    ("message",): "scripts/commit_message.py",
     ("pm",): "skills/pm/scripts/pm.py",
     ("qc", "cleanup"): "skills/qc/scripts/qc_cleanup.py",
     ("qc", "findings"): "skills/qc/scripts/qc_findings.py",

@@ -109,7 +109,10 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
      because an Inspector has no shell. It checks that each line of the message is true of the diff, and that
      the message leaves out no change. You write the message from
      reports, so a fresh reader catches what the reports left out. Fix
-     the message from its report.
+     the message from its report. Then run
+     `binc message check <file>` on the file of the draft message, and fix
+     each `long:` line, unless the project rules give another commit
+     format.
 5. **QC shift with Green.**
    - Make the shift folder with `mkdir -p "$qc"`, as "Run a shift" in
      `qc/SKILL.md` does. Write the stage's **Green:** check to the Green
@@ -173,7 +176,9 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
    with `git commit --amend`. QC edits can make the message stale, so get
    a second cold read. Write the output of `git show HEAD` to a file in
    `<state>/handoffs/<stage>/`, give the Inspector its path, and fix the
-   message.
+   message. When the cold read changes the message, amend it, run
+   `git log -1 --format=%B | binc message check -`, and fix each `long:`
+   line with one more amend.
 8. **Record.** Run `binc hr report` for each worker of the stage, with its
    metric and the stage's `commit`. When step 7 has an amend to make,
    record after it, so that `commit` is the hash that the stage keeps.

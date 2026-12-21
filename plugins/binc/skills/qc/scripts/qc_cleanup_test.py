@@ -468,6 +468,59 @@ def dry_run_test(folder: Path) -> None:
     case_refused(folder, attempt, "the groups do not cover {base}..HEAD exactly, in history order", dry_run=True)
 
 
+def dry_run_long_test(folder: Path) -> None:
+    repo, upstream = case_clone(folder)
+    old = case_commits(repo, 4)
+    # A summary of 73 characters, and 5 bullets of one line each.
+    long_subject = "Fold group two, with a summary that is one character over the limit of 72"
+    long_message = long_subject + "\n\n" + "\n".join(f"- Bullet {k} of the body." for k in range(1, 6))
+    short = {"message": "Subject one\n\n- One bullet.", "subject": "Subject one", "faults": []}
+    wide = {"message": long_message, "subject": long_subject,
+            "faults": ["summary: 73 characters, limit 72", "bullets: 5, limit 4"]}
+    before = case_state(repo)
+    # History groups with the long message last and then first, and path groups. A path group prints no hashes.
+    runs = [("history groups", [(old[:3], None, short), (old[3:], None, wide)]),
+            ("history groups with the long message first", [(old[:3], None, wide), (old[3:], None, short)]),
+            ("path groups", [(old[:3], ["file1.txt", "file2.txt", "file3.txt"], short),
+                             (old[3:], ["file4.txt"], wide)])]
+    for what, specs in runs:
+        groups = [{"commits": commits, "message": text["message"], **({"paths": paths} if paths else {})}
+                  for commits, paths, text in specs]
+        result = case_fold(folder, "--groups", str(case_groups(folder, groups)), "--dry-run", "--base", upstream,
+                           "--repo", str(repo))
+        lines = result.stdout.splitlines()
+        assert result.returncode == 0, f"the dry run of {what} does not exit 0: {case_show(result)}"
+        # Each expected line is a text, or the n, the commits, and the subject of a history group line.
+        expected: list[str | tuple] = []
+        for n, (commits, paths, text) in enumerate(specs, 1):
+            noun = "commit" if len(commits) == 1 else "commits"
+            file_noun = "file" if len(paths or []) == 1 else "files"
+            expected.append(f"group {n}: {len(commits)} {noun}, {len(paths)} {file_noun}, {text['subject']}" if paths
+                            else (n, commits, text["subject"]))
+            expected += [f"long: group {n}: {fault}" for fault in text["faults"]]
+        expected.append("qc_cleanup: dry run, 4 commits into 2, no change")
+        same = len(lines) == len(expected) and all(
+            case_dry_line(line, *want) if isinstance(want, tuple) else line == want
+            for line, want in zip(lines, expected))
+        shown = [want if isinstance(want, str) else f"group {want[0]}: ..., {want[2]}" for want in expected]
+        assert same, \
+            f"the dry run of {what} does not print exactly the stdout lines {shown}, each long: line directly " \
+            f"after the line of its group: {case_show(result)}"
+    assert case_state(repo) == before, "a dry run with a long message moved HEAD or changed a ref"
+    # A run that folds prints no long: line, and refuses nothing.
+    map_path = folder / "map.json"
+    groups = [{"commits": old[:3], "message": short["message"]}, {"commits": old[3:], "message": long_message}]
+    result = case_fold(folder, "--groups", str(case_groups(folder, groups)), "--map", str(map_path),
+                       "--base", upstream, "--repo", str(repo))
+    printed = [line for line in (result.stdout + result.stderr).splitlines() if "long:" in line]
+    assert result.returncode == 0 and not printed, \
+        f"the fold of a group with a long message does not exit 0 with no long: line: {case_show(result)}"
+    new = case_git(repo, "rev-list", "--reverse", f"{upstream}..HEAD").split()
+    messages = [case_message_of(repo, commit) for commit in new]
+    assert messages == [short["message"], long_message], \
+        f"the fold of a group with a long message does not commit each message as it is: {messages}"
+
+
 def refusal_test(folder: Path) -> None:
     table = [
         (detached_head, "HEAD is not on a branch"),
@@ -1028,8 +1081,9 @@ def selftest() -> None:
     failed: list[str] = []
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
-        for case in (groups_file_test, fold_test, keep_test, reword_test, no_change_test, dry_run_test, refusal_test,
-                     untracked_test, base_spelling_test, other_remote_test, no_message_test, not_commit_test,
+        for case in (groups_file_test, fold_test, keep_test, reword_test, no_change_test, dry_run_test,
+                     dry_run_long_test, refusal_test, untracked_test, base_spelling_test, other_remote_test,
+                     no_message_test, not_commit_test,
                      cover_test, needs_base_test, base_test, cli_test, groups_shape_test, map_folder_test,
                      unknown_base_test, reorder_test, check_test, paths_refusal_test, sweep_test, made_test,
                      instance_sweep_test, fold_sweep_test, scratch_link_test, made_dry_run_test):

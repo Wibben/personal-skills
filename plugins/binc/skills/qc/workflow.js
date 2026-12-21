@@ -97,6 +97,7 @@ const EDIT_ITEM = {
     kind: { type: 'string', enum: ['fix', 'delete', 'simplify', 'docs', 'other'] },
     reason: { type: 'string', description: 'One or two sentences: what is wrong, and a concrete case that shows it' },
     proof: PROOF,
+    set: { type: 'string', description: 'Only for edits that fail alone: one key, the same in each edit of the set' },
   },
   required: ['file', 'old_text', 'new_text', 'kind', 'reason', 'proof'],
 }
@@ -104,6 +105,14 @@ const NOTE_ITEM = {
   type: 'object',
   properties: { file: { type: 'string' }, line: { type: 'integer' }, note: { type: 'string' } },
   required: ['file', 'note'],
+}
+const MISSING_ITEM = {
+  type: 'object',
+  properties: {
+    ...NOTE_ITEM.properties,
+    source: { type: 'string', description: 'The scope line that asks for the work. For a weak test: the wrong build that passes it' },
+  },
+  required: [...NOTE_ITEM.required, 'source'],
 }
 const SEVERITIES = ['high', 'medium', 'low']
 const DESIGN_ITEM = {
@@ -136,7 +145,7 @@ const INSPECTION = {
   properties: {
     edits: { type: 'array', items: EDIT_ITEM },
     out_of_scope: { type: 'array', items: NOTE_ITEM, description: 'Problems outside the scope of the change, as notes, never as edits' },
-    missing_work: { type: 'array', items: NOTE_ITEM, description: 'Work that the scope asks for and the change does not do' },
+    missing_work: { type: 'array', items: MISSING_ITEM, description: 'Work that the scope asks for and the change does not do' },
     fact_conflicts: { type: 'array', items: NOTE_ITEM, description: 'Places where the code looks right and a digest fact looks wrong. Name the fact ID in the note' },
     design_findings: { type: 'array', items: DESIGN_ITEM },
     scope_stale: { type: 'array', items: NOTE_ITEM, description: 'Claims in the scope that the diff does not support' },
@@ -165,7 +174,7 @@ const JUDGEMENT = {
   properties: {
     verdicts: { type: 'array', items: VERDICT_ITEM },
     out_of_scope: { type: 'array', items: NOTE_ITEM },
-    missing_work: { type: 'array', items: NOTE_ITEM },
+    missing_work: { type: 'array', items: MISSING_ITEM },
     design_findings: { type: 'array', items: DESIGN_ITEM, description: 'The design findings that you confirmed, merged, and ranked' },
     scope_stale: { type: 'array', items: NOTE_ITEM },
     report: REPORT,
@@ -545,10 +554,10 @@ For each proposed edit:
 1. Scope gate. If the edit changes code that the diff did not add or change, or does work that the scope leaves for later, do not judge it. Move it to out_of_scope as a note. An edit that removes or collapses a structure that the heading "Extension points" of the scope file names is out of scope too. No other text of the scope protects a structure: an MR, a PR, or a ticket description states the author's design, which is under review. When the scope file has the heading "Chosen findings", an edit that fixes none of those findings is out of scope too.
 2. Analysis, before any verdict: write what the code does now, and what the scope needs. Then pick the error_type: ${ERROR_TYPES.join(', ')}. Code more generic than the scope needs is over-engineering, which is a defect.
 3. Correctness, by reading the code: BETTER (it fixes a real defect), SAME (behaviour does not change), or WORSE (it breaks or loses behaviour, or the reason is wrong). An edit that deletes a test, deletes an assertion, or makes an assertion weaker is WORSE, unless the scope says that the Client approved it. An edit that deletes one of these without a scope line that names it is WORSE: a CLI option or a test case with a use in a manual run, a wait for the hardware to confirm a state, a file, option, exit code, or output line that people or other teams use by name, or code that the scope or a comment marks as kept on purpose. Rate BETTER only with proof: a test that fails before the edit and passes after it, with fails_with that names the failure that the reason predicts (proof kind test), an active fact (proof kind fact), or a trace (proof kind trace). Without that proof, the edit is at most SAME. For proof kind trace, write your own trace from the code before you read the inspector's trace. Rate BETTER only when your trace reaches the same wrong result. Set unconfirmed to true.
-4. Cleanliness: CLEANER, SAME, or MESSIER. Measure it. Run \`${METRICS}\` once for the baseline. Then run it with \`--edits FILE\`, where FILE holds a JSON list with only this edit. Write FILE as ${crew.key}-edit.json in the proof folder ${proofDir(part)}. Create the folder with mkdir -p first. Compare totals, over_limit, and diff_lines with the baseline. A deletion that keeps behaviour is CLEANER. Fewer prose lines with the same code is CLEANER. A comment block that goes from over its limit to within it is CLEANER. A deletion in a file that lizard does not read is CLEANER when the line count of that file goes down. An edit that keeps the behaviour and makes the change smaller against the base is CLEANER, also when the file gets longer. An example is an edit that puts back base text that the scope does not ask to change. If the "edits" result says the edit did not apply, drop the edit.
+4. Cleanliness: CLEANER, SAME, or MESSIER. Measure it. Run \`${METRICS}\` once for the baseline. Then run it with \`--edits FILE\`, where FILE holds a JSON list with only this edit. Write FILE as ${crew.key}-edit.json in the proof folder ${proofDir(part)}. Create the folder with mkdir -p first. Compare totals, over_limit, and diff_lines with the baseline. A deletion that keeps behaviour is CLEANER. Fewer prose lines with the same code is CLEANER. A comment block that goes from over its limit to within it is CLEANER. A deletion in a file that lizard does not read is CLEANER when the line count of that file goes down. An edit that keeps the behaviour and makes the change smaller against the base is CLEANER, also when the file gets longer. An example is an edit that puts back base text that the scope does not ask to change. If the "edits" result says the edit did not apply, drop the edit. Judge the edits with one \`set\` key as one edit: measure them together in one FILE, and give each of them the same take.
 5. take is true for BETTER with its proof, with any cleanliness. It is true for SAME with CLEANER when the proof kind is same and names a command. take is also true for SAME with proof kind rule, when the rule exists in the named file and the command checks what the rule says. It is also true for SAME with proof kind precedent, when each site exists and does the same task. Everything else is false.
 
-When inspectors propose the same fix or overlapping edits, keep one verdict for it, list every inspector who found it, and choose the better edit. Merge the inspectors' out_of_scope, missing_work, and scope_stale notes, without duplicates. Return every edit you judged, taken or not. Copy file, old_text, new_text, kind, reason, and proof unchanged from the edit you choose.
+When inspectors propose the same fix or overlapping edits, keep one verdict for it, list every inspector who found it, and choose the better edit. Merge the inspectors' out_of_scope, missing_work, and scope_stale notes, without duplicates. Return every edit you judged, taken or not. Copy file, old_text, new_text, kind, reason, proof, and set unchanged from the edit you choose.
 
 Check each design finding against the code. Keep the ones that you confirm, merge duplicates, and rank them by severity. Do not apply them.`
 }
@@ -566,6 +575,7 @@ function mergePrompt(taken, judgeReports, part) {
    - proof kind precedent: read each site. Then run the command as for kind same.
    - proof kind trace: apply the edit, and set unconfirmed in its line.
    If a proof fails, undo the edit and its test_edit, and put the edit in not_applied with what the command showed.
+   For the edits with one \`set\` key, apply each edit of the set, then run each proof of the set once, and undo the whole set when a proof fails or an edit does not apply.
 3. If old_text no longer matches because an earlier edit changed the same lines, apply the edit only if its intent still applies to the new text without a judgement call. Otherwise put it in not_applied with the reason. An earlier edit can be an edit of this list, or an edit that the merge of an earlier part applied.
 4. Run \`${METRICS}\` again and record metrics_after.
 
@@ -639,7 +649,7 @@ function editKey(edit) {
 
 /**
  * The reports of a crew without each edit that already reached a judging call of the part.
- * The crew holds each edit that it keeps until its own judging call ends.
+ * The crew holds each edit that it keeps until its own judging call ends. An edit of a set is never a duplicate.
  * @param judgedEdits The key of each edit of the part that reached a judging call, mapped to
  *   {labels, settled}. labels holds the Inspectors whose same edit left. settled ends with the
  *   call that holds the edit, and is null after a call that returned. The function adds to it.
@@ -648,6 +658,7 @@ function withoutDuplicates(crew, reports, judgedEdits, settled) {
   return reports.map((report, index) => report && {
     ...report,
     edits: report.edits.filter(edit => {
+      if (edit.set) return true
       const key = editKey(edit)
       if (judgedEdits.has(key)) {
         judgedEdits.get(key).labels.push(crew.inspectors[index].label)
@@ -659,15 +670,15 @@ function withoutDuplicates(crew, reports, judgedEdits, settled) {
   })
 }
 
-// The settled promise of each running judging call that holds an edit of these reports.
+// The settled promise of each running judging call that holds an edit of these reports. An edit of a set never waits.
 function heldEdits(reports, judgedEdits) {
-  return reports.flatMap(report => report ? report.edits : [])
+  return reports.flatMap(report => report ? report.edits : []).filter(edit => !edit.set)
     .map(edit => judgedEdits.get(editKey(edit))?.settled).filter(Boolean)
 }
 
 // After a judging call: a judgement keeps the crew's edits as judged, and a failed call frees them for the other crews.
 function release(kept, judgedEdits, judged) {
-  for (const edit of kept.flatMap(report => report ? report.edits : [])) {
+  for (const edit of kept.flatMap(report => report ? report.edits : []).filter(edit => !edit.set)) {
     if (judged) judgedEdits.get(editKey(edit)).settled = null
     else judgedEdits.delete(editKey(edit))
   }
@@ -681,6 +692,18 @@ async function judgeCrew(crew, reports, { part, prefix, judgedEdits, chiefReport
   if (missing.length === crew.inspectors.length || (greenCall && !(await greenCall).passed)) {
     return { crew: crew.name, verdicts: [], out_of_scope: [], missing_work: [], missing }
   }
+  // A missing-work note with no source moves to out_of_scope unchanged, so the gate, judgePrompt, and the return below read the same lists.
+  const sourced = note => typeof note.source === 'string' && note.source.trim() !== ''
+  let unsourced = 0
+  reports = reports.map((report, index) => {
+    if (!report) return report
+    const moved = report.missing_work.filter(note => !sourced(note))
+    unsourced += moved.length
+    // The label of the Inspector in front of a set key makes the key unique in the shift.
+    const edits = report.edits.map(edit => (edit.set ? { ...edit, set: `${crew.inspectors[index].label}: ${edit.set}` } : edit))
+    return { ...report, edits, missing_work: report.missing_work.filter(sourced), out_of_scope: [...report.out_of_scope, ...moved] }
+  })
+  if (unsourced) log(`${prefix}${unsourced} missing-work notes of ${crew.name} name no source.`)
   // A crew with no edit, design finding, or missing-work note gets no judging call. Its out_of_scope and scope_stale notes still reach the report.
   const ran = reports.filter(Boolean)
   if (!ran.some(report => report.edits.length || (report.design_findings || []).length || report.missing_work.length)) {
@@ -709,6 +732,27 @@ async function judgeCrew(crew, reports, { part, prefix, judgedEdits, chiefReport
   if (!judgement) {
     log(`${prefix}The Chief Inspector judgement for ${crew.name} returned nothing. Its edits are dropped.`)
     return { crew: crew.name, verdicts: [], out_of_scope: [], missing_work: [], missing: crew.inspectors.map(inspector => inspector.label) }
+  }
+  // A verdict takes its set from the edit of the judging prompt that it judged, not from the judge's copy.
+  // A set is taken only when each of its edits in the judging prompt has a verdict with take true.
+  const setEdits = kept.flatMap(report => report ? report.edits : []).filter(edit => edit.set)
+  const rank = new Map(setEdits.map((edit, index) => [editKey(edit), index]))
+  const verdicts = Array.isArray(judgement.verdicts) ? judgement.verdicts : []
+  for (const verdict of verdicts) {
+    if (rank.has(editKey(verdict))) verdict.set = setEdits[rank.get(editKey(verdict))].set
+    else delete verdict.set
+  }
+  const setSizes = new Map()
+  for (const edit of setEdits) setSizes.set(edit.set, (setSizes.get(edit.set) || 0) + 1)
+  for (const [key, size] of setSizes) {
+    const members = verdicts.filter(verdict => verdict.set === key)
+    // The members of a set go in the order of the Inspector's report, in the places that they hold.
+    const places = verdicts.flatMap((verdict, index) => (verdict.set === key ? [index] : []))
+    const ordered = [...members].sort((a, b) => rank.get(editKey(a)) - rank.get(editKey(b)))
+    places.forEach((place, index) => { verdicts[place] = ordered[index] })
+    if (members.filter(verdict => verdict.take).length === size) continue
+    for (const verdict of members) verdict.take = false
+    log(`${prefix}The set ${key} of ${crew.name} is not taken in full.`)
   }
   chiefReports.push(judgement.report)
   return { crew: crew.name, ...judgement, missing }
@@ -781,14 +825,18 @@ async function inspectShift(part, number) {
   const missing = results.flatMap(result => result.missing)
   if (reviewMode) return { number, prefix, shiftCrews, inspectorReports, changeVerdict, chiefReports, results, factConflicts, missing }
   // Credit each Inspector whose same edit left. A verdict whose texts the Chief Inspector changed matches no key.
-  for (const verdict of results.flatMap(result => result.verdicts)) {
+  // An edit of a set took no part in the duplicate check, so its verdict gets no credit from it.
+  for (const verdict of results.flatMap(result => result.verdicts).filter(verdict => !verdict.set)) {
     verdict.inspectors = [...new Set([...verdict.inspectors, ...(judgedEdits.get(editKey(verdict))?.labels || [])])]
   }
-  // Correctness fixes first, then fixes that more inspectors found, so an overlap keeps the stronger edit.
-  const taken = results
+  const verdictsTaken = results
     .flatMap(result => result.verdicts.filter(verdict => verdict.take).map(verdict => ({ crew: result.crew, ...verdict })))
-    .sort((a, b) => (a.correctness === 'BETTER' ? 0 : 1) - (b.correctness === 'BETTER' ? 0 : 1)
-      || b.inspectors.length - a.inspectors.length)
+  // Correctness fixes first, then fixes that more inspectors found, so an overlap keeps the stronger edit.
+  const sorted = [...verdictsTaken].sort((a, b) => (a.correctness === 'BETTER' ? 0 : 1) - (b.correctness === 'BETTER' ? 0 : 1)
+    || b.inspectors.length - a.inspectors.length)
+  // The edits of a set stand together, in the order of the Inspector's report, at the place of the first of them after the sort.
+  const taken = sorted.flatMap(verdict => (!verdict.set ? [verdict]
+    : sorted.find(other => other.set === verdict.set) === verdict ? verdictsTaken.filter(other => other.set === verdict.set) : []))
   const dropped = results.flatMap(result => result.verdicts.filter(verdict => !verdict.take)
     .map(verdict => ({ crew: result.crew, file: verdict.file, summary: verdict.reason, correctness: verdict.correctness, cleanliness: verdict.cleanliness, why: verdict.verdict_reason })))
   const outOfScope = results.flatMap(result => result.out_of_scope.map(note => ({ crew: result.crew, ...note })))

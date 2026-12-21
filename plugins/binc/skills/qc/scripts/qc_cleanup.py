@@ -23,6 +23,7 @@ from pathlib import Path
 PLUGIN_DIR = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
 from binc_state import git_common_dir, instance_info, state_dir, write_whole  # noqa: E402
+from commit_message import message_faults  # noqa: E402
 
 # Seconds for one run of the check command. A run that reaches it fails the check.
 CHECK_TIMEOUT_S = 1800
@@ -89,9 +90,11 @@ class QcCleanup:
                 if files is not None:
                     file_noun = "file" if len(files) == 1 else "files"
                     print(f"group {n}: {len(commits)} {noun}, {len(files)} {file_noun}, {subject}")
-                    continue
-                first, last = (self.git("rev-parse", "--short", commit) for commit in (commits[0], commits[-1]))
-                print(f"group {n}: {len(commits)} {noun}, {first}^..{last}, {subject}")
+                else:
+                    first, last = (self.git("rev-parse", "--short", commit) for commit in (commits[0], commits[-1]))
+                    print(f"group {n}: {len(commits)} {noun}, {first}^..{last}, {subject}")
+                for fault in message_faults(message):
+                    print(f"long: group {n}: {fault}")
             print(f"qc_cleanup: dry run, {count} commits into {len(groups)}, no change")
             return
         # The sweep reads made.json after the branch moves, so a bad file must refuse before it moves.
@@ -480,7 +483,8 @@ def main() -> None:
                              "the branch moves. Groups with paths need it, except in a dry run.")
     parser.add_argument("--dry-run", action="store_true",
                         help="Run the checks of the groups, print each group or each item of the sweep, "
-                        "and change nothing. --check does not run.")
+                        "and change nothing. --check does not run. After the line of a group, a long: line "
+                        "gives each limit that its message breaks.")
     parser.add_argument("--repo", type=Path, help="Root of the git repository. Default: the current folder.")
     args = vars(parser.parse_args())
     if args.pop("selftest", False):

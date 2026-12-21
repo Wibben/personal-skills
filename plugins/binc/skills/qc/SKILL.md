@@ -184,6 +184,9 @@ applied none. The Chief Engineer does these steps:
    - When it refuses the cover of `fold_groups`, run a history shift
      once, and use its groups. After a second refusal, tell the Client,
      and do only step 8.
+   - When it prints a `long:` line, fix that message in
+     `$qc/cleanup.json`, and run it again. The exception is project rules
+     that give another commit format.
 5. **Cold read.** Start one Inspector with each group's message and the
    diff of the group. For a group with `paths`, the diff is the output of
    `git diff <base> HEAD -- <paths>`. For each other group, it is the
