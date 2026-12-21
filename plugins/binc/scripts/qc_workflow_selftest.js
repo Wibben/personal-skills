@@ -8,10 +8,13 @@
 
 const fs = require('fs')
 const path = require('path')
+const { Worker, isMainThread, parentPort, workerData } = require('worker_threads')
 
 const WORKFLOW = process.env.QC_WORKFLOW || path.join(__dirname, '..', 'skills', 'qc', 'workflow.js')
-// A wrong build can wait forever, so each case has a time limit.
+// A wrong build can wait forever, so each case has a time limit. Each case runs in a worker thread, and the main
+// thread stops a worker that runs past WORKER_TIMEOUT_MS.
 const CASE_TIMEOUT_MS = 10000
+const WORKER_TIMEOUT_MS = CASE_TIMEOUT_MS + 5000
 const MERGE_LABEL = 'Chief Inspector: merge'
 const GREEN_LABEL = 'Chief Inspector: Green'
 const GREEN_COMMAND = 'sh /q/green.sh'
@@ -1509,8 +1512,23 @@ function setVerdict(edit, take, correctness = 'SAME') {
   return { ...copied, inspectors: [inspector], analysis: '', error_type: 'logic', correctness, cleanliness: 'SAME', take, verdict_reason: '' }
 }
 
+// The verdict of the stub judge for one whole set: the edits of its judging prompt with one set key.
+function wholeVerdict(edits, take, correctness = 'SAME') {
+  return { set: edits[0].set, inspectors: [edits[0].inspector], analysis: '', error_type: 'logic', correctness, cleanliness: 'SAME', take, verdict_reason: '' }
+}
+
+// The verdict lists of the stub judge for the edits of its judging prompt: the verdict of single(edit) for each edit in
+// no set, and the verdict of whole(edits) for each set. A null verdict is left out.
+function judged(edits, whole, single = () => null) {
+  const keys = [...new Set(edits.filter(edit => edit.set).map(edit => edit.set))]
+  return {
+    verdicts: edits.filter(edit => !edit.set).map(single).filter(Boolean),
+    set_verdicts: keys.map(key => whole(edits.filter(edit => edit.set === key))).filter(Boolean),
+  }
+}
+
 // The reply of the set cases. inspect(label) gives the edits of an Inspector. judge(edits) gets the edits of the judging
-// prompt of the Labellers, in the order of the prompt, and gives their verdicts. A null value keeps the default reply.
+// prompt of the Labellers, in the order of the prompt, and gives the verdict lists. A null value keeps the default reply.
 function setReply(inspect, judge) {
   return (call, keys) => {
     if (keys.includes('edits')) {
@@ -1518,8 +1536,22 @@ function setReply(inspect, judge) {
       return edits && { ...emptyInspection(call, keys), edits }
     }
     if (call.label !== LABELLERS_JUDGE) return null
-    return { ...stubReply(call, keys), verdicts: judge(promptEdits(call.prompt) || []) }
+    return { ...stubReply(call, keys), ...judge(promptEdits(call.prompt) || []) }
   }
+}
+
+// Check the schema of a judging call whose prompt holds the sets with these keys: one verdict for each whole set, by its key.
+function checkSetVerdictSchema(check, call, keys) {
+  const properties = (call.schema || {}).properties || {}
+  const items = (properties.set_verdicts || {}).items || {}
+  const set = (items.properties || {}).set || {}
+  check(set.type === 'string' && show(set.enum) === show(keys), `the set_verdicts items of the schema of "${call.label}" give set as ${show(set)}, not a string of ${show(keys)}`)
+  check((items.required || []).includes('set') && (items.required || []).includes('take'), `the set_verdicts items of the schema of "${call.label}" require ${show(items.required)}, not set and take`)
+  const texts = ['file', 'old_text', 'new_text'].filter(key => key in (items.properties || {}))
+  check(texts.length === 0, `the set_verdicts items of the schema of "${call.label}" hold ${show(texts)}: a set verdict judges no single edit`)
+  check((call.schema.required || []).includes('set_verdicts'), `the schema of "${call.label}" does not require set_verdicts: ${show(call.schema.required)}`)
+  const single = ((properties.verdicts || {}).items || {}).properties || {}
+  check(!('set' in single), `the verdicts items of the schema of "${call.label}" hold set: a verdict of one edit names no set`)
 }
 
 // Check that the items of the list key of the schema of a call have the optional string set.
@@ -1541,12 +1573,12 @@ function setReplyWithWiring(inspect, judge) {
   }
 }
 
-// Labellers 1 proposes a set of two edits, and the judge takes both: the first of the prompt as BETTER, the second as SAME.
-// The verdict of the Wiring Inspectors is SAME with two Inspectors, so the sort puts it between the two edits of the set.
-// The merge gets the set together, in the order of the Inspector's report, at the place of its first edit.
+// Labellers 1 proposes a set of two edits, and the judge takes the set as BETTER. The verdict of the Wiring Inspectors is
+// SAME with two Inspectors, so the sort puts it after the set.
+// The merge gets the set together, in the order of the Inspector's report.
 async function setTaken(check) {
   const reply = setReplyWithWiring(label => (label === 'Labellers 1' ? setEdits(label) : label === 'Labellers 2' ? [] : null),
-    edits => edits.map((edit, index) => setVerdict(edit, true, index === 0 ? 'BETTER' : 'SAME')))
+    edits => judged(edits, set => wholeVerdict(set, true, 'BETTER')))
   const run = await runWorkflow(oneDiff({ workers: workers(9) }), { reply })
   if (!ran(check, run)) return
   const key = setKey('Labellers 1')
@@ -1557,10 +1589,10 @@ async function setTaken(check) {
     check(false, `"${LABELLERS_JUDGE}" did not run: ${show(labels(run.calls))}`)
     return
   }
-  checkSetSchema(check, judge, 'verdicts')
-  const judged = promptEdits(judge.prompt) || []
-  check(judged.length === 2 && judged.every(edit => edit.set === key),
-    `the judging prompt of the Labellers gives the edits and keys ${show(judged.map(edit => [edit.new_text, edit.set]))}, not the 2 edits of the set with the key "${key}"`)
+  checkSetVerdictSchema(check, judge, [key])
+  const given = promptEdits(judge.prompt) || []
+  check(given.length === 2 && given.every(edit => edit.set === key),
+    `the judging prompt of the Labellers gives the edits and keys ${show(given.map(edit => [edit.new_text, edit.set]))}, not the 2 edits of the set with the key "${key}"`)
   check(/\bset\b/.test(promptStep(judge.prompt, 4)), `step 4 of the judging prompt does not name the set: ${show(promptStep(judge.prompt, 4))}`)
   check(/Copy [^.]*\bset\b[^.]*unchanged/.test(judge.prompt), 'the judging prompt does not name set in the fields that the judge copies unchanged')
   const merges = run.calls.filter(isMerge)
@@ -1576,24 +1608,29 @@ async function setTaken(check) {
     `the merge prompt gives the edits ${show(merged.map(edit => edit.new_text))}, not first ${show(want)}: the set next to each other in the order of the Inspector's report, then the edit of two Inspectors`)
   const keys = merged.filter(edit => edit.new_text.startsWith('SET-')).map(edit => edit.set)
   check(show(keys) === show([key, key]), `the edits of the set in the merge prompt have the keys ${show(keys)}, not "${key}" each`)
-  const full = run.logs.filter(line => line.includes('is not taken in full'))
+  const full = run.logs.filter(line => /\bset\b.*(refused|dropped)/.test(line))
   check(full.length === 0, `the set is taken in full, and the log holds ${show(full)}`)
   const dropped = ((run.result || {}).dropped || []).filter(entry => entry.crew === 'Labellers')
   check(dropped.length === 0, `the set is taken in full, and dropped lists ${show(dropped)}`)
 }
 
-// Both Labellers propose a set with the key SET_KEY, so the shift has two sets. The judge takes the set of Labellers 2 in full,
-// and only the first edit of the set of Labellers 1. In run 1 it does not take the second, and in run 2 it returns no verdict for it.
+// The log line of a set of the Labellers that gets no verdict.
+function noVerdictLine(label) {
+  return `The set ${setKey(label)} of Labellers has no verdict. It is dropped.`
+}
+
+// Both Labellers propose a set with the key SET_KEY, so the shift has two sets. The judge takes the set of Labellers 2,
+// and not the set of Labellers 1. In run 1 its verdict of that set has take false, and in run 2 it returns no verdict for it.
 async function setPartial(check) {
-  const second = setText(2, 'Labellers 1')
+  const own = set => set[0].inspector === 'Labellers 1'
   const runs = [
-    ['run 1', edit => setVerdict(edit, edit.new_text !== second), [1, 2]],
-    ['run 2', edit => (edit.new_text === second ? null : setVerdict(edit, true)), [1]],
+    ['run 1', set => wholeVerdict(set, !own(set)), [1, 2], 0],
+    ['run 2', set => (own(set) ? null : wholeVerdict(set, true)), [], 1],
   ]
-  const line = `The set ${setKey('Labellers 1')} of Labellers is not taken in full.`
-  const other = `The set ${setKey('Labellers 2')} of Labellers is not taken in full.`
-  for (const [name, verdictOf, returned] of runs) {
-    const reply = setReply(label => (LABELLERS.includes(label) ? setEdits(label) : null), edits => edits.map(verdictOf).filter(Boolean))
+  const line = noVerdictLine('Labellers 1')
+  const other = noVerdictLine('Labellers 2')
+  for (const [name, verdictOf, returned, lines] of runs) {
+    const reply = setReply(label => (LABELLERS.includes(label) ? setEdits(label) : null), edits => judged(edits, verdictOf))
     const run = await runWorkflow(oneDiff({ workers: workers(9) }), { reply })
     if (!ran(check, run)) continue
     const merges = run.calls.filter(isMerge)
@@ -1605,8 +1642,8 @@ async function setPartial(check) {
     const lost = ['new text from Chief Inspector: Line Inspectors', setText(1, 'Labellers 2'), setText(2, 'Labellers 2')].filter(text => !merged.includes(text))
     check(lost.length === 0, `${name}: the merge prompt leaves out ${show(lost)}: the edit of another crew, or the set of Labellers 2, taken in full`)
     const half = [1, 2].map(number => setText(number, 'Labellers 1')).filter(text => merged.includes(text))
-    check(half.length === 0, `${name}: the merge prompt holds ${show(half)}, of the set of Labellers 1, which is not taken in full`)
-    check(logCount(run, line) === 1, `${name}: the log line "${line}" occurs ${logCount(run, line)} times, not once: ${show(run.logs)}`)
+    check(half.length === 0, `${name}: the merge prompt holds ${show(half)}, of the set of Labellers 1, which is not taken`)
+    check(logCount(run, line) === lines, `${name}: the log line "${line}" occurs ${logCount(run, line)} times, not ${lines}: ${show(run.logs)}`)
     check(logCount(run, other) === 0, `${name}: the set of Labellers 2 is taken in full, and the log holds "${other}"`)
     const dropped = ((run.result || {}).dropped || []).filter(entry => entry.crew === 'Labellers').map(entry => entry.summary).sort()
     const want = returned.map(number => setReason(number, 'Labellers 1'))
@@ -1632,7 +1669,7 @@ async function setDuplicate(check) {
   for (const [name, first, later] of orderings) {
     const run = await runWorkflow(oneDiff({ workers: workers(9) }), {
       turns: call => (CREW_LABELS[later].includes(call.label) ? 10 : 1),
-      reply: setReply(inspect, edits => edits.map(edit => setVerdict(edit, true))),
+      reply: setReply(inspect, edits => judged(edits, set => wholeVerdict(set, true), edit => setVerdict(edit, true))),
     })
     if (!ran(check, run)) continue
     const judges = run.calls.filter(isJudge)
@@ -1655,30 +1692,22 @@ async function setDuplicate(check) {
   }
 }
 
-// A verdict of the stub judge with no set field.
-function unmarked(verdict) {
-  const { set, ...rest } = verdict
-  return rest
-}
-
-// The judge leaves out set in the verdict of one edit of the set of Labellers 1, so only the edits of the judging prompt give
-// the set of that verdict. Edit 1 is BETTER and edit 2 is SAME. In runs 1 and 2 the judge takes both edits: the merge gets
-// the set together, with its key in each edit. In run 3 the judge takes the edit with no set in its verdict, and not the
-// other edit: the set is not taken in full, and the merge gets neither edit.
+// Labellers 1 proposes a set, and the judge takes it as BETTER. Only the edits of the judging prompt give the set of a
+// verdict. In run 1 the set verdict has the key of the prompt: the merge gets the set together, with its key in each edit.
+// In run 2 the set verdict has the key of the Inspector's report, which is no key of the prompt: the verdict is refused,
+// the set has no verdict, and the merge gets neither edit.
 async function setKeyMissing(check) {
   const key = setKey('Labellers 1')
-  const line = `The set ${key} of Labellers is not taken in full.`
+  const line = noVerdictLine('Labellers 1')
+  const refused = '1 set verdicts of Labellers name no set of the judging prompt. They are refused.'
   const wiring = `new text from ${WIRING_JUDGE}`
   const texts = setEdits('Labellers 1').map(edit => edit.new_text)
-  // Each run: its name, the number of the edit whose verdict has no set, and the take of edit 1 and of edit 2.
-  const runs = [['run 1', 2, [true, true]], ['run 2', 1, [true, true]], ['run 3', 1, [true, false]]]
-  for (const [name, bare, takes] of runs) {
+  // Each run: its name, and the key of the set verdict.
+  const runs = [['run 1', key], ['run 2', SET_KEY]]
+  for (const [name, given] of runs) {
+    const takes = [given === key]
     const reply = setReplyWithWiring(label => (label === 'Labellers 1' ? setEdits(label) : label === 'Labellers 2' ? [] : null),
-      edits => edits.map(edit => {
-        const number = texts.indexOf(edit.new_text) + 1
-        const verdict = setVerdict(edit, takes[number - 1], number === 1 ? 'BETTER' : 'SAME')
-        return number === bare ? unmarked(verdict) : verdict
-      }))
+      edits => judged(edits, set => ({ ...wholeVerdict(set, true, 'BETTER'), set: given })))
     const run = await runWorkflow(oneDiff({ workers: workers(9) }), { reply })
     if (!ran(check, run)) continue
     const merges = run.calls.filter(isMerge)
@@ -1702,27 +1731,24 @@ async function setKeyMissing(check) {
       check(show(got) === show([2, 2]), `${name}: "Labellers 1" has edit_taken ${show(got)}, not [2,2]`)
     } else {
       const half = texts.filter(text => mergedTexts.includes(text))
-      check(half.length === 0, `${name}: the merge prompt holds ${show(half)}, of the set of Labellers 1, which is not taken in full`)
+      check(half.length === 0, `${name}: the merge prompt holds ${show(half)}, of the set of Labellers 1, which has no verdict`)
       check(mergedTexts.includes(wiring), `${name}: the merge prompt leaves out ${wiring}, the edit of another crew: ${show(mergedTexts)}`)
-      check(logCount(run, line) === 1, `${name}: the log line "${line}" occurs ${logCount(run, line)} times, not once: ${show(run.logs)}`)
-      const want = [1, 2].map(number => setReason(number, 'Labellers 1'))
-      check(show(dropped) === show(want), `${name}: dropped lists the Labellers edits ${show(dropped)}, not ${show(want)}: each verdict of the set`)
+      for (const text of [line, refused]) check(logCount(run, text) === 1, `${name}: the log line "${text}" occurs ${logCount(run, text)} times, not once: ${show(run.logs)}`)
+      check(dropped.length === 0, `${name}: the set has no verdict, and dropped lists ${show(dropped)}`)
       check(show(got) === show([0, 2]), `${name}: "Labellers 1" has edit_taken ${show(got)}, not [0,2]`)
     }
   }
 }
 
-// Labellers 1 proposes a set, and the stub judge returns its verdicts in the reverse of the order of the Inspector's report.
-// The merge gets the set together, in the order of the report. Run 1 has a set of 2 edits. In run 2 the set has 3 edits, the
-// judging prompt shuffles them to the order 2, 1, 3, and edit 1 is BETTER, so the sort puts it before the other two.
+// Labellers 1 proposes a set, and the stub judge takes it. The merge gets the set together, in the order of the
+// Inspector's report. Run 1 has a set of 2 edits. In run 2 the set has 3 edits, the judging prompt shuffles them to the
+// order 2, 1, 3, and the set is BETTER, so the sort puts it first.
 async function setOrder(check) {
   const key = setKey('Labellers 1')
   for (const [name, size] of [['run 1', 2], ['run 2', 3]]) {
     const texts = setEdits('Labellers 1', size).map(edit => edit.new_text)
-    const rank = edit => texts.indexOf(edit.new_text)
     const reply = setReply(label => (label === 'Labellers 1' ? setEdits(label, size) : label === 'Labellers 2' ? [] : null),
-      edits => [...edits].sort((a, b) => rank(b) - rank(a))
-        .map(edit => setVerdict(edit, true, size === 3 && rank(edit) === 0 ? 'BETTER' : 'SAME')))
+      edits => judged(edits, set => wholeVerdict(set, true, size === 3 ? 'BETTER' : 'SAME')))
     const run = await runWorkflow(oneDiff({ workers: workers(9) }), { reply })
     if (!ran(check, run)) continue
     if (size === 3) {
@@ -1744,6 +1770,306 @@ async function setOrder(check) {
       `${name}: the merge prompt gives the edits ${show(mergedTexts)}, not ${show(texts)} next to each other: the set in the order of the Inspector's report`)
     const keys = merged.filter(edit => texts.includes(edit.new_text)).map(edit => edit.set)
     check(show(keys) === show(texts.map(() => key)), `${name}: the edits of the set in the merge prompt have the keys ${show(keys)}, not "${key}" each`)
+  }
+}
+
+// The new_text of each edit of the Labellers sets in the one merge prompt of a run, with its edits. Null when the run has not one merge.
+function mergedSets(check, name, run) {
+  const merges = run.calls.filter(isMerge)
+  if (merges.length !== 1) {
+    check(false, `${name}: one merge expected, got ${show(labels(merges))}`)
+    return null
+  }
+  return (mergeEdits(merges[0].prompt) || []).filter(edit => /^SET-\d+ of Labellers/.test(edit.new_text))
+}
+
+// The reasons of the Labellers edits that the result lists as dropped, sorted.
+function droppedReasons(run) {
+  return ((run.result || {}).dropped || []).filter(entry => entry.crew === 'Labellers').map(entry => entry.summary).sort()
+}
+
+// The log lines of a run that refuse a verdict or drop a set with no verdict.
+function setLogLines(run) {
+  return run.logs.filter(line => /They are refused\.$|has no verdict\. It is dropped\.$/.test(line))
+}
+
+// Labellers 1 proposes a set of three edits, and the judge gives the set one verdict, and no verdict of one edit. In run 1
+// the verdict takes the set: each edit reaches the merge with the rating of the set. In run 2 it does not: no edit reaches
+// the merge, and each edit is in dropped.
+async function setWhole(check) {
+  const texts = setEdits('Labellers 1', 3).map(edit => edit.new_text)
+  const reasons = [1, 2, 3].map(number => setReason(number, 'Labellers 1'))
+  for (const [name, take] of [['run 1', true], ['run 2', false]]) {
+    const reply = setReply(label => (label === 'Labellers 1' ? setEdits(label, 3) : label === 'Labellers 2' ? [] : null),
+      edits => judged(edits, set => ({ ...wholeVerdict(set, take, 'BETTER'), verdict_reason: 'WHOLE' })))
+    const run = await runWorkflow(oneDiff({ workers: workers(9) }), { reply })
+    if (!ran(check, run)) continue
+    const merged = mergedSets(check, name, run)
+    if (!merged) continue
+    const want = take ? texts : []
+    check(show(merged.map(edit => edit.new_text)) === show(want),
+      `${name}: the merge prompt holds the edits of the set ${show(merged.map(edit => edit.new_text))}, not ${show(want)}: the whole set, or no edit of it`)
+    const ratings = merged.map(edit => [edit.correctness, edit.verdict_reason, edit.reason])
+    check(show(ratings) === show(want.map((text, index) => ['BETTER', 'WHOLE', reasons[index]])),
+      `${name}: the edits of the set in the merge prompt have the ratings and reasons ${show(ratings)}, not the verdict of the set with the reason of each edit`)
+    check(show(droppedReasons(run)) === show(take ? [] : reasons), `${name}: dropped lists the Labellers edits ${show(droppedReasons(run))}, not ${show(take ? [] : reasons)}`)
+    check(setLogLines(run).length === 0, `${name}: the set has one verdict, and the log holds ${show(setLogLines(run))}`)
+    checkTaken(check, name, run, { 'Labellers 1': [take ? 3 : 0, 3] })
+  }
+}
+
+// Labellers 1 and Labellers 2 propose two sets that make the same change with other texts. The judge takes the set of
+// Labellers 1, and not the set of Labellers 2. The set that is taken reaches the merge whole, and only its Inspector gets the credit.
+async function setRival(check) {
+  const reply = setReply(label => (LABELLERS.includes(label) ? setEdits(label) : null),
+    edits => judged(edits, set => wholeVerdict(set, set[0].inspector === 'Labellers 1')))
+  const run = await runWorkflow(oneDiff({ workers: workers(9) }), { reply })
+  if (!ran(check, run)) return
+  const judge = run.calls.find(call => call.label === LABELLERS_JUDGE)
+  if (judge) checkSetVerdictSchema(check, judge, LABELLERS.map(setKey))
+  check(judge && /When two sets make the same change, take at most one of them/.test(judge.prompt), 'the judging prompt does not say that the judge takes at most one of two sets that make the same change')
+  const merged = mergedSets(check, 'the run', run)
+  if (!merged) return
+  const want = setEdits('Labellers 1').map(edit => edit.new_text)
+  check(show(merged.map(edit => edit.new_text)) === show(want), `the merge prompt holds the set edits ${show(merged.map(edit => edit.new_text))}, not ${show(want)}: the whole set of Labellers 1, and no edit of Labellers 2`)
+  const credit = merged.map(edit => edit.inspectors)
+  check(show(credit) === show(want.map(() => ['Labellers 1'])), `the edits of the set in the merge prompt list the inspectors ${show(credit)}, not Labellers 1 alone`)
+  const reasons = [1, 2].map(number => setReason(number, 'Labellers 2'))
+  check(show(droppedReasons(run)) === show(reasons), `dropped lists the Labellers edits ${show(droppedReasons(run))}, not ${show(reasons)}: the whole set of Labellers 2`)
+  check(setLogLines(run).length === 0, `each set has one verdict, and the log holds ${show(setLogLines(run))}`)
+  checkTaken(check, 'the run', run, { 'Labellers 1': [2, 2], 'Labellers 2': [0, 2] })
+}
+
+// The sets of set-rival, and the judge replies in the old shape: a verdict in verdicts for one edit of a set. The workflow
+// refuses each such verdict, so no set is taken in part. In run 1 the judge takes edit 1 of Labellers 1 and edit 2 of
+// Labellers 2, and gives no set verdict: no edit of a set reaches the merge. In run 2 it also takes the set of Labellers 2
+// with a set verdict: that set reaches the merge whole, and no edit of Labellers 1 does.
+async function setEditVerdict(check) {
+  const mixed = edit => [setText(1, 'Labellers 1'), setText(2, 'Labellers 2')].includes(edit.new_text)
+  const second = setEdits('Labellers 2').map(edit => edit.new_text)
+  // Each run: its name, the verdicts of the stub judge, the count of them that the workflow refuses, and the sets with no verdict.
+  const runs = [
+    ['run 1', edits => ({ verdicts: edits.map(edit => setVerdict(edit, mixed(edit))), set_verdicts: [] }), 4, LABELLERS],
+    ['run 2', edits => ({ ...judged(edits, set => (set[0].inspector === 'Labellers 2' ? wholeVerdict(set, true) : null)), verdicts: edits.filter(mixed).map(edit => setVerdict(edit, true)) }), 2, ['Labellers 1']],
+  ]
+  for (const [name, judge, refused, bare] of runs) {
+    const run = await runWorkflow(oneDiff({ workers: workers(9) }), { reply: setReply(label => (LABELLERS.includes(label) ? setEdits(label) : null), judge) })
+    if (!ran(check, run)) continue
+    const line = `${refused} verdicts of Labellers judge one edit of a set, not the whole set. They are refused.`
+    check(logCount(run, line) === 1, `${name}: the log line "${line}" occurs ${logCount(run, line)} times, not once: ${show(run.logs)}`)
+    for (const label of LABELLERS) {
+      const count = Number(bare.includes(label))
+      check(logCount(run, noVerdictLine(label)) === count, `${name}: the log line "${noVerdictLine(label)}" occurs ${logCount(run, noVerdictLine(label))} times, not ${count}: ${show(run.logs)}`)
+    }
+    const merged = mergedSets(check, name, run)
+    if (!merged) continue
+    const want = bare.includes('Labellers 2') ? [] : second
+    check(show(merged.map(edit => edit.new_text)) === show(want), `${name}: the merge prompt holds the set edits ${show(merged.map(edit => edit.new_text))}, not ${show(want)}: a set whole, or no edit of it`)
+    const other = 'new text from Chief Inspector: Line Inspectors'
+    check(run.calls.filter(isMerge)[0].prompt.includes(other), `${name}: the merge prompt leaves out "${other}", the edit of another crew`)
+    checkTaken(check, name, run, { 'Labellers 1': [0, 2], 'Labellers 2': [want.length, 2] })
+  }
+}
+
+// The edits of the equal-set cases. Two Inspectors that pick the same numbers propose equal sets.
+const EQUAL_EDITS = [1, 2, 3].map(number => ({ file: 'a.py', old_text: `equal old text ${number}`, new_text: `EQUAL-${number}` }))
+const SET_PAIR = ['Labellers 1', 'Wiring Inspectors 1']
+const CREW_ORDERINGS = [['ordering A', 'Labellers', 'Wiring Inspectors'], ['ordering B', 'Wiring Inspectors', 'Labellers']]
+
+// The set of one Inspector: the edits of EQUAL_EDITS with these numbers, in this order, with the key SET_KEY.
+function equalSet(label, numbers) {
+  return numbers.map(number => ({ ...EQUAL_EDITS[number - 1], kind: 'fix', reason: `Edit ${number} of ${label}.`, proof: { kind: 'rule' }, set: SET_KEY }))
+}
+
+// One edit of an Inspector that is in no set.
+function ownEdit(label) {
+  return { file: 'b.py', old_text: ownText(label), new_text: `OWN-FIX of ${label}`, kind: 'fix', reason: `Found by ${label}.`, proof: { kind: 'rule' } }
+}
+
+// The reply of the equal-set cases. edits(label) gives the edits of an Inspector, and null gives none. The stub judge
+// gives a verdict for each edit in no set of its prompt, with the take of take(edit), and one for each set, which it takes
+// when take is true for each edit of the set. edit.inspector holds the label of the Inspector.
+function equalReply(edits, take) {
+  return (call, keys) => {
+    if (keys.includes('edits')) return { ...emptyInspection(call, keys), edits: edits(call.label) || [] }
+    if (!keys.includes('verdicts')) return null
+    return { ...stubReply(call, keys), ...judged(promptEdits(call.prompt) || [], set => wholeVerdict(set, set.every(take)), edit => setVerdict(edit, take(edit))) }
+  }
+}
+
+// The times that the prompts of calls hold each edit of EQUAL_EDITS with these numbers.
+function heldTimes(calls, numbers) {
+  return numbers.map(number => calls.reduce((sum, call) => sum + occurrences(call.prompt, EQUAL_EDITS[number - 1].new_text), 0))
+}
+
+// Check the edit_taken value of each Inspector of want, an object of label to value.
+function checkTaken(check, name, run, want) {
+  const entries = inspectorEntries(run)
+  for (const [label, value] of Object.entries(want)) {
+    const entry = entries.find(item => item.label === label)
+    const got = entry && entry.metrics && entry.metrics.edit_taken
+    check(show(got) === show(value), `${name}: "${label}" has edit_taken ${show(got)}, not ${show(value)}`)
+  }
+}
+
+// Check that one merge runs, and that its prompt holds each edit of EQUAL_EDITS with these numbers times times.
+// With credit, each of those edits in the merge prompt lists each Inspector of credit.
+function checkMerged(check, name, run, numbers, times, credit = []) {
+  const merges = run.calls.filter(isMerge)
+  if (merges.length !== 1) {
+    check(false, `${name}: one merge expected, got ${show(labels(merges))}`)
+    return
+  }
+  const held = heldTimes(merges, numbers)
+  check(held.every(n => n === times), `${name}: the merge prompt holds the edits ${show(numbers.map(n => EQUAL_EDITS[n - 1].new_text))} ${show(held)} times, not ${times} each`)
+  for (const edit of (mergeEdits(merges[0].prompt) || []).filter(item => item.new_text.startsWith('EQUAL-'))) {
+    const absent = credit.filter(label => !(edit.inspectors || []).includes(label))
+    check(absent.length === 0, `${name}: the inspectors of ${edit.new_text} in the merge prompt leave out ${show(absent)}: ${show(edit.inspectors)}`)
+  }
+}
+
+// The Inspectors of the cases set-same and set-same-rejected: Labellers 1 and Wiring Inspectors 1 propose equal sets, in
+// opposite orders. Labellers 2 and Wiring Inspectors 2 propose one edit each, and the judge takes only that of Wiring Inspectors 2.
+function pairEdits(label) {
+  if (label === 'Labellers 1') return equalSet(label, [1, 2])
+  if (label === 'Wiring Inspectors 1') return equalSet(label, [2, 1])
+  if (label === 'Labellers 2' || label === 'Wiring Inspectors 2') return [ownEdit(label)]
+  return null
+}
+
+// Run the Inspectors of pairEdits in each ordering: the crew first judges first, and the crew later reports after that call.
+// The set reaches only the judging call of the crew first, and its two edits leave the crew later.
+// takeSet(edit) gives the take of each edit of the set. verify(name, run) adds the checks of the case.
+async function equalPairRuns(check, takeSet, verify) {
+  for (const [name, first, later] of CREW_ORDERINGS) {
+    const run = await runWorkflow(oneDiff({ workers: workers(9) }), {
+      turns: call => (CREW_LABELS[later].includes(call.label) ? 10 : 1),
+      reply: equalReply(pairEdits, edit => (edit.set ? takeSet(edit) : edit.inspector === 'Wiring Inspectors 2')),
+    })
+    if (!ran(check, run)) continue
+    const firstJudge = run.calls.find(call => call.label === `Chief Inspector: ${first}`)
+    const laterJudge = run.calls.find(call => call.label === `Chief Inspector: ${later}`)
+    if (!firstJudge || !laterJudge) {
+      check(false, `${name}: the judging calls ${show(labels(run.calls.filter(isJudge)))} leave out the ${first} or the ${later}`)
+      continue
+    }
+    check(firstJudge.end < laterJudge.start, `${name}: the judging call of the ${first} does not end before the one of the ${later} starts`)
+    const all = heldTimes(run.calls.filter(isJudge), [1, 2])
+    check(show(all) === show([1, 1]), `${name}: the judging prompts hold the edits EQUAL-1 and EQUAL-2 of the equal sets ${show(all)} times, not one time each`)
+    const own = heldTimes([firstJudge], [1, 2])
+    check(show(own) === show([1, 1]), `${name}: the prompt of "${firstJudge.label}" holds EQUAL-1 and EQUAL-2 ${show(own)} times, not the set that reached a judging call first`)
+    const line = `2 duplicate edits of ${later} left out.`
+    check(logCount(run, line) === 1, `${name}: the log line "${line}" occurs ${logCount(run, line)} times, not once: ${show(run.logs)}`)
+    verify(name, run)
+  }
+}
+
+// Labellers 1 and Wiring Inspectors 1 propose equal sets, and the judge takes the set. One judging call gets the set, and
+// each of the two Inspectors gets the full credit. No other Inspector gets credit from the set.
+async function setSame(check) {
+  await equalPairRuns(check, () => true, (name, run) => {
+    checkMerged(check, name, run, [1, 2], 1, SET_PAIR)
+    checkTaken(check, name, run, { 'Labellers 1': [2, 2], 'Wiring Inspectors 1': [2, 2], 'Labellers 2': [0, 1], 'Wiring Inspectors 2': [1, 1] })
+  })
+}
+
+// The sets of set-same, and the judge does not take EQUAL-2. The set is not taken, so no Inspector gets credit from it.
+async function setSameRejected(check) {
+  await equalPairRuns(check, edit => edit.new_text !== EQUAL_EDITS[1].new_text, (name, run) => {
+    const lines = ((run.result || {}).dropped || []).filter(entry => /^Edit [12] of /.test(entry.summary))
+    check(lines.length === 2, `${name}: dropped lists ${show(lines)}, not the two edits of the one set that a judge got`)
+    checkMerged(check, name, run, [1, 2], 0)
+    checkTaken(check, name, run, { 'Labellers 1': [0, 2], 'Wiring Inspectors 1': [0, 2], 'Labellers 2': [0, 1], 'Wiring Inspectors 2': [1, 1] })
+  })
+}
+
+// Labellers 1 and Labellers 2, of one crew, propose equal sets. The judging prompt holds the set once, and each of them gets the credit.
+async function setSameCrew(check) {
+  const sets = { 'Labellers 1': [1, 2], 'Labellers 2': [2, 1] }
+  const run = await runWorkflow(oneDiff({ workers: workers(9) }), {
+    reply: equalReply(label => sets[label] && equalSet(label, sets[label]), () => true),
+  })
+  if (!ran(check, run)) return
+  const judges = run.calls.filter(isJudge)
+  check(show(labels(judges)) === show([LABELLERS_JUDGE]), `the judging calls are ${show(labels(judges))}, not only "${LABELLERS_JUDGE}"`)
+  const held = heldTimes(judges, [1, 2])
+  check(show(held) === show([1, 1]), `the judging prompts hold the edits EQUAL-1 and EQUAL-2 of the equal sets ${show(held)} times, not one time each`)
+  const line = '2 duplicate edits of Labellers left out.'
+  check(logCount(run, line) === 1, `the log line "${line}" occurs ${logCount(run, line)} times, not once: ${show(run.logs)}`)
+  checkMerged(check, 'the run', run, [1, 2], 1, LABELLERS)
+  checkTaken(check, 'the run', run, { 'Labellers 1': [2, 2], 'Labellers 2': [2, 2] })
+}
+
+// Wiring Inspectors 1, Labellers 1, and Parts Clerks 1 propose equal sets, and the judging call of the Wiring Inspectors returns
+// nothing on each try. The set still reaches one judging call that returns, when the other crews report while the failed call
+// runs (ordering A), and when they report after it ends (ordering B). In ordering C, each try of that call throws.
+async function setSameFailed(check) {
+  const sets = { 'Wiring Inspectors 1': [1, 2], 'Labellers 1': [2, 1], 'Parts Clerks 1': [1, 2] }
+  const failing = call => call.label === WIRING_JUDGE
+  const others = [...CREW_LABELS.Labellers, ...CREW_LABELS['Parts Clerks']]
+  const reportEnds = run => ['Labellers', 'Parts Clerks']
+    .map(crew => Math.max(...run.calls.filter(call => CREW_LABELS[crew].includes(call.label)).map(call => (call.end === null ? Infinity : call.end))))
+  const during = (ends, tries) => ends.every(end => end > tries[0].start && end < tries[0].end)
+  const orderings = [
+    ['ordering A', 'none', call => (failing(call) ? 20 : others.includes(call.label) ? 5 : 1), during, 'report while the first try runs'],
+    ['ordering B', 'none', call => (others.includes(call.label) ? 10 : 1), (ends, tries) => ends.every(end => end > tries[1].end), 'report after the second try ends'],
+    ['ordering C', 'fail', call => (failing(call) ? 20 : others.includes(call.label) ? 5 : 1), during, 'report while the first try runs'],
+  ]
+  for (const [name, hook, turns, timed, when] of orderings) {
+    const run = await runWorkflow(oneDiff({ workers: workers(9) }), {
+      turns,
+      [hook]: failing,
+      reply: equalReply(label => sets[label] && equalSet(label, sets[label]), () => true),
+    })
+    if (!ran(check, run)) continue
+    const tries = run.calls.filter(failing).sort((a, b) => a.start - b.start)
+    if (tries.length < 2) {
+      check(false, `${name}: "${WIRING_JUDGE}" ran ${tries.length} times, not on each of the 2 tries`)
+      continue
+    }
+    check(timed(reportEnds(run), tries), `${name}: the Labellers and the Parts Clerks do not ${when} of "${WIRING_JUDGE}": ${show(reportEnds(run))}`)
+    const judged = run.calls.filter(call => isJudge(call) && !failing(call))
+    const held = heldTimes(judged, [1, 2])
+    check(show(held) === show([1, 1]),
+      `${name}: the judging calls that return ${show(labels(judged))} hold the edits EQUAL-1 and EQUAL-2 ${show(held)} times, not one time each`)
+    checkMerged(check, name, run, [1, 2], 1)
+    checkTaken(check, name, run, { 'Labellers 1': [2, 2], 'Parts Clerks 1': [2, 2] })
+  }
+}
+
+// Labellers 1 and Parts Clerks 1 propose equal sets, and the set of Wiring Inspectors 1 shares only some edits with them. The
+// set of the Wiring Inspectors stays, and its Inspector gets credit only from its own set. Runs 1 and 2 have sets of two
+// edits that share one. In runs 3 and 4, the set of the Wiring Inspectors is a part of the other set. The judge does not take
+// the set of the Wiring Inspectors in runs 1 and 3, and not the other set in runs 2 and 4. Each run has two orderings:
+// the Wiring Inspectors report first, or they report after the other crews.
+async function setOverlap(check) {
+  // Each shape: its name, the numbers of the equal sets, the numbers of the set of the Wiring Inspectors, and whether the judge takes it.
+  const shapes = [['run 1', [1, 2], [1, 3], false], ['run 2', [1, 2], [1, 3], true], ['run 3', [1, 2, 3], [1, 2], false], ['run 4', [1, 2, 3], [1, 2], true]]
+  const runs = shapes.flatMap(([name, ...rest]) => [[`${name}, Wiring Inspectors first`, true, ...rest], [`${name}, Wiring Inspectors last`, false, ...rest]])
+  const late = [...CREW_LABELS.Labellers, ...CREW_LABELS['Parts Clerks']]
+  for (const [name, wiringFirst, equal, wiring, wiringTaken] of runs) {
+    const sets = { 'Labellers 1': equal, 'Parts Clerks 1': [...equal].reverse(), 'Wiring Inspectors 1': wiring }
+    const run = await runWorkflow(oneDiff({ workers: workers(9) }), {
+      turns: call => ((wiringFirst ? late : CREW_LABELS['Wiring Inspectors']).includes(call.label) ? 10 : 1),
+      reply: equalReply(label => sets[label] && equalSet(label, sets[label]), edit => (edit.inspector === 'Wiring Inspectors 1') === wiringTaken),
+    })
+    if (!ran(check, run)) continue
+    const starts = run.calls.filter(isJudge).map(call => [call.label === WIRING_JUDGE, call.start])
+    const wiringStart = (starts.find(([own]) => own) || [])[1]
+    const otherStarts = starts.filter(([own]) => !own).map(([, start]) => start)
+    check(wiringStart !== undefined && otherStarts.every(start => (start > wiringStart) === wiringFirst),
+      `${name}: the judging calls start in the order ${show(run.calls.filter(isJudge).map(call => [call.label, call.start]))}, not the order of the run`)
+    const numbers = [1, 2, 3]
+    const want = numbers.map(number => Number(equal.includes(number)) + Number(wiring.includes(number)))
+    const held = heldTimes(run.calls.filter(isJudge), numbers)
+    check(show(held) === show(want), `${name}: the judging prompts hold the edits EQUAL-1 to EQUAL-3 ${show(held)} times, not ${show(want)}: one set of the equal sets, and the set of the Wiring Inspectors`)
+    const judge = run.calls.find(call => call.label === WIRING_JUDGE)
+    const own = judge ? heldTimes([judge], wiring) : []
+    check(own.length > 0 && own.every(n => n === 1), `${name}: the prompt of "${WIRING_JUDGE}" holds the edits of its own set ${show(own)} times, not one time each`)
+    const full = (size, taken) => [taken ? size : 0, size]
+    checkTaken(check, name, run, {
+      'Labellers 1': full(equal.length, !wiringTaken), 'Parts Clerks 1': full(equal.length, !wiringTaken), 'Wiring Inspectors 1': full(wiring.length, wiringTaken),
+    })
   }
 }
 
@@ -1994,6 +2320,14 @@ const CASES = [
   ['set-duplicate', setDuplicate],
   ['set-key-missing', setKeyMissing],
   ['set-order', setOrder],
+  ['set-whole', setWhole],
+  ['set-rival', setRival],
+  ['set-edit-verdict', setEditVerdict],
+  ['set-same', setSame],
+  ['set-same-rejected', setSameRejected],
+  ['set-same-crew', setSameCrew],
+  ['set-same-failed', setSameFailed],
+  ['set-overlap', setOverlap],
   ['design-finding-judged', designFindingJudged],
   ['review-crew-no-finding', reviewCrewNoFinding],
   ['review-no-finding', reviewNoFinding],
@@ -2012,18 +2346,43 @@ function withTimeout(promise) {
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
 }
 
+// Run the case with this name in this thread, and return its problems.
+async function caseProblems(name) {
+  const [, run] = CASES.find(([caseName]) => caseName === name)
+  const problems = []
+  const check = (condition, detail) => {
+    if (!condition) problems.push(detail)
+  }
+  try {
+    await withTimeout(run(check))
+  } catch (error) {
+    problems.push(`the case throws ${error && error.stack ? error.stack.split('\n')[0] : error}`)
+  }
+  return problems
+}
+
+// Run the case with this name in a worker thread, and return its problems. A wrong build can loop on promises that are
+// already settled. That loop blocks each timer of its thread, so the timer of this thread stops the worker.
+function caseInWorker(name) {
+  return new Promise(resolve => {
+    const worker = new Worker(__filename, { workerData: { name } })
+    let timer = null
+    const finish = problems => {
+      clearTimeout(timer)
+      worker.terminate()
+      resolve(problems)
+    }
+    timer = setTimeout(() => finish([`the case did not end in ${WORKER_TIMEOUT_MS} ms, and its own time limit did not stop it`]), WORKER_TIMEOUT_MS)
+    worker.on('message', finish)
+    worker.on('error', error => finish([`the worker throws ${error && error.message}`]))
+    worker.on('exit', code => finish([`the worker exits with code ${code} and no result`]))
+  })
+}
+
 async function main() {
   const failed = []
-  for (const [name, run] of CASES) {
-    const problems = []
-    const check = (condition, detail) => {
-      if (!condition) problems.push(detail)
-    }
-    try {
-      await withTimeout(run(check))
-    } catch (error) {
-      problems.push(`the case throws ${error && error.stack ? error.stack.split('\n')[0] : error}`)
-    }
+  for (const [name] of CASES) {
+    const problems = await caseInWorker(name)
     if (problems.length) failed.push(name)
     for (const problem of problems) console.error(`qc_workflow: FAIL ${name}: ${problem}`)
   }
@@ -2035,4 +2394,5 @@ async function main() {
   console.log('qc_workflow: selftest passed')
 }
 
-main()
+if (isMainThread) main()
+else caseProblems(workerData.name).then(problems => parentPort.postMessage(problems))

@@ -1,29 +1,33 @@
 #!/usr/bin/env python3
-"""binc Finance: check a model assignment for the binc roles.
+"""binc Finance: check a model assignment for the binc roles, and report the tokens and the cost of a period.
 
-An assignment is finance.json: the budget profile, the models it was built
-from (most capable first), and a model, an effort, and a reason for each
-role in roles.json. It can also hold the prices of the models. A judge
-ranks above the crew that it judges: a more capable model, or the same
-model at a higher effort.
+An assignment is finance.json: the budget profile, the models it was built from (most capable first), and a
+model, an effort, and a reason for each role in roles.json. The assignment also holds the prices of the models,
+and the date when Finance read them. A judge ranks above the crew that it judges: a more capable model, or the
+same model at a higher effort.
 
-Usage: binc finance targets <profile> | validate <file> | cost [--period NAME]... | --selftest
+Usage: binc finance targets <profile> | validate <file> | cost [--period NAME]...
+       | payroll [--period NAME]... [--tokens] [--color auto|always|never] | --selftest
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from typing import Iterator
 
 PLUGIN_DIR = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
 sys.path.insert(0, str(PLUGIN_DIR / "skills" / "hr" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hr  # noqa: E402
 from binc_state import primary_of, state_dir  # noqa: E402
+from payroll import Payroll, use_colour  # noqa: E402
 
 PROFILES = ("lean", "standard", "max")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -34,7 +38,10 @@ JUDGES = {"chief-inspector": "inspector", "principal": "tech-lead"}
 ASSIGNMENT_KEYS = {"profile", "models", "roles"}
 # Each price is for one million tokens of one kind.
 PRICE_KEYS = tuple(hr.TOKEN_KEYS)
-RULE_OF_THUMB = "no prices in the environment: a higher tier and more effort cost more"
+PRICE_MAX_AGE_DAYS = 30
+# The source of the prices key when a search found no price at all.
+NO_PRICE_SOURCE = "none"
+KEYS_PROBLEM = "the assignment must have the keys profile, models, and roles, and can have prices"
 
 
 @dataclass
@@ -44,10 +51,12 @@ class FinanceParams:
     Attributes:
         roles_file: The roles catalogue, with each role's needs.
         state: The project's state folder. Default: the folder of the current project.
+        today: The date that prices_due compares as_of with. Default: the date of the host.
     """
 
     roles_file: Path = field(default_factory=lambda: PLUGIN_DIR / "roles.json")
     state: Path = field(default_factory=lambda: state_dir("."))
+    today: date = field(default_factory=date.today)
 
 
 class Finance:
@@ -68,10 +77,10 @@ class Finance:
         sys.exit(1)
 
     def validate(self, assignment: dict) -> list[str]:
-        """Return the problems of an assignment. An empty list means it is valid."""
+        """Return the problems of the form of an assignment. Presence and age of prices are checked by prices_due."""
         problems = []
         if not ASSIGNMENT_KEYS <= set(assignment) or set(assignment) - ASSIGNMENT_KEYS - {"prices"}:
-            return ["the assignment must have the keys profile, models, and roles, and can have prices"]
+            return [KEYS_PROBLEM]
         profile, models, roles = assignment["profile"], assignment["models"], assignment["roles"]
         if profile not in PROFILES:
             problems.append(f"profile must be one of {', '.join(PROFILES)}")
@@ -127,6 +136,10 @@ class Finance:
             problems.append("prices: the source is empty")
         if not isinstance(prices["models"], dict):
             return problems + ["prices: models must map each model to its prices"]
+        if not prices["models"] and prices["source"] != NO_PRICE_SOURCE:
+            problems.append(f"prices: models is empty, so the source must be {NO_PRICE_SOURCE}")
+        if prices["models"] and prices["source"] == NO_PRICE_SOURCE:
+            problems.append(f"prices: the source is {NO_PRICE_SOURCE}, so models must be empty")
         for model, price in prices["models"].items():
             if model not in models:
                 problems.append(f"prices: model {model!r} is not in models")
@@ -135,6 +148,28 @@ class Finance:
                     for value in price.values()):
                 problems.append(f"prices: {model} needs exactly {', '.join(PRICE_KEYS)}, each a number")
         return problems
+
+    def prices_due(self, assignment: dict) -> list[str]:
+        """Return the problems that make step 3 of /binc:finance due: no prices, or an as_of out of range.
+
+        It reads the clock through FinanceParams.today. No problem when prices is not
+        an object or as_of is not a date, because validate names that fault.
+        """
+        if "prices" not in assignment:
+            return ["no prices: do step 3 of /binc:finance"]
+        prices = assignment["prices"]
+        if not isinstance(prices, dict):
+            return []
+        try:
+            as_of = date.fromisoformat(str(prices.get("as_of")))
+        except ValueError:
+            return []
+        if as_of > self.params.today:
+            return [f"prices: as_of {prices['as_of']} is after today"]
+        if (self.params.today - as_of).days > PRICE_MAX_AGE_DAYS:
+            return [f"prices: as_of {prices['as_of']} is more than {PRICE_MAX_AGE_DAYS} days old: "
+                    f"do step 3 of /binc:finance"]
+        return []
 
     def load_assignment(self) -> dict | None:
         """Return the project's finance.json, or None when it does not exist. Fails on a problem.
@@ -156,27 +191,17 @@ class Finance:
         With no periods, the latest period, as in binc hr review. With no period at all, each task.
         The tier and the effort come from the profile of finance.json, or standard with no file.
         """
-        staff = hr.Hr(hr.HrParams(state=self.params.state))
-        if not periods:
-            period = staff.current_period()
-            periods = [period["name"]] if period else None
+        periods = self.default_periods(periods)
         assignment = self.load_assignment() or {}
         profile = assignment.get("profile", "standard")
         prices = assignment.get("prices")
         rows: dict[tuple[str, str], dict] = {}
-        for path in staff.worker_files(alumni=True):
-            person = hr.Personnel.load(path)
-            if person.role not in self.roles:
-                continue
-            for task in person.log:
-                if periods is not None and task.get("period") not in periods:
-                    continue
-                for tokens in hr.token_runs(task):
-                    row = rows.setdefault((person.role, tokens.get("model") or "-"),
-                                          {**dict.fromkeys(PRICE_KEYS, 0), "tasks": 0, "wall_s": 0})
-                    for key in (*PRICE_KEYS, "wall_s"):
-                        row[key] += tokens.get(key, 0)
-                    row["tasks"] += tokens.get("tasks", 1)
+        for person, tokens in self.record_runs(periods):
+            row = rows.setdefault((person.role, tokens.get("model") or "-"),
+                                  {**dict.fromkeys(PRICE_KEYS, 0), "tasks": 0, "wall_s": 0})
+            for key in (*PRICE_KEYS, "wall_s"):
+                row[key] += tokens.get(key, 0)
+            row["tasks"] += tokens.get("tasks", 1)
 
         lines = []
         total, unpriced = 0.0, 0
@@ -196,12 +221,40 @@ class Finance:
             counts = " ".join(f"{key} {row[key]}" for key in PRICE_KEYS)
             lines.append(f"{role} {model} {' '.join(targets[role])} {counts} cost {amount} time {row['wall_s']} s")
         lines.append(f"total time {sum(row['wall_s'] for row in rows.values())} s")
-        if prices:
+        if not prices:
+            assignment_path = primary_of(self.params.state) / "finance.json"
+            lines.append(f"no prices in {assignment_path}: do step 3 of /binc:finance")
+        elif prices["source"] == NO_PRICE_SOURCE:
+            lines.append(f"no prices: step 3 of /binc:finance found no price source on {prices['as_of']}")
+        else:
             lines.append(f"total cost {total:.2f}, {unpriced} {'task' if unpriced == 1 else 'tasks'} with no price")
             lines.append(f"prices as of {prices['as_of']}, from {prices['source']}")
-        else:
-            lines.append(RULE_OF_THUMB)
         return lines
+
+    def default_periods(self, periods: list[str] | None) -> list[str] | None:
+        """Return periods, or with no periods the latest period, as in binc hr review. None when no period exists."""
+        if periods:
+            return periods
+        period = hr.Hr(hr.HrParams(state=self.params.state)).current_period()
+        return [period["name"]] if period else None
+
+    def record_runs(self, periods: list[str] | None) -> Iterator[tuple[hr.Personnel, dict]]:
+        """Yield each worker of a role in roles.json, fired workers too, with each token run of its tasks in periods.
+
+        With periods of None, each task counts.
+        """
+        for path in hr.Hr(hr.HrParams(state=self.params.state)).worker_files(alumni=True):
+            person = hr.Personnel.load(path)
+            if person.role not in self.roles:
+                continue
+            for task in person.log:
+                if periods is None or task.get("period") in periods:
+                    for tokens in hr.token_runs(task):
+                        yield person, tokens
+
+    def payroll(self, periods: list[str] | None, colour: bool = False, split: bool = False) -> list[str]:
+        """Return the lines of the payroll report of periods. colour adds ANSI codes, and split the token counts."""
+        return Payroll(self).report(periods, colour=colour, split=split)
 
     def price_of(self, model: str, prices: dict) -> dict | None:
         """Return the prices of a task's model.
@@ -220,14 +273,22 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", metavar="command")
     targets = commands.add_parser("targets", help="Print the tier and effort of each role under a profile.")
     targets.add_argument("profile", choices=PROFILES, help="The budget profile.")
-    validate = commands.add_parser("validate", help="Check an assignment file. Exits 1 on any problem.")
+    validate = commands.add_parser("validate", help="Check an assignment file and the age of its prices. "
+                                                    "Exits 1 on any problem.")
     validate.add_argument("file", type=Path, help="The assignment file, such as finance.json.")
     cost = commands.add_parser("cost", help="Print the tokens and the cost of each role for a period.")
     cost.add_argument("--period", action="append", dest="periods",
                       help="A period to report. Give it once for each period. Default: the latest period.")
+    payroll = commands.add_parser("payroll", help="Print the tokens and the cost of each department, role, and "
+                                                  "model for a period, with the Chief Engineer.")
+    payroll.add_argument("--period", action="append", dest="periods",
+                         help="A period to report. Give it once for each period. Default: the latest period.")
+    payroll.add_argument("--tokens", action="store_true",
+                         help="Add the input, cache write, cache read, and output counts of each line.")
+    payroll.add_argument("--color", choices=("auto", "always", "never"), default="auto",
+                         help="Colour the report: auto only on a terminal and with no NO_COLOR.")
     args = parser.parse_args()
     if args.selftest:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         import finance_test
         finance_test.selftest()
         return
@@ -241,7 +302,18 @@ def main() -> None:
     if args.command == "cost":
         print("\n".join(Finance().cost(args.periods)))
         return
-    problems = Finance().validate(json.loads(args.file.read_text()))
+    if args.command == "payroll":
+        colour = use_colour(args.color, sys.stdout.isatty(), os.environ)
+        lines = Finance().payroll(args.periods, colour=colour, split=args.tokens)
+        # The report has characters outside ASCII, such as the rules and the bars.
+        sys.stdout.reconfigure(encoding="utf-8")
+        print("\n".join(lines))
+        return
+    finance = Finance()
+    assignment = json.loads(args.file.read_text())
+    problems = finance.validate(assignment)
+    if problems != [KEYS_PROBLEM]:
+        problems += finance.prices_due(assignment)
     for problem in problems:
         print(f"problem: {problem}", file=sys.stderr)
     if problems:

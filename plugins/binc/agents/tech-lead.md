@@ -34,6 +34,8 @@ confirms and keeps. Report nothing that you cannot point at.
 - Do not change any file. You have no tool for it.
 - Do not report a matter of taste as a finding.
 - Do not report a nit.
+- Do not report a design with an `[approved` marker as unrequested scope.
+  It is the Client's request, so a finding never deletes it.
 
 Read your personnel file first, and end with your performance report.
 Follow the company policy in `policy.md`. Your personnel file gives its path.

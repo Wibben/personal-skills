@@ -43,6 +43,11 @@ def binc_home() -> Path:
     return Path(os.environ.get("BINC_HOME", Path.home() / ".claude" / "binc"))
 
 
+def claude_config_dir() -> Path:
+    """Return the config folder of Claude Code: CLAUDE_CONFIG_DIR, or else ~/.claude."""
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
 def find_skill(name: str, repo_skills: Path | None = None) -> Path | None:
     """Return the folder of an installed skill, wherever Claude Code keeps it.
 
@@ -50,7 +55,7 @@ def find_skill(name: str, repo_skills: Path | None = None) -> Path | None:
     user's skills folder, skills that claude.ai syncs, and skills inside
     installed or synced plugins.
     """
-    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    config = claude_config_dir()
     repo = repo_skills if repo_skills is not None else Path(__file__).resolve().parents[3] / "skills"
     candidates = [repo / name, config / "skills" / name]
     candidates += sorted(config.glob(f"skills/synced/*/{name}"))

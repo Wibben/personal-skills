@@ -4,35 +4,26 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from test_support import CASE_TIMEOUT, case_commit, case_env, case_git, case_refusal, case_show  # noqa: E402
+
 # Each case makes its own git repository and its own BINC_HOME in a temporary folder, and runs qc_parts.py as a
 # command in a folder that is not in a repository, so the cases do not depend on how the code is split. No case
 # reads or changes the project repository or a real state folder.
 
 CASE_SCRIPT = Path(__file__).resolve().with_name("qc_parts.py")
-# Seconds for one run of the tool. A wrong build can loop forever.
-CASE_TIMEOUT = 60
 CASE_NAME = "QC Parts Tester"
 CASE_EMAIL = "qc-parts@example.com"
 CASE_HEAD = "# Scope of the case\n\nThe stage adds the files of the case.\n"
-# A path character: a file name in a bullet has none of them just before it or just after it.
-CASE_PATH_CHAR = r"[\w./-]"
 
 # The files of one part, and its changed lines.
 Part = tuple[list[str], int]
-
-
-def case_env(**extra: str) -> dict[str, str]:
-    """Return an environment with no GIT_ variable, no BINC_SESSION, and no global git config, plus extra."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_") and key != "BINC_SESSION"}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", **extra)
-    return env
 
 
 def case_raw(tree: Path, *args: str) -> str:
@@ -41,31 +32,14 @@ def case_raw(tree: Path, *args: str) -> str:
                           check=True).stdout
 
 
-def case_git(tree: Path, *args: str) -> str:
-    """Run git in tree, and return its stripped stdout."""
-    return case_raw(tree, *args).strip()
+def case_bytes(tree: Path, *args: str) -> bytes:
+    """Run git in tree, and return its stdout as bytes, with no decode and no change of the line ends."""
+    return subprocess.run(["git", "-C", str(tree), *args], env=case_env(), capture_output=True, check=True).stdout
 
 
 def case_text(tag: str, count: int) -> str:
     """Return count lines that each name tag and their number."""
     return "".join(f"{tag} line {number}\n" for number in range(1, count + 1))
-
-
-def case_commit(tree: Path, subject: str, files: dict[str, str | bytes | None], body: str = "") -> str:
-    """Write each file with its text or bytes, delete each file with None, commit all, and return the full hash."""
-    for name, content in files.items():
-        path = tree / name
-        if content is None:
-            path.unlink()
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(content, bytes):
-            path.write_bytes(content)
-        else:
-            path.write_text(content)
-    case_git(tree, "add", "-A")
-    case_git(tree, "commit", "-q", "--allow-empty", "-m", subject, *(["-m", body] if body else []))
-    return case_git(tree, "rev-parse", "HEAD")
 
 
 def case_repo(folder: Path, files: dict[str, str | bytes | None] | None = None) -> tuple[Path, str]:
@@ -99,10 +73,6 @@ def case_run(folder: Path, repo: Path, base: str, out: Path | str, head: Path | 
                                        BINC_HOME=str(folder / "binc-home")))
 
 
-def case_show(result: subprocess.CompletedProcess) -> str:
-    return f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}"
-
-
 def case_list(result: subprocess.CompletedProcess, what: str) -> list[dict]:
     """Assert that the run exits 0 and that stdout is one JSON list, and return the list."""
     assert result.returncode == 0, f"{what}: qc_parts.py does not exit 0: {case_show(result)}"
@@ -116,7 +86,7 @@ def case_list(result: subprocess.CompletedProcess, what: str) -> list[dict]:
 
 def case_diffs(repo: Path, base: str, files: list[str]) -> set[str]:
     """Return the diff of files from base to HEAD, with the rename detection of git and without it."""
-    return {case_raw(repo, "diff", *options, base, "HEAD", "--", *files).strip("\n")
+    return {case_raw(repo, "--literal-pathspecs", "diff", *options, base, "HEAD", "--", *files).strip("\n")
             for options in ([], ["--no-renames"])}
 
 
@@ -135,7 +105,9 @@ def case_bullets(scope: str) -> list[str]:
 
 
 def case_names(bullet: str, name: str) -> bool:
-    return re.search(rf"(?<!{CASE_PATH_CHAR}){re.escape(name)}(?!{CASE_PATH_CHAR})", bullet) is not None
+    """Return whether bullet is a list marker and then name in code font, with no other text."""
+    match = re.fullmatch(r"\s*[-*] `(.+)`\s*", bullet)
+    return match is not None and match.group(1) == name
 
 
 def case_summary(parts: list[dict]) -> list[object]:
@@ -157,7 +129,7 @@ def case_part(repo: Path, base: str, out: Path, number: int, part: object, accep
             f"{what}: {key} of part {folder} is {path}, expected the file {expected}"
     diff = Path(part["diffFile"]).read_text().strip("\n")
     matches = [entry for entry in accepted if diff in case_diffs(repo, base, entry[0])]
-    headers = re.findall(r"^diff --git a/\S+ b/(\S+)$", diff, re.MULTILINE)
+    headers = re.findall(r"^diff --git a/.+ b/(.+)$", diff, re.MULTILINE)
     assert matches, f"{what}: change.diff of part {folder} holds the files {headers}, expected the git diff of " \
                     f"{' or '.join(str(sorted(files)) for files, _ in accepted)}"
     files, lines = matches[0]
@@ -191,14 +163,11 @@ def case_expect(repo: Path, base: str, out: Path, result: subprocess.CompletedPr
         f"{what}: {out / 'parts'} holds {found}, expected one folder for each part"
 
 
-def case_refused(folder: Path, repo: Path, base: str, what: str) -> None:
-    """Assert that the run with base exits 1 with a refusal line qc_parts: ..., and writes no part."""
+def case_refused(folder: Path, repo: Path, base: str, what: str, pattern: str) -> None:
+    """Assert that the run with base exits 1 with a qc_parts: refusal line that pattern finds, and writes no part."""
     out = folder / "qc"
     result = case_run(folder, repo, base, out)
-    refusals = [line for line in (result.stdout + result.stderr).splitlines() if line.startswith("qc_parts: ")]
-    assert result.returncode == 1 and refusals and "Traceback" not in result.stderr, \
-        f"{what}: qc_parts.py does not exit 1 with a refusal line 'qc_parts: ...' and no traceback: " \
-        f"{case_show(result)}"
+    case_refusal(result, "qc_parts", pattern, what)
     assert "diffFile" not in result.stdout, f"{what}: the refusal prints parts: {case_show(result)}"
     assert not (out / "parts" / "01").exists(), f"{what}: the refusal wrote the part folder {out / 'parts' / '01'}"
 
@@ -330,20 +299,73 @@ def empty_diff_test(folder: Path) -> None:
     same = folder / "same"
     same.mkdir()
     repo, base = case_repo(same)
-    case_refused(same, repo, base, "the base HEAD, an empty diff")
+    case_refused(same, repo, base, "the base HEAD, an empty diff", rf"the diff from {base} to HEAD is empty")
     empty = folder / "empty-commit"
     empty.mkdir()
     repo, base = case_repo(empty)
     case_commit(repo, "An empty commit", {})
-    case_refused(empty, repo, base, "an empty diff over one empty commit, with a base that is not HEAD")
+    case_refused(empty, repo, base, "an empty diff over one empty commit, with a base that is not HEAD",
+                 rf"the diff from {base} to HEAD is empty")
 
 
 def bad_base_test(folder: Path) -> None:
     repo, base = case_repo(folder)
     case_commit(repo, "Add a.txt", {"a.txt": case_text("a", 10)})
-    case_refused(folder, repo, "no-such-ref", "the base no-such-ref, which does not exist")
+    case_refused(folder, repo, "no-such-ref", "the base no-such-ref, which does not exist",
+                 r"the base no-such-ref is not a commit")
     tree = case_git(repo, "rev-parse", f"{base}^{{tree}}")
-    case_refused(folder, repo, tree, f"the base {tree}, the tree of Base, which is not a commit")
+    case_refused(folder, repo, tree, f"the base {tree}, the tree of Base, which is not a commit",
+                 rf"the base {tree} is not a commit")
+
+
+def odd_names_test(folder: Path) -> None:
+    # A space, a glob star, and a glob class: each name stays one pathspec of the diff and one bullet.
+    case_sized_runs(folder, {
+        "odd": ({"my file.txt": 10, "a*.txt": 10, "b[1].txt": 10}, [(["my file.txt", "a*.txt", "b[1].txt"], 30)],
+                True),
+    })
+
+
+def literal_pathspec_test(folder: Path) -> None:
+    # As a glob, a*.txt also matches ab.txt, and b[1].txt also matches b1.txt.
+    names = ["a*.txt", "ab.txt", "b1.txt", "b[1].txt"]
+    case_sized_runs(folder, {"globs": ({name: 300 for name in names}, [([name], 300) for name in names], True)})
+
+
+def no_renames_test(folder: Path) -> None:
+    # With rename detection, git counts a rename as 0 lines, and the diff of a rename holds rename from. The rename
+    # of 300 lines splits into the add of new.txt and the delete of old.txt.
+    runs = {"small": (20, [(["new.txt", "old.txt"], 40)]), "large": (300, [(["new.txt"], 300), (["old.txt"], 300)])}
+    for name, (count, expected) in runs.items():
+        sub = folder / name
+        sub.mkdir()
+        repo, base = case_repo(sub, {"old.txt": case_text("old", count)})
+        case_commit(repo, "Rename old.txt", {"old.txt": None, "new.txt": case_text("old", count)})
+        out = sub / "qc"
+        what = f"{name}: a commit renames old.txt of {count} lines to new.txt"
+        result = case_run(sub, repo, base, out)
+        case_expect(repo, base, out, result, expected, what)
+        for part in case_list(result, what):
+            renames = [line for line in Path(part["diffFile"]).read_text().splitlines()
+                       if line.startswith(("rename from", "rename to", "similarity index"))]
+            assert not renames, f"{what}: {part['diffFile']} holds the rename lines {renames}, expected none"
+
+
+def diff_bytes_test(folder: Path) -> None:
+    content = b"".join(b"caf\xe9 line %d\r\n" % number for number in range(1, 11))
+    repo, base = case_repo(folder)
+    case_commit(repo, "Add cafe.txt", {"cafe.txt": content})
+    out = folder / "qc"
+    what = "a file of 10 lines that are not UTF-8 and end with CRLF"
+    parts = case_list(case_run(folder, repo, base, out), what)
+    assert case_summary(parts) == [(10, 1)], \
+        f"{what}: the run gives the parts (diffLines, diffFiles) {case_summary(parts)}, expected [(10, 1)]"
+    expected = case_bytes(repo, "--literal-pathspecs", "diff", "--no-renames", base, "HEAD", "--", "cafe.txt")
+    # Without the raw line in the reference, git took the file as binary, and the case checks no text bytes.
+    assert b"+caf\xe9 line 5\r\n" in expected, f"{what}: the git diff has no raw line of cafe.txt: {expected!r}"
+    diff = Path(parts[0]["diffFile"]).read_bytes()
+    assert diff == expected, \
+        f"{what}: change.diff holds the bytes {diff!r}, expected the bytes of the git diff {expected!r}"
 
 
 def selftest() -> None:
@@ -351,7 +373,8 @@ def selftest() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         for case in (one_part_test, split_test, pair_test, large_pair_test, large_file_test, scope_test,
-                     stale_parts_test, empty_diff_test, bad_base_test):
+                     stale_parts_test, empty_diff_test, bad_base_test, odd_names_test, literal_pathspec_test,
+                     no_renames_test, diff_bytes_test):
             folder = root / case.__name__
             folder.mkdir()
             try:

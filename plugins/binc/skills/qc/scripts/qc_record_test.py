@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -12,37 +11,20 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from test_support import CASE_TIMEOUT, case_git, case_refusal, case_show, case_tool_env  # noqa: E402
+
 # Each case makes its own git project and its own BINC_HOME in a temporary folder, hires its workers with
 # hr.py hire, and runs qc_record.py as a command in the project. No case reads or changes the project repository
 # or a real state folder.
 
 CASE_SCRIPT = Path(__file__).resolve().with_name("qc_record.py")
 CASE_HR = Path(__file__).resolve().parents[2] / "hr" / "scripts" / "hr.py"
-# Seconds for one run of a tool. A wrong build can loop forever.
-CASE_TIMEOUT = 60
 CASE_MODEL = "claude-case-model"
 CASE_START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 # The limit of a did, learned, or blockers text in a record: hr.REPORT_CHARS.
 CASE_REPORT_CHARS = 300
 CASE_CLAIM = "The case project builds with the make target case-build."
-
-
-def case_env(**extra: str) -> dict[str, str]:
-    """Return an environment with no GIT_ variable, no BINC_SESSION, and no global git config, plus extra."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_") and key != "BINC_SESSION"}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", **extra)
-    return env
-
-
-def case_tool_env(folder: Path) -> dict[str, str]:
-    """Return the environment of each tool run of a case: the BINC_HOME <folder>/binc-home, and no outer repository."""
-    return case_env(GIT_CEILING_DIRECTORIES=str(folder.parent), BINC_HOME=str(folder / "binc-home"))
-
-
-def case_git(tree: Path, *args: str) -> str:
-    """Run git in tree, and return its stripped stdout."""
-    return subprocess.run(["git", "-C", str(tree), *args], env=case_env(), capture_output=True, text=True,
-                          check=True).stdout.strip()
 
 
 def case_project(folder: Path) -> tuple[Path, str]:
@@ -56,10 +38,6 @@ def case_project(folder: Path) -> tuple[Path, str]:
     case_git(project, "add", "-A")
     case_git(project, "commit", "-q", "-m", "Base")
     return project, case_git(project, "rev-parse", "HEAD")
-
-
-def case_show(result: subprocess.CompletedProcess) -> str:
-    return f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}"
 
 
 def case_hire(folder: Path, project: Path, role: str) -> str:
@@ -161,14 +139,6 @@ def case_summary(result: subprocess.CompletedProcess, recorded: int, total: int,
     tail = "\n".join(after[index:])
     missing = [path for path in not_run if path not in tail]
     assert not missing, f"the not-run lines do not name {missing}: {case_show(result)}"
-
-
-def case_refused(result: subprocess.CompletedProcess, what: str) -> None:
-    """Assert that the run exits 1 with a line qc_record: ... and no traceback."""
-    lines = (result.stdout + result.stderr).splitlines()
-    assert result.returncode == 1 and any(line.startswith("qc_record: ") for line in lines) \
-        and "Traceback" not in result.stderr, \
-        f"{what}: qc_record.py does not exit 1 with a line 'qc_record: ...' and no traceback: {case_show(result)}"
 
 
 def stage_test(folder: Path) -> None:
@@ -359,7 +329,8 @@ def reverted_extra_test(folder: Path) -> None:
     result = {"crews": [], "applied": [{"file": "a.py"}], "not_applied": [], "worker_reports": entries,
               "workers_not_run": []}
     outcome = case_run(folder, project, result, run, "--commit", commit, "--reverted", "1", "2")
-    case_refused(outcome, "two --reverted counts for one Chief Inspector entry")
+    case_refusal(outcome, "qc_record", r"2 --reverted counts for 1 Chief Inspector entries\. Nothing is recorded",
+                 "two --reverted counts for one Chief Inspector entry")
     logs = sorted((folder / "binc-home").rglob("*.log.jsonl"))
     records = [line for log in logs for line in log.read_text().splitlines() if line]
     assert not records, f"a refused run with two --reverted counts for one Chief Inspector entry recorded " \

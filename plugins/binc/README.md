@@ -19,7 +19,7 @@ moves through the company.
 
 ## Status
 
-Version 0.2.0.
+Version 0.3.0.
 
 ## Install
 
@@ -80,7 +80,7 @@ Skills and workers run every script through `binc`, never by path.
 |---|---|
 | `binc commit amend` | Amends HEAD, and links each HR task record of the old commit to the new commit. `--all` stages each change of the worktree first, and `--message FILE` gives the new message. `--selftest` runs its self-test. `--help` lists the options |
 | `binc consult <command>` | Keeps each subject's knowledge store: subjects, sources, facts, and the digest that workers read. `binc consult --help` lists the commands |
-| `binc finance <command>` | Prints each role's tier and effort under a profile, checks a model assignment, and reports the tokens and the cost of each role for a period. `binc finance --help` lists the commands |
+| `binc finance <command>` | Prints each role's tier and effort under a profile, checks a model assignment, and reports the tokens and the cost of each role for a period. `binc finance payroll` prints the tokens and the cost of each department, role, and model. `binc finance --help` lists the commands |
 | `binc hr <command>` | Hires, binds, watches, reviews, and fires the named workers. Prints the roster, restaffs a team, and counts the restarts of a stage. Adds a project directive for a role, prints the correction for a strike, forgives a strike, resets a worker, and writes and sends the messages for a worker. Links the task records to the new commits after a cleanup. Moves the performance log of each old personnel file to its log file. `binc hr --help` lists the commands |
 | `binc message check <file>` | Checks four length limits of a commit message: the summary, each other line, the number of bullets, and the lines of each bullet. It prints one `long:` line for each limit that the message breaks, and exits 1. `-` as the file reads the message from stdin. `--selftest` runs its self-test |
 | `binc pm vet <file>` | Checks a draft ticket comment: at most 5 lines outside the stage list, and the prose checks of the `asd-ste100` skill |

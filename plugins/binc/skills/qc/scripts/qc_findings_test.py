@@ -10,6 +10,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from test_support import CASE_TIMEOUT, case_refusal, case_show  # noqa: E402
+
 # The script under test. Each run reads this name, so a caller can point it at another build.
 SCRIPT = Path(__file__).resolve().with_name("qc_findings.py")
 
@@ -17,14 +20,8 @@ SCRIPT = Path(__file__).resolve().with_name("qc_findings.py")
 # Self-test. Each case writes its journals and its findings files in a temporary folder, and runs qc_findings.py as a
 # command, so the cases do not depend on how the code is split.
 
-# Seconds for one run of the tool. A wrong build can loop forever.
-CASE_TIMEOUT = 30
 CASE_FINDINGS_LABEL = "Chief Inspector: findings"
 CASE_COLUMNS = ["Open", "Partly patched", "Patched", "Total"]
-
-
-def case_show(result: subprocess.CompletedProcess) -> str:
-    return f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}"
 
 
 def case_tool(folder: Path, *args: str) -> subprocess.CompletedProcess:
@@ -38,11 +35,11 @@ def case_said(result: subprocess.CompletedProcess, text: str) -> bool:
     return any(line in (text, f"qc_findings: {text}") for line in result.stdout.splitlines())
 
 
-def case_refused(result: subprocess.CompletedProcess, what: str) -> None:
-    """Assert that the run exits 1 with a qc_findings: line on stderr and no traceback."""
-    lines = [line for line in result.stderr.splitlines() if line.startswith("qc_findings: ")]
-    assert result.returncode == 1 and lines and "Traceback" not in result.stderr, \
-        f"{what} does not exit 1 with a 'qc_findings:' stderr line and no traceback: {case_show(result)}"
+def case_refused(result: subprocess.CompletedProcess, what: str, pattern: str) -> None:
+    """Assert that the run exits 1 with a qc_findings: line on stderr that pattern finds, and no traceback."""
+    refusals = case_refusal(result, "qc_findings", pattern, what)
+    assert any(re.search(pattern, line) for line in result.stderr.splitlines() if line in refusals), \
+        f"{what}: the refusal line that {pattern!r} finds is not on stderr: {case_show(result)}"
 
 
 def case_finding(n: int, severity: str, *, branch: str | None = None, drop: tuple[str, ...] = ()) -> dict:
@@ -175,7 +172,8 @@ def new_case(folder: Path) -> None:
     data["findings"][0]["status"] = "patched"
     path.write_text(json.dumps(data, indent=2) + "\n")
     before = path.read_bytes()
-    case_refused(case_tool(folder, "new", str(run), str(path)), "a second new to a file that exists")
+    case_refused(case_tool(folder, "new", str(run), str(path)), "a second new to a file that exists",
+                 r"findings\.json exists, and new never writes over a findings file")
     assert path.read_bytes() == before, "a second new to a file that exists changed the file"
 
     empty = folder / "no-journal"
@@ -184,16 +182,19 @@ def new_case(folder: Path) -> None:
     no_result = case_journal(folder / "no-result", case_review_journal(findings, findings_result=False))
     major = case_journal(folder / "major", case_review_journal(
         [findings[0], findings[1], {**case_finding(3, "should-fix"), "severity": "major"}]))
-    attempts = [(empty, "a run folder with no journal.jsonl"),
-                (no_label, f"a journal with no label '{CASE_FINDINGS_LABEL}'"),
-                (no_result, f"a journal with no result of the label '{CASE_FINDINGS_LABEL}'"),
-                (major, "a journal with a finding of the severity major")]
+    no_label_result = rf"has no result of the label '{re.escape(CASE_FINDINGS_LABEL)}'"
+    attempts = [(empty, "a run folder with no journal.jsonl", r"no journal\.jsonl in .*/no-journal"),
+                (no_label, f"a journal with no label '{CASE_FINDINGS_LABEL}'", no_label_result),
+                (no_result, f"a journal with no result of the label '{CASE_FINDINGS_LABEL}'", no_label_result),
+                (major, "a journal with a finding of the severity major",
+                 r"finding 3 of the result of .* has the unknown severity major")]
     for key in ("title", "severity", "kind", "file", "fix"):
         attempts.append((case_journal(folder / f"no-{key}", case_review_journal(
-            [findings[0], case_finding(2, "blocker", drop=(key,))])), f"a journal with a finding without {key}"))
-    for run, what in attempts:
+            [findings[0], case_finding(2, "blocker", drop=(key,))])), f"a journal with a finding without {key}",
+            rf"finding 2 of the result of .* has no {key}$"))
+    for run, what, pattern in attempts:
         out = folder / f"{run.name}.json"
-        case_refused(case_tool(folder, "new", str(run), str(out)), f"new of {what}")
+        case_refused(case_tool(folder, "new", str(run), str(out)), f"new of {what}", pattern)
         assert not out.exists(), f"new of {what} wrote the findings file"
 
 
@@ -275,12 +276,13 @@ def set_case(folder: Path) -> None:
 
     before = path.read_bytes()
     result = case_tool(folder, "set", str(path), "F9", "patched")
-    case_refused(result, "set of the unknown ID F9")
+    case_refused(result, "set of the unknown ID F9", r"has no finding F9")
     # A temporary path can hold a text such as F1, so the check leaves the folder out.
     message = result.stderr.replace(str(folder), "<folder>")
     assert all(re.search(rf"(?<![A-Za-z0-9]){id_}(?![0-9])", message) for id_ in ("F1", "F2", "F3")), \
         f"the refusal of the unknown ID F9 does not name the IDs F1, F2, and F3 of the file: {case_show(result)}"
-    case_refused(case_tool(folder, "set", str(path), "F1", "done"), "set to the unknown status done")
+    case_refused(case_tool(folder, "set", str(path), "F1", "done"), "set to the unknown status done",
+                 r"unknown status done")
     assert path.read_bytes() == before, "a refused set changed the file"
 
 
@@ -290,19 +292,22 @@ def invalid_case(folder: Path) -> None:
     assert result.returncode == 0 and case_table(result.stdout), \
         f"report of a valid file does not exit 0 with a table: {case_show(result)}"
     # Each file has one fault, and the set names a finding that has none of it, when the file has one.
-    bad = [("the ID F1 two times", [valid[0], {**valid[1], "id": "F1"}], "F1"),
-           ("the status done", [{**valid[0], "status": "done"}, valid[1]], "F2"),
-           ("the severity major", [valid[0], {**valid[1], "severity": "major"}], "F1"),
-           ("findings that are not a list", {"F1": valid[0], "F2": valid[1]}, "F1")]
-    for n, (what, findings, target) in enumerate(bad, 1):
+    bad = [("the ID F1 two times", [valid[0], {**valid[1], "id": "F1"}], "F1", r"has the ID F1 more than once"),
+           ("the status done", [{**valid[0], "status": "done"}, valid[1]], "F2",
+            r"F1 of .* has the unknown status done"),
+           ("the severity major", [valid[0], {**valid[1], "severity": "major"}], "F1",
+            r"finding 2 of .* has the unknown severity major"),
+           ("findings that are not a list", {"F1": valid[0], "F2": valid[1]}, "F1",
+            r"the findings of .* are not a list of objects")]
+    for n, (what, findings, target, pattern) in enumerate(bad, 1):
         path = folder / f"bad-{n}.json"
         path.write_text(json.dumps({"findings": findings, "rejected": []}, indent=2) + "\n")
         result = case_tool(folder, "report", str(path))
-        case_refused(result, f"report of a file with {what}")
+        case_refused(result, f"report of a file with {what}", pattern)
         assert not any(line.lstrip().startswith("|") for line in result.stdout.splitlines()), \
             f"report of a file with {what} printed a table: {case_show(result)}"
         before = path.read_bytes()
-        case_refused(case_tool(folder, "set", str(path), target, "patched"), f"set in a file with {what}")
+        case_refused(case_tool(folder, "set", str(path), target, "patched"), f"set in a file with {what}", pattern)
         assert path.read_bytes() == before, f"a refused set in a file with {what} changed the file"
 
 

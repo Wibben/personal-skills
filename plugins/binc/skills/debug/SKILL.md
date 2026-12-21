@@ -48,8 +48,9 @@ start, so a new session can continue the investigation.
    `<out folder>` is the absolute path of `binc-out/` in the current
    working directory, as "Files for the Client" in `policy.md` describes.
    Start the Technician with the brief, the plan path, and its personnel
-   file. Run `binc hr bound <worker>`, then start `binc hr watch` in the
-   background.
+   file. Run `binc hr bound <worker>`. When the Technician reports, run
+   `binc hr watch --once`, and act on each new line as `/binc:hr`
+   describes.
 4. **Investigate.** The Technician copies the `debugging` template to
    `<id>_<topic>_debug_plan.md` in `<out folder>`, and keeps it up to
    date. It reproduces the symptom, logs the evidence, and tests one

@@ -19,46 +19,18 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest import mock
 
+from test_support import CASE_TIMEOUT, case_commit, case_env, case_git, case_probe, case_refusal, case_show
+
 # Each case makes its own git repository, its worktrees, and its own BINC_HOME in a temporary folder, and runs
 # teams.py as a command, so the cases do not depend on how the code is split. A case that must make a failure
 # at one point of the sync or the start runs Teams in this process instead. No case reads or changes the project
 # repository or a real state folder.
 
 CASE_SCRIPT = Path(__file__).resolve().with_name("teams.py")
-# Seconds for one run of the tool. A wrong build can loop forever.
-CASE_TIMEOUT = 60
 CASE_NAME = "Tiger Team Tester"
 CASE_EMAIL = "teams@example.com"
 # The success lines of a sync. A refusal line is a teams: line that matches none of them.
 CASE_SUCCESS = re.compile(r"teams: (?:\S+: fast-forward|\S+: rebased \d+ commits?|HEAD is [0-9a-f]{7,40})")
-
-
-def case_env(**extra: str) -> dict[str, str]:
-    """Return an environment with no GIT_ variable, no BINC_SESSION, and no global git config, plus extra."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_") and key != "BINC_SESSION"}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", **extra)
-    return env
-
-
-def case_git(tree: Path, *args: str) -> str:
-    """Run git in tree, and return its stripped stdout."""
-    return subprocess.run(["git", "-C", str(tree), *args], env=case_env(), capture_output=True, text=True,
-                          check=True).stdout.strip()
-
-
-def case_probe(tree: Path, *args: str) -> str:
-    """Run git in tree, and return its stripped stdout, or an empty text when git fails."""
-    result = subprocess.run(["git", "-C", str(tree), *args], env=case_env(), capture_output=True, text=True)
-    return result.stdout.strip() if result.returncode == 0 else ""
-
-
-def case_commit(tree: Path, subject: str, files: dict[str, str]) -> str:
-    """Write each file with its text, commit all with subject, and return the full hash."""
-    for name, text in files.items():
-        (tree / name).write_text(text)
-    case_git(tree, "add", "-A")
-    case_git(tree, "commit", "-q", "-m", subject)
-    return case_git(tree, "rev-parse", "HEAD")
 
 
 def case_repo(folder: Path) -> Path:
@@ -101,10 +73,6 @@ def case_sync(folder: Path, repo: Path, *branches: str) -> subprocess.CompletedP
     return subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=CASE_TIMEOUT,
                           env=case_env(GIT_CEILING_DIRECTORIES=str(folder.parent),
                                        BINC_HOME=str(folder / "binc-home")))
-
-
-def case_show(result: subprocess.CompletedProcess) -> str:
-    return f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}"
 
 
 def case_head_line(repo: Path) -> str:
@@ -162,19 +130,14 @@ def case_map(folder: Path, repo: Path, expected: dict[str, str]) -> None:
 
 
 def case_refused(folder: Path, repo: Path, trees: dict[str, Path], branches: tuple[str, ...], what: str,
-                 name: str | None = None) -> subprocess.CompletedProcess:
+                 pattern: str) -> subprocess.CompletedProcess:
     """Assert that the sync of branches exits 1 with a refusal line and changes nothing, and return its result.
 
-    A refusal line starts with teams: and is no success line. With name, a refusal line names it.
+    pattern must find the reason in a refusal line.
     """
     before = case_before(folder, repo, trees)
     result = case_sync(folder, repo, *branches)
-    refusals = [line for line in (result.stdout + result.stderr).splitlines()
-                if line.startswith("teams: ") and not CASE_SUCCESS.fullmatch(line)]
-    assert result.returncode == 1 and refusals and "Traceback" not in result.stderr, \
-        f"{what}: the sync does not exit 1 with a refusal line 'teams: ...' and no traceback: {case_show(result)}"
-    if name is not None:
-        assert any(name in line for line in refusals), f"{what}: no refusal line names {name}: {case_show(result)}"
+    case_refusal(result, "teams", pattern, f"{what}, sync", CASE_SUCCESS)
     case_unchanged(folder, repo, trees, before, what)
     return result
 
@@ -355,7 +318,8 @@ def conflict_test(folder: Path) -> None:
     case_commit(trees["alpha"], "Alpha 1", {"alpha.txt": "alpha\n"})
     case_commit(trees["beta"], "Beta 1", {"shared.txt": "line 1\nline 2 beta\nline 3\n"})
     case_commit(trees["gamma"], "Gamma 1", {"shared.txt": "line 1\nline 2 gamma\nline 3\n"})
-    result = case_refused(folder, repo, trees, ("alpha", "beta", "gamma"), "a conflict in gamma", "gamma")
+    result = case_refused(folder, repo, trees, ("alpha", "beta", "gamma"), "a conflict in gamma",
+                          r"the rebase of gamma stopped on a conflict")
     # The files in conflict can follow the line that names the branch.
     named = False
     for output in (result.stdout, result.stderr):
@@ -372,7 +336,8 @@ def dropped_test(folder: Path) -> None:
     case_commit(trees["alpha"], "Alpha 1", {"alpha.txt": "alpha\n"})
     case_commit(trees["beta"], "Beta copy of Alpha 1", {"alpha.txt": "alpha\n"})
     case_commit(trees["beta"], "Beta 1", {"beta.txt": "beta\n"})
-    case_refused(folder, repo, trees, ("alpha", "beta"), "a rebase of beta that drops a commit", "beta")
+    case_refused(folder, repo, trees, ("alpha", "beta"), "a rebase of beta that drops a commit",
+                 r"the rebase of beta gave 1 commits? for its 2 commits")
 
 
 def dirty_test(folder: Path) -> None:
@@ -382,8 +347,9 @@ def dirty_test(folder: Path) -> None:
         repo, trees = case_two_teams(sub)
         tree = repo if where == "main" else trees[where]
         (tree / "README.md").write_text("changed\n")
+        named = "the main tree" if where == "main" else f"the worktree of {where}"
         case_refused(sub, repo, trees, ("alpha", "beta"), f"an uncommitted change in the tree of {where}",
-                     "uncommitted changes")
+                     f"{named} has uncommitted changes")
 
 
 def refusal_test(folder: Path) -> None:
@@ -391,14 +357,15 @@ def refusal_test(folder: Path) -> None:
     detached.mkdir()
     repo, trees = case_two_teams(detached)
     case_git(repo, "checkout", "-q", "--detach")
-    case_refused(detached, repo, trees, ("alpha", "beta"), "HEAD on no branch")
+    case_refused(detached, repo, trees, ("alpha", "beta"), "HEAD on no branch", r"HEAD is not on a branch")
     no_tree = folder / "no-worktree"
     no_tree.mkdir()
     repo, trees = case_two_teams(no_tree)
     delta = case_worktree(repo, "delta", "alpha")
     case_commit(delta, "Delta 1", {"delta.txt": "delta\n"})
     case_git(repo, "worktree", "remove", str(delta))
-    case_refused(no_tree, repo, trees, ("alpha", "delta"), "the branch delta with no worktree")
+    case_refused(no_tree, repo, trees, ("alpha", "delta"), "the branch delta with no worktree",
+                 r"the branch delta has no worktree")
 
 
 def missing_branch_test(folder: Path) -> None:
@@ -426,7 +393,7 @@ def map_refusal_test(folder: Path) -> None:
     sub.chmod(0o555)
     try:
         case_refused(sub, repo, trees, ("alpha", "beta"), "a --map path in a folder that is not writable",
-                     "teams: cannot write the map")
+                     r"teams: cannot write the map to .*/map\.json")
     finally:
         sub.chmod(0o755)
 
@@ -598,22 +565,18 @@ def case_start_before(folder: Path, repo: Path, team: str, trees: dict[str, Path
     return snapshot
 
 
-def case_start_refused(folder: Path, repo: Path, team: str, what: str, name: str | None = None,
+def case_start_refused(folder: Path, repo: Path, team: str, what: str, pattern: str,
                        trees: dict[str, Path] | None = None, folders: bool = True) -> None:
     """Assert that the start of team exits 1 with a teams: line and no traceback, and changes no part of the state.
 
     Args:
-        name: A text that a teams: line must hold.
+        pattern: The reason that a teams: line must hold, as a regular expression.
         trees: The worktrees that must stay as they are.
         folders: Check the entries of the shift folders too.
     """
     before = case_start_before(folder, repo, team, trees or {}, folders)
     result = case_start(folder, repo, team)
-    refusals = [line for line in (result.stdout + result.stderr).splitlines() if line.startswith("teams: ")]
-    assert result.returncode == 1 and refusals and "Traceback" not in result.stderr, \
-        f"{what}: start {team} does not exit 1 with a refusal line 'teams: ...' and no traceback: {case_show(result)}"
-    if name is not None:
-        assert any(name in line for line in refusals), f"{what}: no teams: line names {name}: {case_show(result)}"
+    case_refusal(result, "teams", pattern, f"{what}, start {team}")
     after = case_start_before(folder, repo, team, trees or {}, folders)
     changed = [f"{key} was {before[key]!r} and is {after[key]!r}" for key in before if before[key] != after[key]]
     assert not changed, f"{what}: start {team} changed {'; '.join(changed)}"
@@ -644,17 +607,22 @@ def start_dirty_test(folder: Path) -> None:
         repo = case_repo(sub)
         case_plan(sub)
         (repo / name).write_text("changed\n")
-        case_start_refused(sub, repo, "alpha", f"the {kind} file {name} in the main tree", "uncommitted")
+        case_start_refused(sub, repo, "alpha", f"the {kind} file {name} in the main tree",
+                           r"the main tree has uncommitted changes")
 
 
 def start_unknown_team_test(folder: Path) -> None:
     repo = case_repo(folder)
     case_plan(folder)
-    case_start_refused(folder, repo, "gamma", "a team with no line - **Tiger team:** gamma in the plan", "gamma")
+    plan = re.escape(CASE_PLAN_NAME)
+    case_start_refused(folder, repo, "gamma", "a team with no line - **Tiger team:** gamma in the plan",
+                       rf"the plan .*/{plan} has no line - \*\*Tiger team:\*\* gamma")
     (folder / CASE_PLAN_NAME).write_bytes(b"\xff\xfe\n")
-    case_start_refused(folder, repo, "alpha", "a plan that is not text", CASE_PLAN_NAME)
+    case_start_refused(folder, repo, "alpha", "a plan that is not text",
+                       rf"cannot read the plan .*/{plan}: .*can't decode")
     (folder / CASE_PLAN_NAME).unlink()
-    case_start_refused(folder, repo, "alpha", "a plan file that does not exist", CASE_PLAN_NAME)
+    case_start_refused(folder, repo, "alpha", "a plan file that does not exist",
+                       rf"cannot read the plan .*/{plan}: No such file or directory")
 
 
 def start_twice_test(folder: Path) -> None:
@@ -663,7 +631,8 @@ def start_twice_test(folder: Path) -> None:
     head = case_git(repo, "rev-parse", "HEAD")
     tree = case_started(folder, repo, "alpha", head)
     case_commit(tree, "Alpha 1", {"alpha.txt": "alpha\n"})
-    case_start_refused(folder, repo, "alpha", "a second start of alpha", trees={"alpha": tree})
+    case_start_refused(folder, repo, "alpha", "a second start of alpha",
+                       r"worktree add .*binc/demo/alpha.* failed", trees={"alpha": tree})
     assert case_subjects(repo, "binc/demo/alpha")[-1:] == ["Alpha 1"], "the branch of alpha lost the commit Alpha 1"
 
 
@@ -674,7 +643,8 @@ def start_record_failure_test(folder: Path) -> None:
     made.parent.mkdir(parents=True)
     made.write_text("not JSON\n")
     tree = case_shift(repo, "alpha") / "worktree"
-    case_start_refused(folder, repo, "alpha", "a made.json that the record cannot read", "cannot record the worktree",
+    case_start_refused(folder, repo, "alpha", "a made.json that the record cannot read",
+                       r"cannot record the worktree .*: cannot read the worktrees from .*/made\.json",
                        folders=False)
     assert not tree.exists(), f"start alpha failed to record the worktree, and left the folder {tree}"
     assert tree.parent.is_dir(), \

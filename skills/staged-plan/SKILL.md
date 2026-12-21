@@ -42,7 +42,8 @@ Read the template and the conventions again after a compaction.
    `references/conventions.md` describes.
 5. **Answer.** The user answers the Questions in the file, one at a time,
    or in the chat. Fold each answer into the section it changes, as
-   `references/conventions.md` describes.
+   `references/conventions.md` describes. A choice that the user
+   approves gets an `[approved` marker, as the same file describes.
 6. **Iterate.** The user pushes back on sections that are too long, that
    repeat, or that disagree. This often changes the stages themselves.
    After you add, move, or delete a stage or a step, run

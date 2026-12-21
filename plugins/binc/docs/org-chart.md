@@ -208,11 +208,18 @@ flowchart LR
 ```
 
 No model is fixed in the plugin. Finance builds `finance.json` again when
-the available models, the budget profile, or the roles change. A judge
+the available models, the budget profile, or the roles change. Finance
+finds the prices again when `finance.json` has none, or when they are more
+than 30 days old. A judge
 ranks above its crew: a more capable model, or the
 same model at a higher effort. The Chief Inspector ranks above the
 Inspectors, and the Principal above the Tech Leads. With one model, every
 role uses it.
+
+After each plan, Finance prints the payroll report: the tokens and the
+cost of each department, role, and model. A `Stop` hook and
+`binc hr period` write the Chief Engineer's tokens to the ledger, so the
+report counts the Chief Engineer too.
 
 ## QC: one Chief Inspector, called per crew
 

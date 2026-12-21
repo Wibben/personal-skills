@@ -29,19 +29,24 @@ primary instance. Each instance of the project reads it.
 ```
 
 `roles` has one entry for each role in `roles.json`. `models` is the list
-of models that Finance built the assignment from. `prices` is optional: step
-3 of "The steps" writes it.
+of models that Finance built the assignment from. Step 3 of "The steps"
+writes `prices`, and step 6 refuses a file without it.
 
 ## When to run
 
-Before the first staffing of a task, look at the project's `finance.json`:
+Before the first staffing of a task, look at the project's `finance.json`.
+When the file exists, run the command of step 6 on it:
 
 - **No `finance.json` in the project:** if `$BINC_HOME/finance.json` has
   the same models and profile, copy it. `BINC_HOME` defaults to
-  `~/.claude/binc`. Otherwise, run the steps in the next section.
+  `~/.claude/binc`. Otherwise, run the steps in the next section. After a
+  copy, run the command of step 6 on the copy.
 - **The available models differ from its `models` list:** run the steps.
 - **`roles.json` has a role that its `roles` lacks:** run the steps.
 - **The profile differs from its `profile`:** run the steps.
+- **The command of step 6 names a problem of `prices`:** the file
+  has no `prices`, or `prices.as_of` is more than 30 days old or is
+  after today. Do only step 3, and then step 6.
 - **Otherwise:** use it as it is.
 
 The profile is the `budget_profile` option, `${user_config.budget_profile}`.
@@ -60,8 +65,9 @@ task.
    model that can do simple work. One model can fill more than one tier.
 3. **Find the prices.** Look for the price of each model in the session's
    environment. The source can be a skill, a tool, or a document that the
-   session can read and that lists model prices. Write each price that you
-   find to `finance.json`, as `prices`:
+   session can read and that lists model prices. Read the list of skills
+   first, because a skill on the API of a model provider can hold a price
+   table. Write each price that you find to `finance.json`, as `prices`:
 
    ```text
    "prices": {
@@ -73,8 +79,11 @@ task.
 
    - Each price is for one million tokens. `as_of` is the date when you
      read the prices. Each `<model>` is a name in `models`.
-   - A model with no price in the environment gets no entry. When the
-     environment gives no price at all, leave out the `prices` key.
+   - A model with no price in the environment gets no entry.
+   - When the environment gives no price at all, write the record of a
+     search with no result: `"source": "none"` and `"models": {}`, with
+     the date of the search as `as_of`. Step 6 refuses a file with no
+     `prices`.
    - Do not write a price from memory. A price changes, and the cost
      report would then show an old amount as a fact.
 4. **Get each role's tier and effort** under the profile:
@@ -107,8 +116,9 @@ task.
    that is not in `models`. It finds an effort that does not match the
    profile, and a judge that does not rank above its crew by model and
    effort. It finds a price for a model that is not in `models`, and an
-   entry without the four prices as numbers. Fix each problem, and run it
-   again.
+   entry without the four prices as numbers. It finds a file with no
+   `prices`, and an `as_of` that is more than 30 days old or after today.
+   For each of them, do step 3 again. Fix each problem, and run it again.
 
 Write the alias of each model (`fable`, `opus`, `sonnet`, or `haiku`),
 because the Agent tool takes only these aliases. Use a full model ID only
@@ -139,8 +149,59 @@ binc finance cost [--period <name>]...
   period, give `--period` once for each period.
 - It prints the line of each role, the highest tier and effort first, and
   then the totals. The amounts come from `prices` in `finance.json`.
+  With no `prices`, the last line names `finance.json` and step 3. With
+  the record of a search that found no price source, the last line
+  names step 3 and the `as_of` of the search.
 - The report changes no tier. No limit on the cost of a period stops the
   work.
+
+## Payroll report
+
+`binc finance payroll` prints the tokens and the cost of a period in one
+block for each department, with one row for each role and model:
+
+```sh
+binc finance payroll [--period <name>]... [--tokens] [--color auto|always|never]
+```
+
+- The default period is the latest one, as in `binc finance cost`.
+- `--tokens` adds the input, cache write, cache read, and output counts
+  of each line.
+- The report has colour only on a terminal. `NO_COLOR` turns the colour
+  off, and `--color` overrides the two.
+
+The report has four sources:
+
+- **A block for each department:** the task records that HR keeps for
+  the period.
+- **OFFICE:** the `SessionUsage` lines of the Chief Engineer in the
+  ledgers of the period.
+- **OFFICE, from a transcript:** a session with ledger lines in a window
+  of the period and no `SessionUsage` line there. OFFICE takes the
+  tokens of the messages in that window from the transcript of the
+  session. One line for each such session follows the "By model" line:
+  `Note: session <ID>: the tokens of the Chief Engineer come from the transcript`,
+  or with no transcript file
+  `Note: session <ID>: no transcript, so the report has no tokens of its Chief Engineer`.
+- **UNRECORDED:** the `SubagentStop` tokens of the period, less the task
+  record tokens, for each agent type and model.
+
+The report has these limits:
+
+- In UNRECORDED, it does not count an agent that wrote no `SubagentStop` line, or a
+  `SubagentStop` line with no `tokens`.
+- It does not count the tokens of the Chief Engineer after the last
+  `SessionUsage` line.
+- It reads no transcript of a session with no ledger line in the
+  window. Such a session ran no subagent and no `binc hr period` command
+  in the period.
+- It reads no transcript that Claude Code deleted, or that is on another
+  host.
+- A message in the same second as a window border can count on the
+  other side of the border. A transcript has the time in milliseconds,
+  and a ledger line in seconds.
+- A task that HR records in a period after its agent stopped in another
+  period moves tokens between the two reports.
 
 ## Run alone
 

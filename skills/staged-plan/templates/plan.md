@@ -160,7 +160,8 @@ to say:
   the approach is not obvious. Write the design as fact: no alternatives,
   and no "we chose" or "instead of". A choice that the user did not make
   gets a `[default; other: ...]` marker on the next line (see the
-  conventions).
+  conventions). A choice that the user approves gets an `[approved`
+  marker in its place (see the conventions).
 - **Details.** Each bullet names a real thing: a file, function, type,
   field, route, component, or config key. Not a vague intention.
 - **Assumptions.** Mark each untested assumption, and say where to stop and
@@ -295,6 +296,8 @@ Job: say how to write the code while the implementer builds the stages.
 Draft only. A question is for a real fork: a choice with no clear
 recommendation, or a fact that the code does not show. A choice with a
 clear recommendation is design text with a [default; other: ...] marker.
+An answer of the user changes that marker to an [approved marker, as
+references/conventions.md describes.
 Number the questions in the order of the stages they affect. The rules for
 writing and folding questions are in references/conventions.md. When the
 last question goes, delete this section.

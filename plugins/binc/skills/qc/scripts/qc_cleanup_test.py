@@ -13,6 +13,9 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from test_support import CASE_TIMEOUT, case_commit, case_env, case_git, case_refusal, case_show  # noqa: E402
+
 SCRIPT = Path(__file__).resolve().with_name("qc_cleanup.py")
 
 
@@ -23,8 +26,6 @@ SCRIPT = Path(__file__).resolve().with_name("qc_cleanup.py")
 CASE_SCRIPT = SCRIPT
 CASE_PLUGIN_DIR = CASE_SCRIPT.parents[3]
 CASE_STATE_SCRIPT = CASE_PLUGIN_DIR / "scripts" / "binc_state.py"
-# Seconds for one run of the tool. A wrong build can loop forever.
-CASE_TIMEOUT = 60
 CASE_NAME = "Fold Tester"
 CASE_EMAIL = "fold@example.com"
 CASE_HASH = r"[0-9a-f]{7,40}"
@@ -47,19 +48,6 @@ class CaseAttempt:
     spellings: dict[str, list[str]] = field(default_factory=dict)
 
 
-def case_env(**extra: str) -> dict[str, str]:
-    """Return an environment with no GIT_ variable, no BINC_SESSION, and no global git config, plus extra."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_") and key != "BINC_SESSION"}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", **extra)
-    return env
-
-
-def case_git(repo: Path, *args: str, **extra: str) -> str:
-    """Run git in repo, with extra as environment variables, and return its stripped stdout."""
-    return subprocess.run(["git", "-C", str(repo), *args], env=case_env(**extra), capture_output=True,
-                          text=True, check=True).stdout.strip()
-
-
 def case_init(repo: Path, branch: str = "main") -> Path:
     """Make an empty repository with HEAD on branch, and the identity of the self-test."""
     repo.mkdir(parents=True)
@@ -68,14 +56,6 @@ def case_init(repo: Path, branch: str = "main") -> Path:
     case_git(repo, "config", "user.name", CASE_NAME)
     case_git(repo, "config", "user.email", CASE_EMAIL)
     return repo
-
-
-def case_commit(repo: Path, name: str, text: str, message: str, **extra: str) -> str:
-    """Write text to the file name, commit it with message, and return the full hash."""
-    (repo / name).write_text(text)
-    case_git(repo, "add", name)
-    case_git(repo, "commit", "-q", "-m", message, **extra)
-    return case_git(repo, "rev-parse", "HEAD")
 
 
 def case_author_env(k: int) -> dict[str, str]:
@@ -94,7 +74,7 @@ def case_commits(repo: Path, count: int, authors: bool = False) -> list[str]:
     hashes = []
     for k in range(1, count + 1):
         extra = case_author_env(k) if authors else {}
-        hashes.append(case_commit(repo, f"file{k}.txt", f"text {k}\n", f"Change {k}", **extra))
+        hashes.append(case_commit(repo, f"Change {k}", {f"file{k}.txt": f"text {k}\n"}, **extra))
     return hashes
 
 
@@ -120,7 +100,7 @@ def case_clone(folder: Path) -> tuple[Path, str]:
         The clone, with main on the upstream main, and the full hash of the upstream commit.
     """
     origin = case_init(folder / "origin")
-    upstream = case_commit(origin, "README.md", "start\n", "Start")
+    upstream = case_commit(origin, "Start", {"README.md": "start\n"})
     case_git(folder, "clone", "-q", str(origin), str(folder / "work"))
     repo = folder / "work"
     case_git(repo, "config", "user.name", CASE_NAME)
@@ -193,10 +173,6 @@ def case_removals(result: subprocess.CompletedProcess) -> set[str]:
             if line.startswith(("qc_cleanup: removed ", "qc_cleanup: would remove "))}
 
 
-def case_show(result: subprocess.CompletedProcess) -> str:
-    return f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}"
-
-
 def case_message(template: str, spellings: dict[str, list[str]]) -> re.Pattern:
     """Return the pattern of the stderr line qc_cleanup: template, with each placeholder as one of its spellings."""
     pattern = re.escape(template)
@@ -220,6 +196,7 @@ def case_refused(folder: Path, attempt: CaseAttempt, template: str, dry_run: boo
     args += ["--check", check] if check is not None else []
     result = case_fold(folder, *args)
     pattern = case_message(template, attempt.spellings)
+    case_refusal(result, "qc_cleanup", pattern.pattern, folder.name)
     shown = ", ".join(f"{key} = {texts[0]} or another spelling" for key, texts in attempt.spellings.items())
     assert result.returncode == 1 and any(pattern.fullmatch(line) for line in result.stderr.splitlines()), \
         f"{folder.name}: the tool does not exit 1 with the stderr line 'qc_cleanup: {template}'" \
@@ -287,7 +264,7 @@ def changed_tree(folder: Path) -> CaseAttempt:
 def other_base(folder: Path) -> CaseAttempt:
     repo, _ = case_clone(folder)
     case_git(repo, "checkout", "-q", "-b", "side")
-    side = case_commit(repo, "side.txt", "side\n", "Side work")
+    side = case_commit(repo, "Side work", {"side.txt": "side\n"})
     case_git(repo, "checkout", "-q", "main")
     commits = case_commits(repo, 2)
     return CaseAttempt(repo, [{"commits": commits, "message": "Fold two"}], "side",
@@ -298,9 +275,9 @@ def merge_in_range(folder: Path) -> CaseAttempt:
     repo, upstream = case_clone(folder)
     case_commits(repo, 1)
     case_git(repo, "checkout", "-q", "-b", "topic")
-    case_commit(repo, "topic.txt", "topic\n", "Topic work")
+    case_commit(repo, "Topic work", {"topic.txt": "topic\n"})
     case_git(repo, "checkout", "-q", "main")
-    case_commit(repo, "main.txt", "main\n", "Main work")
+    case_commit(repo, "Main work", {"main.txt": "main\n"})
     case_git(repo, "merge", "-q", "--no-ff", "--no-edit", "-m", "Merge topic", "topic")
     merge = case_git(repo, "rev-parse", "HEAD")
     commits = case_git(repo, "rev-list", "--reverse", f"{upstream}..HEAD").split()
@@ -607,16 +584,16 @@ def needs_base_test(folder: Path) -> None:
 def base_test(folder: Path) -> None:
     # A branch with an upstream: the merge-base with the upstream, not with the default branch.
     origin = case_init(folder / "upstream" / "origin")
-    case_commit(origin, "README.md", "start\n", "Start")
+    case_commit(origin, "Start", {"README.md": "start\n"})
     case_git(origin, "checkout", "-q", "-b", "topic")
-    topic = case_commit(origin, "topic.txt", "topic\n", "Topic")
+    topic = case_commit(origin, "Topic", {"topic.txt": "topic\n"})
     case_git(origin, "checkout", "-q", "main")
     repo = folder / "upstream" / "work"
     case_git(folder, "clone", "-q", str(origin), str(repo))
     case_git(repo, "config", "user.name", CASE_NAME)
     case_git(repo, "config", "user.email", CASE_EMAIL)
     case_git(repo, "checkout", "-q", "-b", "topic", "--track", "origin/topic")
-    case_commit(repo, "work.txt", "work\n", "Work")
+    case_commit(repo, "Work", {"work.txt": "work\n"})
     result = case_fold(folder, "--print-base", "--repo", str(repo))
     assert result.returncode == 0 and result.stdout.splitlines() == [topic], \
         f"--print-base does not print only the merge-base with the upstream, {topic}: {case_show(result)}"
@@ -625,24 +602,24 @@ def base_test(folder: Path) -> None:
     repo, upstream = case_clone(folder / "default")
     case_commits(repo, 1)
     case_git(repo, "checkout", "-q", "-b", "feature")
-    case_commit(repo, "feature.txt", "feature\n", "Feature")
+    case_commit(repo, "Feature", {"feature.txt": "feature\n"})
     result = case_fold(folder, "--print-base", "--repo", str(repo))
     assert result.returncode == 0 and result.stdout.splitlines() == [upstream], \
         f"--print-base does not print only the merge-base with origin/HEAD, {upstream}: {case_show(result)}"
 
     # No remote: the merge-base with main.
     repo = case_init(folder / "local" / "work")
-    fork = case_commit(repo, "a.txt", "a\n", "A")
-    case_commit(repo, "b.txt", "b\n", "B")
+    fork = case_commit(repo, "A", {"a.txt": "a\n"})
+    case_commit(repo, "B", {"b.txt": "b\n"})
     case_git(repo, "checkout", "-q", "-b", "feature", fork)
-    case_commit(repo, "feature.txt", "feature\n", "Feature")
+    case_commit(repo, "Feature", {"feature.txt": "feature\n"})
     result = case_fold(folder, "--print-base", "--repo", str(repo))
     assert result.returncode == 0 and result.stdout.splitlines() == [fork], \
         f"--print-base does not print only the merge-base with main, {fork}: {case_show(result)}"
 
     # No upstream, no remote, and no branch main.
     repo = case_init(folder / "none" / "work", branch="trunk")
-    case_commit(repo, "a.txt", "a\n", "A")
+    case_commit(repo, "A", {"a.txt": "a\n"})
     result = case_fold(folder, "--print-base", "--repo", str(repo))
     assert result.returncode == 1 and "qc_cleanup: no base: give --base" in result.stderr.splitlines(), \
         f"--print-base with no base does not exit 1 with 'qc_cleanup: no base: give --base': {case_show(result)}"
@@ -912,7 +889,7 @@ def made_test(folder: Path) -> None:
     # Part 2: an edit that the main worktree does not hold.
     (parts[1] / "README.md").write_text("not merged\n")
     # Part 3: clean, with a commit that HEAD does not have.
-    case_commit(parts[2], "third.txt", "third\n", "Third work")
+    case_commit(parts[2], "Third work", {"third.txt": "third\n"})
 
     def recorded() -> list[tuple[str, str]]:
         """Return the path and the branch name of each entry of made.json, or [] when the file does not exist."""

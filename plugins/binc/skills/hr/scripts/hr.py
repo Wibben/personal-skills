@@ -15,18 +15,20 @@ import fcntl
 import json
 import random
 import re
+import shlex
 import subprocess
 import sys
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterator
 
 PLUGIN_DIR = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
-from binc_state import state_dir  # noqa: E402
+from binc_state import claude_config_dir, state_dir  # noqa: E402
 
 sys.path.insert(0, str(PLUGIN_DIR / "themes"))
 from check_themes import Themes  # noqa: E402
@@ -92,6 +94,7 @@ TEST_OF_TEST = re.compile(r"(^|/)(test_test_[^/]*|[^/]*_test_test\.[^/]*|[^/]*\.
 TEST_MARKERS = re.compile(r"\bdef test|\bassert|\bTEST(_F)?\(|\b(EXPECT|ASSERT)_|\bit\(|\btest\(|\bexpect\(")
 TOKEN_KEYS = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
               "cache_read": "cache_read_input_tokens", "output": "output_tokens"}
+SESSION_USAGE = "SessionUsage"
 # What a worker does after a STRIKE or a NOTICE of each kind: the kind is the third word of the line.
 CORRECTIONS = {
     "scope": "Edit only the paths of your binding. Report each other edit that you need as a blocker.",
@@ -349,6 +352,86 @@ def sum_transcript_usage(path: Path, since: str | None = None) -> dict | None:
     return {**totals, "model": model, "wall_s": wall_s}
 
 
+def chief_engineer_file(state: Path) -> Path | None:
+    """Return the first Chief Engineer's file of the state folder in name order, or None. Make no file."""
+    office = state / "personnel" / "office"
+    existing = sorted(office.glob("CHIEF-ENGINEER-*.md")) if office.is_dir() else []
+    return existing[0] if existing else None
+
+
+def find_transcript(session: str) -> Path | None:
+    """Return the transcript of a main session in the config folder of Claude Code, or None."""
+    return next(iter(sorted(claude_config_dir().glob(f"projects/*/{session}.jsonl"))), None)
+
+
+def transcript_runs(path: Path, after: str | None = None,
+                    until: str | None = None) -> tuple[list[dict], str | None]:
+    """Sum the tokens of each model in the transcript of a main session, for the messages in a time window.
+
+    A message is the lines with one message ID. A line with no message ID is a message of its own. Its time is
+    the timestamp of its first line, and its usage and its model are those of its last line. A message counts when
+    its time is later than after, and not later than
+    until. A line with no timestamp or no usage does not count, nor does a line that json cannot read. Return one
+    run for each model with tokens, and the time text of the latest message that counts, or None.
+    """
+    if not path.is_file():
+        return [], None
+    messages: dict[str, dict] = {}
+    for number, line in enumerate(path.read_text(errors="replace").splitlines()):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            # Claude Code can be in the middle of the write of a line.
+            continue
+        message = record.get("message")
+        if not record.get("timestamp") or not isinstance(message, dict) or not message.get("usage"):
+            continue
+        entry = messages.setdefault(message.get("id") or str(number), {"timestamp": record["timestamp"]})
+        entry.update(usage=message["usage"], model=message.get("model"))
+    start = parse_timestamp(after) if after else None
+    end = parse_timestamp(until) if until else None
+    counted = [entry for entry in messages.values()
+               if (start is None or parse_timestamp(entry["timestamp"]) > start)
+               and (end is None or parse_timestamp(entry["timestamp"]) <= end)]
+    runs: dict[str | None, dict] = {}
+    for entry in counted:
+        run = runs.setdefault(entry["model"], dict.fromkeys(TOKEN_KEYS, 0))
+        for key, name in TOKEN_KEYS.items():
+            run[key] += entry["usage"].get(name, 0)
+    latest = max(counted, key=lambda entry: parse_timestamp(entry["timestamp"]), default=None)
+    return ([{**run, "model": model} for model, run in runs.items() if any(run.values())],
+            latest["timestamp"] if latest else None)
+
+
+def record_session_usage(state: Path, session: str, transcript: Path | None = None) -> dict | None:
+    """Append one SessionUsage line with the tokens of the Chief Engineer's session since its last such line.
+
+    The first line of a session starts at the start of the open period, or with no open period at the start of
+    the transcript. Return the line, or None when the project has no Chief Engineer, the session has no
+    transcript, or no new message has tokens.
+    """
+    chief = chief_engineer_file(state)
+    if chief is None:
+        return None
+    transcript = transcript or find_transcript(session)
+    if transcript is None:
+        return None
+    hr = Hr(HrParams(state=state, session=session))
+    earlier = [line for line in hr.read_ledger() if line.get("event") == SESSION_USAGE]
+    period = hr.current_period()
+    if earlier:
+        after = earlier[-1]["until"]
+    else:
+        after = period["start_timestamp"] if period and period["end_timestamp"] is None else None
+    runs, until = transcript_runs(transcript, after)
+    if not runs:
+        return None
+    record = {"event": SESSION_USAGE, "worker": str(chief), "tokens": runs, "until": until}
+    # append_ledger takes the lock of the state folder, so this function must not hold it.
+    append_ledger(state, session, record)
+    return record
+
+
 def sum_usage(runs: list[dict]) -> dict:
     """Add the tokens and the wall time of several runs, and keep the model of the last run that names one.
 
@@ -384,6 +467,26 @@ def summary_record(period: str, records: list[dict]) -> dict:
             "recorded_timestamp": records[-1]["recorded_timestamp"]}
 
 
+@lru_cache(maxsize=None)
+def policy_path(plugin_dir: Path) -> Path:
+    """Return the policy.md of plugin_dir, or the main tree's copy when plugin_dir is in a linked git worktree.
+
+    Why: a linked worktree goes away after its run, and a personnel file must not name a path in it.
+    """
+    here = plugin_dir / "policy.md"
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(plugin_dir), *args], capture_output=True, text=True).stdout
+
+    # git lists the main worktree first.
+    main = next((line[len("worktree "):] for line in git("worktree", "list", "--porcelain").splitlines()
+                 if line.startswith("worktree ")), None)
+    if main is None:
+        return here
+    there = Path(main) / git("rev-parse", "--show-prefix").strip() / "policy.md"
+    return there if there.is_file() and there.resolve() != here.resolve() else here
+
+
 @dataclass
 class Personnel:
     """One worker: a personnel file with the header and the standing notes, and a log file with the task records.
@@ -413,7 +516,7 @@ class Personnel:
             f"- **Status:** {self.status}",
             f"- **Tokens:** {tokens}",
             f"- **Time:** {self.wall_s} s",
-            f"- **Policy:** {PLUGIN_DIR / 'policy.md'}", "",
+            f"- **Policy:** {policy_path(PLUGIN_DIR)}", "",
             "## Standing notes", "",
             *(self.notes or ["None yet."]), "",
         ]
@@ -627,13 +730,12 @@ class Hr:
         with locked(self.state):
             if theme is not None:
                 (self.state / "theme").write_text(theme + "\n")
-            office = self.state / "personnel" / "office"
-            existing = sorted(office.glob("CHIEF-ENGINEER-*.md")) if office.is_dir() else []
-            if existing:
-                return existing[0]
+            existing = chief_engineer_file(self.state)
+            if existing is not None:
+                return existing
             name = self.pick_name("chief-engineer")
             person = Personnel(role="chief-engineer", name=name, department="office", hired=now_timestamp()[:10])
-            path = office / f"CHIEF-ENGINEER-{name.replace(' ', '_')}.md"
+            path = self.state / "personnel" / "office" / f"CHIEF-ENGINEER-{name.replace(' ', '_')}.md"
             path.parent.mkdir(parents=True, exist_ok=True)
             person.save(path)
         return path
@@ -685,7 +787,14 @@ class Hr:
         path = self.ledger_path()
         if not path.is_file():
             return []
-        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        # A hook can be in the middle of its write, so a last line with no newline at its end is skipped.
+        return [json.loads(line) for line in path.read_text().split("\n")[:-1] if line.strip()]
+
+    def running(self, agent_id: str) -> bool:
+        """Return True when the last SubagentStart or SubagentStop line of agent_id in the ledger is a start."""
+        events = [record["event"] for record in self.read_ledger()
+                  if record.get("agent_id") == agent_id and record.get("event") in ("SubagentStart", "SubagentStop")]
+        return bool(events) and events[-1] == "SubagentStart"
 
     def ledger_usage(self, worker: str, agent_id: str | None, since: str | None) -> tuple[dict | None, str | None]:
         """Return the summed tokens and the last agent ID of worker's SubagentStop lines after since.
@@ -706,7 +815,8 @@ class Hr:
     def period(self, action: str, name: str | None) -> tuple[int, int] | None:
         """Start or end a performance period, in period.json and in the ledger.
 
-        A period end compacts the logs, and returns the counts of compact_logs.
+        Before the period line, a SessionUsage line can record the new tokens of the Chief Engineer's session. A period
+        end compacts the logs, and returns the counts of compact_logs.
         """
         record = self.current_period()
         if action == "start":
@@ -722,11 +832,13 @@ class Hr:
                 self.fail("no period is open")
             record["end_timestamp"] = now_timestamp()
             record["ended"] = record.get("ended", []) + [record["name"]]
+        current = self.state / "ledger" / "current"
+        session = self.params.session or (current.read_text().strip() if current.is_file() else None)
+        if session is not None:
+            record_session_usage(self.state, session)
         self.state.mkdir(parents=True, exist_ok=True)
         (self.state / "period.json").write_text(json.dumps(record, indent=2) + "\n")
-        current = self.state / "ledger" / "current"
-        if self.params.session or current.is_file():
-            session = self.params.session or current.read_text().strip()
+        if session is not None:
             append_ledger(self.state, session, {"event": f"Period{action.title()}", "period": record["name"]})
         return self.compact_logs() if action == "end" else None
 
@@ -754,19 +866,32 @@ class Hr:
 
         A report with no tokens or no agent_id gets them from the worker's stop lines in the session's ledger.
         A report with one bad fact, or with a did, learned, or blockers text of more than REPORT_CHARS
-        characters, records nothing.
+        characters, records nothing. A Machinist report needs past_plan: a list of the behaviours that the
+        Machinist added past the plan text. Each item is a text with words, of at most REPORT_CHARS characters.
         """
         entry = json.loads(sys.stdin.read() if text == "-" else text)
+        role = self.read_worker(worker)[1].role
         missing = {"did", "learned", "blockers"} - set(entry)
         if missing:
             self.fail(f"the report needs {', '.join(sorted(missing))}")
         unknown = set(entry) - {"did", "learned", "blockers", "metrics", "tokens", "facts", "commit", "agent_id",
-                               "strikes"}
+                               "strikes", "past_plan"}
         if unknown:
             self.fail(f"unknown report keys: {', '.join(sorted(unknown))}")
+        if role == "machinist" and "past_plan" not in entry:
+            self.fail("the report of a machinist needs past_plan")
         for key in ("did", "learned", "blockers"):
             if len(str(entry[key])) > REPORT_CHARS:
                 self.fail(f"{key} has {len(str(entry[key]))} characters, and a report text has at most "
+                          f"{REPORT_CHARS}. Nothing is recorded")
+        past_plan = entry.get("past_plan", [])
+        if not isinstance(past_plan, list):
+            self.fail("past_plan must be a list. Nothing is recorded")
+        for number, item in enumerate(past_plan, 1):
+            if not isinstance(item, str) or not item.strip():
+                self.fail(f"item {number} of past_plan was refused: it is not a text with words. Nothing is recorded")
+            if len(item) > REPORT_CHARS:
+                self.fail(f"item {number} of past_plan has {len(item)} characters, and an item has at most "
                           f"{REPORT_CHARS}. Nothing is recorded")
         sys.path.insert(0, str(PLUGIN_DIR / "skills" / "consult" / "scripts"))
         import consult  # noqa: E402  # consult imports this module, so the import waits until it is needed
@@ -1143,13 +1268,9 @@ class Hr:
                    if (department is None or path.parent.name == department)
                    and (chief_engineer or not path.name.startswith("CHIEF-ENGINEER-"))]
         has_ledger = self.params.session is not None or (self.state / "ledger" / "current").is_file()
-        last_event: dict[str, str] = {}
-        for record in self.read_ledger() if has_ledger else []:
-            if record.get("event") in ("SubagentStart", "SubagentStop"):
-                last_event[record.get("agent_id")] = record["event"]
         live = [binding["worker"] for binding in load_bindings(self.state)
                 if Path(binding["worker"]) in workers
-                and (binding["agent_id"] is None or last_event.get(binding["agent_id"]) == "SubagentStart")]
+                and (binding["agent_id"] is None or (has_ledger and self.running(binding["agent_id"])))]
         if live:
             self.fail(f"these bound workers can still run: {', '.join(live)}. Stop each one first")
         if not yes:
@@ -1394,8 +1515,8 @@ def main() -> None:
     period.add_argument("name", nargs="?", help="The period's name, for start.")
     report = commands.add_parser("report", help="Add a task's performance report to a worker's log.")
     report.add_argument("worker", help="The worker's personnel file path.")
-    report.add_argument("json", help="{did, learned, blockers, facts, metrics, tokens, commit, agent_id, strikes} "
-                                     "as JSON, or - for stdin.")
+    report.add_argument("json", help="{did, learned, blockers, past_plan, facts, metrics, tokens, commit, agent_id, "
+                                     "strikes} as JSON, or - for stdin. A machinist report needs past_plan.")
     tokens = commands.add_parser("tokens", help="Print the token use and wall time of each agent in a workflow run.")
     tokens.add_argument("run_folder", type=Path, help="The workflow run folder, with journal.jsonl.")
     review = commands.add_parser("review", help="Judge the workers of a role, or of each role that worked, on KPIs.")
@@ -1476,6 +1597,8 @@ def main() -> None:
         counts = hr.period(args.action, args.name) if args.command == "period" else hr.compact_logs(args.dry_run)
         if counts:
             print(f"compacted {counts[0]} records of {counts[1]} workers")
+        if args.command == "period" and args.action == "end":
+            print(f"next: binc finance payroll --period {shlex.quote(hr.current_period()['name'])}")
     elif args.command == "drop-lesson":
         print(f"dropped {hr.drop_lessons(args.role, args.numbers)} lessons of {args.role}")
     elif args.command == "report":

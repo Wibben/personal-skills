@@ -29,7 +29,9 @@ Architect writes each choice that has a clear recommendation as design,
 with a `[default` marker, and each real fork as a question in the plan's
 Questions section. The Client answers in the plan, one question at a
 time. The Client can answer a pressing question in the chat, and the
-Chief Engineer then sends the answer to the Architect.
+Chief Engineer then sends the answer to the Architect. A choice that the
+Client approves gets an `[approved` marker, as the `staged-plan`
+conventions describe.
 
 ## Files
 
@@ -79,8 +81,8 @@ Read the template and the conventions again after a compaction.
    `<plan folder>` is the absolute path of the folder that step 5 names.
    Add one path for each other file that the brief tells the Architect
    to write. Start the Architect with the brief, the plan path, and its
-   personnel file path. Run `binc hr bound <worker>`, then start
-   `binc hr watch` in the background. Act on each `STRIKE`, `NOTICE`,
+   personnel file path. Run `binc hr bound <worker>`. When the Architect
+   reports, run `binc hr watch --once`. Act on each new `STRIKE`, `NOTICE`,
    `RESET`, and `BREACH` line as `/binc:hr` describes. On a `RESET` line,
    reset the Architect without `--tree`: the plan file is the handoff. For a task that only
    folds answers or findings into the plan, start the Architect with
@@ -159,7 +161,9 @@ Read the template and the conventions again after a compaction.
 Steps 3 to 8 are discussion. Commit nothing during them. When the plan has
 no Questions left and the review is folded in, `/binc:execute` builds it.
 A `[default` marker does not stop the build: it marks a choice that the
-Client can still change. When the plan's Work items list tickets, run
+Client can still change. An `[approved` marker quotes a decision of the
+Client, as the `staged-plan` conventions describe. When the plan's Work
+items list tickets, run
 `/binc:pm` at the plan-approved milestone.
 
 The plan must work from a cold start. A new session with only the plan and

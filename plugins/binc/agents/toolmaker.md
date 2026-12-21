@@ -41,6 +41,9 @@ must not write the test that grades it.
   limits, so that each case ends in less than a second. When the plan
   does not say what the code does then, report the gap.
 - The tests need no change when the Machinist builds the stage correctly.
+- A test of a `past_plan` item covers behaviour that the build already
+  has, so it passes at once. You check it against a wrong build in your
+  scratch folder: the test fails on that build.
 
 ## Your KPI
 

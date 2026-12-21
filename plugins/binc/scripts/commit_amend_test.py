@@ -6,7 +6,6 @@ from __future__ import annotations
 import functools
 import importlib.util
 import json
-import os
 import re
 import subprocess
 import sys
@@ -14,13 +13,14 @@ import tempfile
 import types
 from pathlib import Path
 
+from test_support import (CASE_TIMEOUT, case_commit, case_env, case_git, case_probe, case_refusal, case_show,
+                          case_tool_env)
+
 # Each case makes its own git repository and its own BINC_HOME in a temporary folder, and runs commit_amend.py and
 # hr.py as commands. No case reads or changes the project repository or a real state folder.
 
 CASE_SCRIPT = Path(__file__).resolve().with_name("commit_amend.py")
 HR_SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "hr" / "scripts" / "hr.py"
-# Seconds for one run of a tool. A wrong build can loop forever.
-CASE_TIMEOUT = 60
 CASE_NAME = "Commit Amend Tester"
 CASE_EMAIL = "amend@example.com"
 CASE_ROLE = "machinist"
@@ -28,39 +28,6 @@ CASE_ROLE = "machinist"
 CASE_SUCCESS = re.compile(r"commit_amend: (?:[0-9a-f]{7,40} -> [0-9a-f]{7,40}|remapped \d+ task records?)")
 # The map file of an amend, relative to the state folder.
 CASE_MAP = Path("handoffs") / "amend-map.json"
-
-
-def case_env(**extra: str) -> dict[str, str]:
-    """Return an environment with no GIT_ variable, no BINC_SESSION, and no global git config, plus extra."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_") and key != "BINC_SESSION"}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", **extra)
-    return env
-
-
-def case_tool_env(folder: Path) -> dict[str, str]:
-    """Return the environment of a tool run: case_env with the BINC_HOME of the case, and no repository above it."""
-    return case_env(GIT_CEILING_DIRECTORIES=str(folder.parent), BINC_HOME=str(folder / "binc-home"))
-
-
-def case_git(tree: Path, *args: str) -> str:
-    """Run git in tree, and return its stripped stdout."""
-    return subprocess.run(["git", "-C", str(tree), *args], env=case_env(), capture_output=True, text=True,
-                          check=True).stdout.strip()
-
-
-def case_probe(tree: Path, *args: str) -> str:
-    """Run git in tree, and return its stripped stdout, or an empty text when git fails."""
-    result = subprocess.run(["git", "-C", str(tree), *args], env=case_env(), capture_output=True, text=True)
-    return result.stdout.strip() if result.returncode == 0 else ""
-
-
-def case_commit(tree: Path, message: str, files: dict[str, str]) -> str:
-    """Write each file with its text, commit all with message, and return the full hash."""
-    for name, text in files.items():
-        (tree / name).write_text(text)
-    case_git(tree, "add", "-A")
-    case_git(tree, "commit", "-q", "-m", message)
-    return case_git(tree, "rev-parse", "HEAD")
 
 
 def case_repo(folder: Path) -> Path:
@@ -73,10 +40,6 @@ def case_repo(folder: Path) -> Path:
     case_git(repo, "config", "user.email", CASE_EMAIL)
     case_commit(repo, "Base", {"README.md": "start\n", "shared.txt": "line 1\nline 2\nline 3\n"})
     return repo
-
-
-def case_show(result: subprocess.CompletedProcess) -> str:
-    return f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}"
 
 
 def case_amend(folder: Path, cwd: Path, *args: str) -> subprocess.CompletedProcess:
@@ -101,8 +64,8 @@ def case_hire(folder: Path, repo: Path) -> Path:
 
 def case_report(folder: Path, repo: Path, worker: Path, commit: str, agent_id: str) -> None:
     """Record a task of worker with commit, as hr.py report writes it. agent_id names the record."""
-    report = {"did": f"task {agent_id}", "learned": "none", "blockers": "none", "commit": commit, "tokens": {},
-              "agent_id": agent_id}
+    report = {"did": f"task {agent_id}", "learned": "none", "blockers": "none", "past_plan": [], "commit": commit,
+              "tokens": {}, "agent_id": agent_id}
     case_hr(folder, repo, "report", str(worker), json.dumps(report))
 
 
@@ -189,14 +152,9 @@ def case_unchanged(tree: Path, worker: Path, before: dict[str, object], what: st
     assert not changed, f"{what}: the refused amend changed {'; '.join(changed)}"
 
 
-def case_refused(result: subprocess.CompletedProcess, what: str, pattern: str = "") -> None:
+def case_refused(result: subprocess.CompletedProcess, what: str, pattern: str) -> None:
     """Assert that the amend exited 1 with no traceback, and printed a refusal line that pattern finds."""
-    refusals = [line for line in (result.stdout + result.stderr).splitlines()
-                if line.startswith("commit_amend: ") and not CASE_SUCCESS.fullmatch(line)]
-    found = [line for line in refusals if re.search(pattern, line)]
-    assert result.returncode == 1 and found and "Traceback" not in result.stderr, \
-        f"{what}: the amend does not exit 1 with no traceback and a refusal line 'commit_amend: ...' that " \
-        f"{pattern!r} finds: {case_show(result)}"
+    case_refusal(result, "commit_amend", pattern, what, CASE_SUCCESS)
 
 
 def case_state(worker: Path) -> Path:
@@ -303,7 +261,7 @@ def pushed_test(folder: Path) -> None:
     what = "an amend with --all of a HEAD that origin/main holds"
     before = case_snapshot(repo, worker)
     result = case_amend(folder, repo, "--all")
-    case_refused(result, what)
+    case_refused(result, what, r"a remote branch holds HEAD, so the amend would change a pushed commit")
     case_unchanged(repo, worker, before, what)
     old = case_commit(repo, "Stage 2", {"stage2.txt": "two\n"})
     (repo / "stage2.txt").write_text("two\nthree\n")
@@ -326,7 +284,7 @@ def missing_message_test(folder: Path) -> None:
     what = "an amend with --all, an untracked file, and a --message file that does not exist"
     before = case_snapshot(repo, worker)
     result = case_amend(folder, repo, "--all", "--message", str(folder / "missing.txt"))
-    case_refused(result, what)
+    case_refused(result, what, r"the message file \S*/missing\.txt does not exist")
     case_unchanged(repo, worker, before, what)
     assert case_map(worker) is None, f"{what}: the refused amend wrote the map file {case_state(worker) / CASE_MAP}"
 

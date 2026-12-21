@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Write one binc ledger line for each event of a subagent.
+"""Write one binc ledger line for each event of a subagent, and the token use of the Chief Engineer.
 
 Runs as a hook on SubagentStart, SubagentStop, PostToolUse, PostToolUseFailure,
-and PreToolUse for Bash. It ignores the main session's tool calls. A
+PreToolUse for Bash, and Stop. It ignores the main session's tool calls. A
 SubagentStart claims the oldest open binding of its agent type. For a bound
-worker, it records the files that each Bash command changes.
+worker, it records the files that each Bash command changes. A Stop of the
+main session records the tokens of the session since the last such record.
 
 Usage: hr_ledger.py < hook input | hr_ledger.py --selftest
 """
@@ -89,6 +90,13 @@ class HrLedger:
 
     def run(self) -> None:
         event, agent_id = self.event.get("hook_event_name"), self.event.get("agent_id")
+        if event == "Stop":
+            if not agent_id:
+                transcript = self.event.get("transcript_path")
+                session = self.event["session_id"]
+                hr.record_session_usage(state_dir(self.cwd, session), session,
+                                        Path(transcript) if transcript else None)
+            return
         if not agent_id:
             return
         self.state = state_dir(self.cwd, self.event.get("session_id"))

@@ -18,7 +18,7 @@ you to the paths that the stage names. HR watches you while you work.
 2. Build each step, in order, with the coding standards that the plan's
    Coding practices section names.
 3. Run the stage's **Green:** check yourself before you report.
-4. Report what you built, and the Green result.
+4. Report what you built, the Green result, and your `past_plan` list.
 
 When you build one part of a split stage, leave your work uncommitted in
 your worktree. Write your full report to the handoff path in your task.
@@ -36,6 +36,9 @@ Start it with a `DONE` or a `FAILED` message, as "Messages" in
   again. You do not repeat a failed command without a change.
 - When a stage relies on an assumption that turns out false, you stop and
   report it as a blocker. You do not redesign the stage.
+- Your `past_plan` list names each behaviour that you added and that the
+  plan text does not name, such as a refusal or an option. One item names
+  one behaviour. When you added none, the list is `[]`, which is valid.
 - You write each check script of your own in the scratch folder that your
   brief names, with the Write tool. That folder is in your binding. The
   session's scratchpad folder and `/tmp` are not. When a run needs an

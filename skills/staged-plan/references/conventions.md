@@ -13,7 +13,8 @@ copy them into it.
   and no revision notes. When the plan changes, rewrite the affected text in
   place, and report the change to the user in your reply. An alternative
   appears in two forms only: as a "do not" for a real temptation (see the
-  rule for "do not"), and in a `[default` marker (see Questions).
+  rule for "do not"), and in a `[default` marker (see Questions). An
+  `[approved` marker is a source, not history: it stays.
 - **Put each design point in the stage it changes.** A general design
   section collects everything and helps nobody. Keep one only for three or
   more items that apply to every stage.
@@ -88,6 +89,12 @@ copy them into it.
   stage lines are the source, and the tree is a drawing of them. Run
   `scripts/plan_tool.py tree <plan>` to draw it. Do not draw it by hand.
   `renumber` draws it again after it changes the labels.
+- **Write each Green line in clauses.** `scripts/plan_tool.py green`
+  converts the Green line of a stage into a shell script. A clause is a
+  command in code font, and then nothing, `passes`, `exits 0`, `prints N`,
+  `prints N or more`, or `prints` and a text in code font. A text check
+  also needs the command to exit 0. A count check reads only the output,
+  because `grep -c` exits 1 when it prints 0.
 - **Name only real things.** Every file, function, type, field, route, and
   config key in the plan exists, or a stage creates it. A name from a
   research finding goes in only after you read the cited lines.
@@ -114,10 +121,16 @@ user then reads a complete plan, and changes only what is wrong.
   not make.
 - **A marker is plan text.** Put it after a code block, never in one. It
   never goes into a file that the plan changes.
-- **A marker goes when the user decides that choice.** When the user
-  confirms your pick, delete the marker. When the user takes the other
-  choice, rewrite the text as that design, and delete the marker. A
-  general "take the defaults" keeps each marker.
+- **A decision of the user gets an `[approved` marker.** When the user
+  confirms your pick, replace the `[default` marker with
+  `[approved: "<the user's words>"]`, alone on the line. When the user
+  takes the other choice, rewrite the text as that design, and replace
+  the marker in the same way. A design that the user asked for in chat
+  gets the same marker, on the line after it. A general "take the
+  defaults" keeps each `[default` marker.
+- **A reviewer keeps an approved design.** The marker quotes the user, so
+  the design is a request of the user and not scope that nobody asked
+  for. Only the user removes it.
 - **A question is for a real fork.** These earn a question:
   - a choice between designs that are materially different, where you
     have no clear recommendation

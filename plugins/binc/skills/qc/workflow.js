@@ -154,20 +154,24 @@ const INSPECTION = {
   },
   required: ['edits', 'out_of_scope', 'missing_work', 'report'],
 }
+// The fields that a verdict adds to what it judges: one edit in no set, or one whole set.
+const RATING = {
+  inspectors: { type: 'array', items: { type: 'string' }, description: 'Every inspector who proposed this edit or the same fix' },
+  analysis: { type: 'string', description: 'Written before the verdict: what the code does now, and what the scope needs' },
+  error_type: { type: 'string', enum: ERROR_TYPES },
+  correctness: { type: 'string', enum: ['BETTER', 'SAME', 'WORSE'] },
+  cleanliness: { type: 'string', enum: ['CLEANER', 'SAME', 'MESSIER'] },
+  take: { type: 'boolean' },
+  unconfirmed: { type: 'boolean', description: 'True for proof kind trace: no test or run confirms the fix' },
+  verdict_reason: { type: 'string' },
+}
+const RATING_REQUIRED = ['inspectors', 'analysis', 'error_type', 'correctness', 'cleanliness', 'take', 'verdict_reason']
+const { set: SET_KEY_FIELD, ...SINGLE_EDIT } = EDIT_ITEM.properties
+// The verdict of one edit in no set. An edit of a set gets no verdict of its own.
 const VERDICT_ITEM = {
   type: 'object',
-  properties: {
-    ...EDIT_ITEM.properties,
-    inspectors: { type: 'array', items: { type: 'string' }, description: 'Every inspector who proposed this edit or the same fix' },
-    analysis: { type: 'string', description: 'Written before the verdict: what the code does now, and what the scope needs' },
-    error_type: { type: 'string', enum: ERROR_TYPES },
-    correctness: { type: 'string', enum: ['BETTER', 'SAME', 'WORSE'] },
-    cleanliness: { type: 'string', enum: ['CLEANER', 'SAME', 'MESSIER'] },
-    take: { type: 'boolean' },
-    unconfirmed: { type: 'boolean', description: 'True for proof kind trace: no test or run confirms the fix' },
-    verdict_reason: { type: 'string' },
-  },
-  required: [...EDIT_ITEM.required, 'inspectors', 'analysis', 'error_type', 'correctness', 'cleanliness', 'take', 'verdict_reason'],
+  properties: { ...SINGLE_EDIT, ...RATING },
+  required: [...EDIT_ITEM.required, ...RATING_REQUIRED],
 }
 const JUDGEMENT = {
   type: 'object',
@@ -554,10 +558,12 @@ For each proposed edit:
 1. Scope gate. If the edit changes code that the diff did not add or change, or does work that the scope leaves for later, do not judge it. Move it to out_of_scope as a note. An edit that removes or collapses a structure that the heading "Extension points" of the scope file names is out of scope too. No other text of the scope protects a structure: an MR, a PR, or a ticket description states the author's design, which is under review. When the scope file has the heading "Chosen findings", an edit that fixes none of those findings is out of scope too.
 2. Analysis, before any verdict: write what the code does now, and what the scope needs. Then pick the error_type: ${ERROR_TYPES.join(', ')}. Code more generic than the scope needs is over-engineering, which is a defect.
 3. Correctness, by reading the code: BETTER (it fixes a real defect), SAME (behaviour does not change), or WORSE (it breaks or loses behaviour, or the reason is wrong). An edit that deletes a test, deletes an assertion, or makes an assertion weaker is WORSE, unless the scope says that the Client approved it. An edit that deletes one of these without a scope line that names it is WORSE: a CLI option or a test case with a use in a manual run, a wait for the hardware to confirm a state, a file, option, exit code, or output line that people or other teams use by name, or code that the scope or a comment marks as kept on purpose. Rate BETTER only with proof: a test that fails before the edit and passes after it, with fails_with that names the failure that the reason predicts (proof kind test), an active fact (proof kind fact), or a trace (proof kind trace). Without that proof, the edit is at most SAME. For proof kind trace, write your own trace from the code before you read the inspector's trace. Rate BETTER only when your trace reaches the same wrong result. Set unconfirmed to true.
-4. Cleanliness: CLEANER, SAME, or MESSIER. Measure it. Run \`${METRICS}\` once for the baseline. Then run it with \`--edits FILE\`, where FILE holds a JSON list with only this edit. Write FILE as ${crew.key}-edit.json in the proof folder ${proofDir(part)}. Create the folder with mkdir -p first. Compare totals, over_limit, and diff_lines with the baseline. A deletion that keeps behaviour is CLEANER. Fewer prose lines with the same code is CLEANER. A comment block that goes from over its limit to within it is CLEANER. A deletion in a file that lizard does not read is CLEANER when the line count of that file goes down. An edit that keeps the behaviour and makes the change smaller against the base is CLEANER, also when the file gets longer. An example is an edit that puts back base text that the scope does not ask to change. If the "edits" result says the edit did not apply, drop the edit. Judge the edits with one \`set\` key as one edit: measure them together in one FILE, and give each of them the same take.
+4. Cleanliness: CLEANER, SAME, or MESSIER. Measure it. Run \`${METRICS}\` once for the baseline. Then run it with \`--edits FILE\`, where FILE holds a JSON list with only this edit. Write FILE as ${crew.key}-edit.json in the proof folder ${proofDir(part)}. Create the folder with mkdir -p first. Compare totals, over_limit, and diff_lines with the baseline. A deletion that keeps behaviour is CLEANER. Fewer prose lines with the same code is CLEANER. A comment block that goes from over its limit to within it is CLEANER. A deletion in a file that lizard does not read is CLEANER when the line count of that file goes down. An edit that keeps the behaviour and makes the change smaller against the base is CLEANER, also when the file gets longer. An example is an edit that puts back base text that the scope does not ask to change. If the "edits" result says the edit did not apply, drop the edit. Judge the edits with one \`set\` key as one edit: measure them together in one FILE, and give the set one verdict.
 5. take is true for BETTER with its proof, with any cleanliness. It is true for SAME with CLEANER when the proof kind is same and names a command. take is also true for SAME with proof kind rule, when the rule exists in the named file and the command checks what the rule says. It is also true for SAME with proof kind precedent, when each site exists and does the same task. Everything else is false.
 
-When inspectors propose the same fix or overlapping edits, keep one verdict for it, list every inspector who found it, and choose the better edit. Merge the inspectors' out_of_scope, missing_work, and scope_stale notes, without duplicates. Return every edit you judged, taken or not. Copy file, old_text, new_text, kind, reason, proof, and set unchanged from the edit you choose.
+When inspectors propose the same fix or overlapping edits, keep one verdict for it, list every inspector who found it, and choose the better edit. Merge the inspectors' out_of_scope, missing_work, and scope_stale notes, without duplicates. Return every edit you judged, taken or not. Copy file, old_text, new_text, kind, reason, and proof unchanged from the edit you choose.${edits.some(edit => edit.set) ? `
+
+Give no verdict in verdicts for an edit with a \`set\` key. Give each set one verdict in set_verdicts: take is true only when the whole set passes, and then each edit of the set is applied. Copy the \`set\` key unchanged into that verdict. When two sets make the same change, take at most one of them, whole, and drop the other. You cannot take some edits of one set and some edits of another set.` : ''}
 
 Check each design finding against the code. Keep the ones that you confirm, merge duplicates, and rank them by severity. Do not apply them.`
 }
@@ -647,44 +653,78 @@ function editKey(edit) {
   return JSON.stringify([edit.file || '', edit.old_text || '', edit.new_text || ''])
 }
 
+// The schema of a judging call. When the judging prompt holds sets, the judge gives one verdict for each whole set, by its key.
+function judgementSchema(keys) {
+  if (!keys.length) return JUDGEMENT
+  const item = {
+    type: 'object',
+    properties: { set: { ...SET_KEY_FIELD, enum: keys, description: 'The set key of the set, copied unchanged' }, ...RATING },
+    required: ['set', ...RATING_REQUIRED],
+  }
+  const setVerdicts = { type: 'array', items: item, description: 'One verdict for each whole set: take is true for each edit of the set, or for none' }
+  return { ...JUDGEMENT, properties: { ...JUDGEMENT.properties, set_verdicts: setVerdicts }, required: [...JUDGEMENT.required, 'set_verdicts'] }
+}
+
+// The key of the edits of one set. Two sets with the same edits in another order have one key. No editKey starts with set:.
+function setEditsKey(edits) {
+  return `set:${JSON.stringify(edits.map(editKey).sort())}`
+}
+
+// The key of each set of these edits, mapped from its set value.
+function setKeys(edits) {
+  const sets = [...new Set(edits.filter(edit => edit.set).map(edit => edit.set))]
+  return new Map(sets.map(set => [set, setEditsKey(edits.filter(edit => edit.set === set))]))
+}
+
+// The key of each edit in no set, and of each set, of these reports. A set and an edit in no set never share a key.
+function judgedKeys(reports) {
+  const edits = reports.flatMap(report => report ? report.edits : [])
+  return [...edits.filter(edit => !edit.set).map(editKey), ...setKeys(edits).values()]
+}
+
 /**
- * The reports of a crew without each edit that already reached a judging call of the part.
- * The crew holds each edit that it keeps until its own judging call ends. An edit of a set is never a duplicate.
- * @param judgedEdits The key of each edit of the part that reached a judging call, mapped to
- *   {labels, settled}. labels holds the Inspectors whose same edit left. settled ends with the
- *   call that holds the edit, and is null after a call that returned. The function adds to it.
+ * The reports of a crew without each edit, and each set, that already reached a judging call of the part.
+ * The crew holds each edit and set that it keeps until its own judging call ends. A set leaves with each of its edits.
+ * @param judgedEdits The key of each edit and set of the part that reached a judging call, mapped to
+ *   {labels, settled}, and for a set also its set value. labels holds the Inspectors whose same edit or set left.
+ *   settled ends with the call that holds the key, and is null after a call that returned. The function adds to it.
  */
 function withoutDuplicates(crew, reports, judgedEdits, settled) {
-  return reports.map((report, index) => report && {
-    ...report,
-    edits: report.edits.filter(edit => {
-      if (edit.set) return true
-      const key = editKey(edit)
-      if (judgedEdits.has(key)) {
-        judgedEdits.get(key).labels.push(crew.inspectors[index].label)
-        return false
-      }
-      judgedEdits.set(key, { labels: [], settled })
-      return true
-    }),
+  return reports.map((report, index) => {
+    if (!report) return report
+    const label = crew.inspectors[index].label
+    // A key that already reached a judging call is a duplicate: it adds this label. Any other key is claimed.
+    const duplicate = (key, extra) => {
+      const entry = judgedEdits.get(key)
+      if (entry) entry.labels.push(label)
+      else judgedEdits.set(key, { labels: [], settled, ...extra })
+      return Boolean(entry)
+    }
+    const left = new Set()
+    for (const [set, key] of setKeys(report.edits)) {
+      if (duplicate(key, { set })) left.add(set)
+    }
+    return {
+      ...report,
+      edits: report.edits.filter(edit => (edit.set ? !left.has(edit.set) : !duplicate(editKey(edit)))),
+    }
   })
 }
 
-// The settled promise of each running judging call that holds an edit of these reports. An edit of a set never waits.
+// The settled promise of each running judging call that holds an edit or an equal set of these reports.
 function heldEdits(reports, judgedEdits) {
-  return reports.flatMap(report => report ? report.edits : []).filter(edit => !edit.set)
-    .map(edit => judgedEdits.get(editKey(edit))?.settled).filter(Boolean)
+  return judgedKeys(reports).map(key => judgedEdits.get(key)?.settled).filter(Boolean)
 }
 
-// After a judging call: a judgement keeps the crew's edits as judged, and a failed call frees them for the other crews.
+// After a judging call: a judgement keeps the crew's edits and sets as judged, and a failed call frees them for the other crews.
 function release(kept, judgedEdits, judged) {
-  for (const edit of kept.flatMap(report => report ? report.edits : []).filter(edit => !edit.set)) {
-    if (judged) judgedEdits.get(editKey(edit)).settled = null
-    else judgedEdits.delete(editKey(edit))
+  for (const key of judgedKeys(kept)) {
+    if (judged) judgedEdits.get(key).settled = null
+    else judgedEdits.delete(key)
   }
 }
 
-// Judge one crew of a part. A crew waits while a running judging call of another crew holds one of its edits.
+// Judge one crew of a part. A crew waits while a running judging call of another crew holds one of its edits or an equal set.
 async function judgeCrew(crew, reports, { part, prefix, judgedEdits, chiefReports }) {
   const missing = crew.inspectors.filter((inspector, index) => !reports[index]).map(inspector => inspector.label)
   if (missing.length) log(`${prefix}${missing.join(', ')} returned nothing.`)
@@ -719,10 +759,16 @@ async function judgeCrew(crew, reports, { part, prefix, judgedEdits, chiefReport
   const kept = withoutDuplicates(crew, reports, judgedEdits, settled)
   const left = reports.reduce((sum, report, index) => sum + (report ? report.edits.length - kept[index].edits.length : 0), 0)
   if (left) log(`${prefix}${left} duplicate edits of ${crew.name} left out.`)
+  // Each set of the judging prompt, by its key: the Inspector that proposed it, and its edits in the order of the report.
+  const sets = new Map()
+  kept.forEach((report, index) => (report ? report.edits : []).filter(edit => edit.set).forEach(edit => {
+    if (!sets.has(edit.set)) sets.set(edit.set, { owner: crew.inspectors[index].label, edits: [] })
+    sets.get(edit.set).edits.push(edit)
+  }))
   let judgement = null
   try {
     judgement = await runAs('chief-inspector', judgePrompt(crew, kept, part),
-      { label: `${prefix}Chief Inspector: ${crew.name}`, phase: 'Judge', schema: JUDGEMENT })
+      { label: `${prefix}Chief Inspector: ${crew.name}`, phase: 'Judge', schema: judgementSchema([...sets.keys()]) })
   } catch (error) {
     // runAs logs the first failure. The second failure is logged here, and falls through to the null judgement.
     log(`${prefix}The Chief Inspector judgement for ${crew.name} failed (${error.message}).`)
@@ -733,27 +779,28 @@ async function judgeCrew(crew, reports, { part, prefix, judgedEdits, chiefReport
     log(`${prefix}The Chief Inspector judgement for ${crew.name} returned nothing. Its edits are dropped.`)
     return { crew: crew.name, verdicts: [], out_of_scope: [], missing_work: [], missing: crew.inspectors.map(inspector => inspector.label) }
   }
-  // A verdict takes its set from the edit of the judging prompt that it judged, not from the judge's copy.
-  // A set is taken only when each of its edits in the judging prompt has a verdict with take true.
-  const setEdits = kept.flatMap(report => report ? report.edits : []).filter(edit => edit.set)
-  const rank = new Map(setEdits.map((edit, index) => [editKey(edit), index]))
-  const verdicts = Array.isArray(judgement.verdicts) ? judgement.verdicts : []
-  for (const verdict of verdicts) {
-    if (rank.has(editKey(verdict))) verdict.set = setEdits[rank.get(editKey(verdict))].set
-    else delete verdict.set
+  // A verdict of the list verdicts judges an edit in no set. One that judges an edit of a set is refused, so no set is taken in part.
+  const single = new Set(kept.flatMap(report => report ? report.edits : []).filter(edit => !edit.set).map(editKey))
+  const inSet = new Set([...sets.values()].flatMap(entry => entry.edits.map(editKey)).filter(key => !single.has(key)))
+  const all = Array.isArray(judgement.verdicts) ? judgement.verdicts : []
+  const verdicts = all.filter(verdict => !inSet.has(editKey(verdict)))
+  if (verdicts.length < all.length) log(`${prefix}${all.length - verdicts.length} verdicts of ${crew.name} judge one edit of a set, not the whole set. They are refused.`)
+  for (const verdict of verdicts) delete verdict.set
+  const setVerdicts = Array.isArray(judgement.set_verdicts) ? judgement.set_verdicts : []
+  const unknown = setVerdicts.filter(verdict => !sets.has(verdict.set)).length
+  if (unknown) log(`${prefix}${unknown} set verdicts of ${crew.name} name no set of the judging prompt. They are refused.`)
+  // Each edit of a set gets the one verdict of its set, with the texts and the key of the judging prompt, in the order of the report.
+  for (const [key, { owner, edits }] of sets) {
+    const setVerdict = setVerdicts.find(verdict => verdict.set === key)
+    if (!setVerdict) {
+      log(`${prefix}The set ${key} of ${crew.name} has no verdict. It is dropped.`)
+      continue
+    }
+    const inspectors = [...new Set([owner, ...(Array.isArray(setVerdict.inspectors) ? setVerdict.inspectors : [])])]
+    verdicts.push(...edits.map(edit => ({ ...setVerdict, ...edit, inspectors })))
   }
-  const setSizes = new Map()
-  for (const edit of setEdits) setSizes.set(edit.set, (setSizes.get(edit.set) || 0) + 1)
-  for (const [key, size] of setSizes) {
-    const members = verdicts.filter(verdict => verdict.set === key)
-    // The members of a set go in the order of the Inspector's report, in the places that they hold.
-    const places = verdicts.flatMap((verdict, index) => (verdict.set === key ? [index] : []))
-    const ordered = [...members].sort((a, b) => rank.get(editKey(a)) - rank.get(editKey(b)))
-    places.forEach((place, index) => { verdicts[place] = ordered[index] })
-    if (members.filter(verdict => verdict.take).length === size) continue
-    for (const verdict of members) verdict.take = false
-    log(`${prefix}The set ${key} of ${crew.name} is not taken in full.`)
-  }
+  // A judgement with no verdicts list stays as it is, so the review of the part is lost.
+  if (Array.isArray(judgement.verdicts)) judgement.verdicts = verdicts
   chiefReports.push(judgement.report)
   return { crew: crew.name, ...judgement, missing }
 }
@@ -825,18 +872,18 @@ async function inspectShift(part, number) {
   const missing = results.flatMap(result => result.missing)
   if (reviewMode) return { number, prefix, shiftCrews, inspectorReports, changeVerdict, chiefReports, results, factConflicts, missing }
   // Credit each Inspector whose same edit left. A verdict whose texts the Chief Inspector changed matches no key.
-  // An edit of a set took no part in the duplicate check, so its verdict gets no credit from it.
-  for (const verdict of results.flatMap(result => result.verdicts).filter(verdict => !verdict.set)) {
-    verdict.inspectors = [...new Set([...verdict.inspectors, ...(judgedEdits.get(editKey(verdict))?.labels || [])])]
+  // Each verdict of a kept set credits each Inspector whose equal set left. A set that is not taken has no verdict taken, so it gives no credit.
+  const setLabels = new Map([...judgedEdits.values()].filter(entry => entry.set).map(entry => [entry.set, entry.labels]))
+  for (const verdict of results.flatMap(result => result.verdicts)) {
+    const labels = verdict.set ? setLabels.get(verdict.set) : judgedEdits.get(editKey(verdict))?.labels
+    verdict.inspectors = [...new Set([...verdict.inspectors, ...(labels || [])])]
   }
   const verdictsTaken = results
     .flatMap(result => result.verdicts.filter(verdict => verdict.take).map(verdict => ({ crew: result.crew, ...verdict })))
   // Correctness fixes first, then fixes that more inspectors found, so an overlap keeps the stronger edit.
-  const sorted = [...verdictsTaken].sort((a, b) => (a.correctness === 'BETTER' ? 0 : 1) - (b.correctness === 'BETTER' ? 0 : 1)
+  // The sort is stable, and the edits of a set share one verdict, so a set stays together, in the order of the Inspector's report.
+  const taken = [...verdictsTaken].sort((a, b) => (a.correctness === 'BETTER' ? 0 : 1) - (b.correctness === 'BETTER' ? 0 : 1)
     || b.inspectors.length - a.inspectors.length)
-  // The edits of a set stand together, in the order of the Inspector's report, at the place of the first of them after the sort.
-  const taken = sorted.flatMap(verdict => (!verdict.set ? [verdict]
-    : sorted.find(other => other.set === verdict.set) === verdict ? verdictsTaken.filter(other => other.set === verdict.set) : []))
   const dropped = results.flatMap(result => result.verdicts.filter(verdict => !verdict.take)
     .map(verdict => ({ crew: result.crew, file: verdict.file, summary: verdict.reason, correctness: verdict.correctness, cleanliness: verdict.cleanliness, why: verdict.verdict_reason })))
   const outOfScope = results.flatMap(result => result.out_of_scope.map(note => ({ crew: result.crew, ...note })))

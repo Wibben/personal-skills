@@ -82,17 +82,21 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
    `binc consult brief <subject>`, and add the digest path to the brief.
    Add the digest of `project-facts` too, when `binc consult list` shows
    it. Run
-   `binc hr bound <worker>`, then start `binc hr watch` in the background.
-   Act on each `STRIKE`, `NOTICE`, `RESET`, and `BREACH` line as
-   `/binc:hr` describes.
-   Read the watch output each time a worker reports, and before the
-   commit of step 4. When a stage splits into parts, follow
+   `binc hr bound <worker>`. Run `binc hr watch --once` each time a
+   worker reports, and before the commit of step 4.
+   Act on each new `STRIKE`, `NOTICE`, `RESET`, and `BREACH` line as
+   `/binc:hr` describes. When a stage splits into parts, follow
    [Split stages](#split-stages).
 4. **Commit.** When the Machinist reports, do these steps in order:
    - For a stage with frozen tests, run
      `binc tests check <state>/handoffs/<stage>/tests.json`. A `changed:`
      or a `gone:` line means that the Machinist changed a test: the stage
      fails, and starts again.
+   - A Machinist report with no `past_plan` list is not complete: ask the
+     Machinist for the list. Send each item of the list to the Toolmaker
+     of the stage. The Toolmaker writes one test for each item, and the
+     test passes on the build. The stage commit holds these tests. For a
+     split stage, do this step after the Foreman reports.
    - Stage the change with `git add -A`. `git diff --cached --name-only`
      must show only paths of the Machinist's and the Toolmaker's
      bindings. Take each other path out of the tree first. So the tree is
@@ -190,6 +194,8 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
    Machinist's metric is `green_first_try`. The Toolmaker's metric is
    `fail_to_pass`: each of its tests that fails before the build and
    passes after the stage's Green run, out of the tests that it wrote.
+   The Machinist's record carries its `past_plan` list, and a test of a
+   `past_plan` item does not count in `fail_to_pass`.
    The Machinist, the Foreman, and the Toolmaker also get `escaped` as
    `[0, 1]`. A later Debug root cause can change it, as `/binc:debug`
    describes. At the end of each period, run `binc hr review`. In
@@ -214,8 +220,9 @@ some of them, as [A quick change](#a-quick-change) describes.
 4. When the plan's Work items list tickets, run the last `/binc:pm`
    milestone: "The work is done".
 5. Run `binc hr period end`, and run `binc hr review`. Then run
-   `binc finance cost`, and give the Client the tokens and the cost of
-   each role.
+   `binc finance payroll`, and show its output to the Client in a code
+   block, with no line changed. For a plan with more than one period,
+   give `--period` once for each period.
 6. Start the Process Engineer, as `/binc:hr` describes. Then retire the
    plan. Move everything that must survive into the spec, the design doc,
    or the project's guidelines. Then ask the Client before you delete the
@@ -254,8 +261,9 @@ Engineer starts the parts itself:
    handoff glob. Add `--allow-test-changes` only when a Machinist's
    binding has it. Start the Foreman with the handoff paths, the paths
    of its binding, and its personnel file path. Run
-   `binc hr bound <worker>`. Keep `binc hr watch` running, and act on
-   each line as `/binc:hr` describes. The Foreman reads the handoffs
+   `binc hr bound <worker>`. Run `binc hr watch --once` when the Foreman
+   reports, and act on each new line as `/binc:hr` describes. The Foreman
+   reads the handoffs
    and merges the changes of each worktree into the main tree. Then it
    runs the stage's **Green:** check and reports.
 4. After Green passes, run `binc qc cleanup --sweep`. It removes each
@@ -359,7 +367,7 @@ fold:
   step 6 describes.
 
 The other steps stay: the full verification command, the last `/binc:pm`
-milestone, `binc hr period end`, `binc hr review`, and `binc finance cost`.
+milestone, `binc hr period end`, `binc hr review`, and `binc finance payroll`.
 
 **Leave the quick path** after the stage commit in two cases:
 

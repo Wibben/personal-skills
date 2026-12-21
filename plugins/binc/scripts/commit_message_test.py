@@ -4,20 +4,19 @@
 from __future__ import annotations
 
 import importlib.util
-import os
 import subprocess
 import sys
 import tempfile
 import types
 from pathlib import Path
 
+from test_support import CASE_TIMEOUT, case_env, case_show
+
 # The limit cases call message_faults in this process. The command cases run commit_message.py and the binc tool
 # as commands in a temporary folder outside git, with no BINC_SESSION. No case reads or changes the project.
 
 CASE_SCRIPT = Path(__file__).resolve().with_name("commit_message.py")
 CASE_TOOL = Path(__file__).resolve().parents[1] / "tools" / "binc"
-# Seconds for one run of a command. A wrong build can wait forever on stdin.
-CASE_TIMEOUT = 60
 CASE_WITHIN = "commit_message: within the limits"
 
 
@@ -55,19 +54,10 @@ def case_faults(text: str, expected: list[str]) -> None:
         f"message_faults returned {faults!r}, expected {expected!r}, for the message:\n{text}"
 
 
-def case_env() -> dict[str, str]:
-    """Return the environment with no BINC_SESSION and no GIT_ variable."""
-    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_") and key != "BINC_SESSION"}
-
-
 def case_run(folder: Path, command: list[str], stdin: str = "") -> subprocess.CompletedProcess:
     """Run command in folder with stdin, and return the result."""
     return subprocess.run(command, cwd=folder, input=stdin, capture_output=True, text=True, timeout=CASE_TIMEOUT,
                           env=case_env())
-
-
-def case_show(result: subprocess.CompletedProcess) -> str:
-    return f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}"
 
 
 def case_outcome(result: subprocess.CompletedProcess, code: int, stdout: list[str], what: str) -> None:

@@ -28,6 +28,8 @@ def selftest() -> None:
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp).resolve()
         os.environ["BINC_HOME"] = str(base / "home")
+        # Stage 10: no event reads a real transcript of Claude Code.
+        os.environ["CLAUDE_CONFIG_DIR"] = str(base / "claude-config")
         repo = base / "repo"
         repo.mkdir()
         git("init", "-q", cwd=repo)
@@ -341,8 +343,74 @@ def selftest() -> None:
                 f"a Bash change of {changed} by a worker bound to src/** with no tree, from the cwd " \
                 f"{tree_a / 'src'}, does not give paths [{changed}] and no outside: {record}"
 
+        def stop_usage_case() -> None:
+            # Stage 10: a Stop event of the main session writes one SessionUsage line for the Chief Engineer.
+            # A Stop event of a subagent, or of a project with no Chief Engineer, writes no line.
+            plain, own = base / "stop-plain", base / "stop-own"
+            for folder in (plain, own):
+                folder.mkdir()
+                git("init", "-q", cwd=folder)
+            day, second = datetime(2026, 6, 1, 9, 0, tzinfo=timezone.utc), timedelta(seconds=1)
+            messages = [(day, "u1", (1, 2, 3, 4)), (day + 10 * second, "u2", (10, 20, 30, 40))]
+            main = base / "stop-main.jsonl"
+            write_transcript(main, messages)
+            stop = {"session_id": "s7", "hook_event_name": "Stop", "transcript_path": str(main)}
+
+            send(cwd=str(plain), **stop)
+            plain_state = state_dir(plain)
+            made = sorted(plain_state.rglob("*")) if plain_state.exists() else []
+            assert not (plain_state / "ledger" / "s7.jsonl").exists() and made == [], \
+                f"a Stop event in a project with no Chief Engineer writes the files {made}"
+
+            own_state = state_dir(own)
+            chief = hr.Hr(hr.HrParams(state=own_state)).chief_engineer()
+            own_ledger = own_state / "ledger" / "s7.jsonl"
+
+            def own_lines() -> list[dict]:
+                return [json.loads(line) for line in own_ledger.read_text().splitlines()] \
+                    if own_ledger.is_file() else []
+
+            def usage_line(until: datetime, numbers: tuple[int, ...]) -> dict:
+                return {"event": "SessionUsage", "worker": str(chief),
+                        "tokens": [{**dict(zip(hr.TOKEN_KEYS, numbers)), "model": "m"}], "until": stamp(until)}
+
+            send(cwd=str(own), **stop)
+            lines = [{key: value for key, value in line.items() if key != "event_timestamp"} for line in own_lines()]
+            expected = usage_line(day + 10 * second, (11, 22, 33, 44))
+            assert lines == [expected], \
+                f"a Stop event of the main session does not write the one line {expected}: {lines}"
+            send(cwd=str(own), **stop)
+            assert len(own_lines()) == 1, f"a second Stop event with no new message writes a line: {own_lines()}"
+
+            write_transcript(main, messages + [(day + 20 * second, "u3", (100, 200, 300, 400))])
+            before = own_ledger.read_text()
+            send(cwd=str(own), agent_id="a1", agent_type="general-purpose", **stop)
+            assert own_ledger.read_text() == before, \
+                f"a Stop event with an agent_id writes a line: {own_lines()[len(before.splitlines()):]}"
+            send(cwd=str(own), session_id="s7", hook_event_name="SubagentStop", agent_id="a1",
+                 agent_type="general-purpose", agent_transcript_path=str(main))
+            usage = [line for line in own_lines() if line.get("event") == "SessionUsage"]
+            assert len(usage) == 1, f"a SubagentStop event writes a SessionUsage line: {usage}"
+
+            hook = Path(__file__).resolve().with_name("hr_ledger.py")
+            missing = {**stop, "cwd": str(own), "transcript_path": str(base / "stop-missing.jsonl")}
+            before = own_ledger.read_text()
+            result = subprocess.run([sys.executable, "-I", str(hook)], input=json.dumps(missing),
+                                    capture_output=True, text=True, timeout=60)
+            assert result.returncode == 0 and "Traceback" not in result.stderr \
+                and own_ledger.read_text() == before, \
+                f"the hook run for a Stop event with no transcript file does not exit 0 with no line: exit " \
+                f"{result.returncode}, stderr {result.stderr!r}, lines {own_lines()[len(before.splitlines()):]}"
+
+            send(cwd=str(own), **stop)
+            usage = [{key: value for key, value in line.items() if key != "event_timestamp"}
+                     for line in own_lines() if line.get("event") == "SessionUsage"]
+            expected = usage_line(day + 20 * second, (100, 200, 300, 400))
+            assert usage[1:] == [expected], \
+                f"the next Stop event of the main session does not write the line of u3 only, {expected}: {usage}"
+
         for case in (one_run_case, read_paths_case, call_case, unbound_denial_case, instance_ledger_case,
-                     binding_root_case, tree_binding_case):
+                     binding_root_case, tree_binding_case, stop_usage_case):
             run_case(case)
     if failed:
         sys.exit(f"hr_ledger: selftest failed: {', '.join(failed)}")

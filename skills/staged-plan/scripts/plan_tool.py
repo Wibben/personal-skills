@@ -46,6 +46,8 @@ PLACEHOLDER = re.compile(r"<[A-Za-z][\w-]*(?: [\w-]+)?>")
 CODE_FONT = re.compile(r"(`+)(?:(?!\n[ \t]*\n).)+?\1", re.DOTALL)
 MARKER = re.compile(r"\[default[^\]\n]*\]?")
 GOOD_MARKER = re.compile(r"\[default; other: [^\]]+\]")
+APPROVED = re.compile(r"\[approved[^\]\n]*\]?")
+GOOD_APPROVED = re.compile(r'\[approved: "[^\]]+"\]')
 # One of the four lines of a stage summary. It starts in the first column.
 STAGE_LINE = re.compile(r"- \*\*(?P<name>Depends on|Tiger team|Touches|Sync):\*\* (?P<value>.*?)\s*$")
 TREE_HEAD = "**Execution tree:**"
@@ -195,6 +197,11 @@ class PlanTool:
                         problems.append((path, number + 1, "a default marker with no other choice"))
                     if line.strip() != line[marker.start():marker.end()]:
                         problems.append((path, number + 1, "a default marker inside a line"))
+                for marker in APPROVED.finditer(plain):
+                    text = line[marker.start():marker.end()]
+                    if not GOOD_APPROVED.fullmatch(marker.group()) or line.strip() != text:
+                        problems.append((path, number + 1,
+                                         f'an approved marker that is not [approved: "<words>"] alone on a line: {text}'))
         problems.sort(key=lambda problem: (self.paths.index(problem[0]), problem[1]))
         out = [f"problem: {path}:{line}: {text}" for path, line, text in problems]
         questions = sum(1 for h in self.headings if h.kind == "question")
@@ -205,6 +212,10 @@ class PlanTool:
 
         The stage runs to the next heading of level 1 to 3. Its Green texts, its lettered steps included, come in file
         order. A Green text runs from its label to the next empty line or heading.
+
+        A text check gives two lines: `green_out=$(<command>)`, and then a grep of `$green_out`. So `set -e` stops the
+        script when the command fails, also when it prints the text. A count check reads only the output, because
+        `grep -c` exits 1 when it prints 0.
 
         Raises:
             ValueError: the stage does not exist, it has no Green line, a text is not a clause, or a command holds a
@@ -253,7 +264,7 @@ class PlanTool:
                                      f"{placeholder.group()}")
                 if clause["text"] is not None:
                     printed = clause["text"].replace("'", "'\\''")
-                    script.append(f"{command} | grep -qF -- '{printed}'")
+                    script += [f"green_out=$({command})", f"printf '%s\\n' \"$green_out\" | grep -qF -- '{printed}'"]
                 elif clause["count"] is not None:
                     script.append(f'test "$({command})" -{"ge" if clause["more"] else "eq"} {clause["count"]}')
                 else:

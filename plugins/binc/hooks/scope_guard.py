@@ -1,23 +1,13 @@
 #!/usr/bin/env python3
 """Stop a bound binc worker before it edits a file outside its scope, or weakens a test.
 
-Runs as a PreToolUse hook on Edit, Write, NotebookEdit, and Bash. A Bash
-command of each binc agent, bound or not, that pushes, resets hard, cleans,
-deletes a folder tree, or sends to an inbox with binc hr send is denied
-before it runs. It allows each other call from the main session
-and from agents that no binding claims, except an edit in a shared
-secondary instance (see below). An edit
-that leaves a test file with fewer tests or assertions needs a binding that
-allows test changes. A denied call never reaches PostToolUse, so the guard
-writes its own ledger line.
-
-The guard uses the state folder of the instance that the event's session
-uses. For a secondary instance, the record of the session gives the tree
-of the session. When the tree is shared, each edit of its agents on a file
-of the main worktree is denied, bound or not. A session in another
-worktree does not change that tree. A file in binc-out/<name>/ and a file
-in the git folder stay allowed.
-
+Runs as a PreToolUse hook on Edit, Write, NotebookEdit, SendMessage, and Bash. It denies a SendMessage of the main
+session to a bound worker that runs. It denies a push, a hard reset, a clean, a recursive rm, and binc hr send by each
+binc agent, bound or not. It denies an edit by a bound worker outside its paths, and an edit that removes a test or an
+assertion that a test file holds at HEAD, unless the binding allows test changes. A worker can change or remove each
+test and assertion that it added and did not commit. The record of the event's session gives the state folder and the
+tree. When a secondary instance shares the main worktree, its agents edit there only binc-out/<name>/ and the git
+folder, bound or not. A denied call never reaches PostToolUse, so the guard writes its own ledger line.
 Usage: scope_guard.py < hook input | scope_guard.py --selftest
 """
 
@@ -25,7 +15,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -74,6 +66,8 @@ class ScopeGuard:
         agent_id, tool = self.event.get("agent_id"), self.event.get("tool_name", "")
         if tool == "Bash" and agent_id:
             return self.check_command(agent_id)
+        if tool == "SendMessage" and not agent_id:
+            return self.check_message()
         target = (self.event.get("tool_input") or {}).get(hr.FILE_TOOLS.get(tool, ""))
         if not agent_id or not target:
             return None
@@ -129,6 +123,25 @@ class ScopeGuard:
                   "as a blocker.")
         return self.deny(state, binding, "Bash", command[:200], reason, **{key: found})
 
+    def check_message(self) -> dict | None:
+        """Deny a SendMessage of the main session to a bound worker that runs, and write no ledger line.
+
+        The main session has no agent_id, so the ledger hook writes no line for
+        its tool calls, and binc hr watch judges only a worker.
+        """
+        to = (self.event.get("tool_input") or {}).get("to")
+        if not to:
+            return None
+        session = self.event.get("session_id")
+        state = state_dir(Path(self.event.get("cwd") or "."), session)
+        binding = hr.binding_for_agent(state, to)
+        if binding is None or not hr.Hr(hr.HrParams(state=state, session=session)).running(to):
+            return None
+        worker = binding["worker"]
+        return denial(f"binc HR: the agent {to} is the bound worker {worker}, and it runs. Put the message in its "
+                      f"inbox: binc hr send {worker} <file>. The file holds a message of policy.md, \"Messages\". "
+                      "Use SendMessage after the worker ends its turn.")
+
     def without_heredoc_bodies(self, command: str) -> str:
         """Return command without the body of each heredoc: the lines after the opener, to a line of only its word.
 
@@ -180,16 +193,39 @@ class ScopeGuard:
             return False
         return bool(hr.outside_scope([path], [f"**/binc-out/{info['name']}/**"], root))
 
+    def head_text(self, path: str) -> str:
+        """Return the text of the file at path at HEAD, or an empty text when git fails for any reason."""
+        try:
+            shown = subprocess.run(["git", "-C", str(Path(path).parent), "show", f"HEAD:./{Path(path).name}"],
+                                   capture_output=True, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return shown.stdout.decode(errors="replace") if shown.returncode == 0 else ""
+
     def weakens(self, tool: str, path: str) -> bool:
+        """Return True when the edit removes a test or an assertion that the file holds at HEAD.
+
+        The file must lose markers, and lose a copy of a marker line of HEAD,
+        or end with fewer markers than HEAD. A marker line is a line that
+        hr.TEST_MARKERS finds, after the white space at its two ends is removed.
+        """
         tool_input = self.event.get("tool_input") or {}
+        before = Path(path).read_text(errors="replace") if Path(path).is_file() else ""
         if tool == "Edit":
-            before, after = tool_input.get("old_string", ""), tool_input.get("new_string", "")
+            old, new = tool_input.get("old_string", ""), tool_input.get("new_string", "")
+            after = before.replace(old, new, -1 if tool_input.get("replace_all") else 1)
         elif tool == "Write":
-            before = Path(path).read_text(errors="replace") if Path(path).is_file() else ""
             after = tool_input.get("content", "")
         else:
             return False
-        return hr.test_markers(after) < hr.test_markers(before)
+        if hr.test_markers(after) >= hr.test_markers(before):
+            return False
+        head = self.head_text(path)
+        kept_before, kept_after, kept_head = (Counter(line.strip() for line in text.splitlines())
+                                              for text in (before, after, head))
+        lost = any(kept_after[line] < min(kept_before[line], kept_head[line])
+                   for line in kept_head if hr.TEST_MARKERS.search(line))
+        return lost or hr.test_markers(after) < hr.test_markers(head)
 
     def deny(self, state: Path, binding: dict | None, tool: str, path: str, reason: str, **found: list) -> dict:
         """Write the ScopeDenied ledger line, and return the denial. With no binding, the line has no worker."""
@@ -201,8 +237,13 @@ class ScopeGuard:
         else:
             record["paths"] = [path]
         hr.append_ledger(state, self.event["session_id"], record)
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                       "permissionDecisionReason": reason}}
+        return denial(reason)
+
+
+def denial(reason: str) -> dict:
+    """Return the PreToolUse hook output that denies the call, with reason."""
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
 
 
 def main() -> None:

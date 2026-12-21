@@ -18,7 +18,9 @@ that describe the same problem, and list every Tech Lead who found it.
 Correct a wrong severity. Put each finding that you cannot confirm in the
 rejected list, with the reason. Put a finding that is only a nit in the
 rejected list too, with the reason nit. A nit changes neither what the
-Machinist builds nor what a reader understands.
+Machinist builds nor what a reader understands. A design with an
+`[approved` marker is the Client's request, not unrequested scope: reject
+a finding that deletes it.
 
 ## Good work
 

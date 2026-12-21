@@ -21,7 +21,7 @@ from hr import (  # noqa: E402
     PLUGIN_DIR, NAMES, STANDING_NOTES_LINES, LESSONS_LIMIT, PROJECT_FACTS, STRIKE_LIMIT, TOKEN_KEYS, CORRECTIONS,
     MESSAGES, now_timestamp, append_ledger, load_bindings, claim_binding, binding_for_agent, take_inbox,
     format_message, parse_message, outside_scope, is_test_file, test_markers, sum_transcript_usage, Personnel,
-    HrParams, Hr, Watcher,
+    HrParams, Hr, Watcher, policy_path,
 )
 import hr as script_module  # noqa: E402
 from binc_state import state_dir  # noqa: E402
@@ -41,6 +41,8 @@ def selftest() -> None:
 
     with tempfile.TemporaryDirectory() as temp:
         os.environ["BINC_HOME"] = temp
+        # Stage 10: no case reads a real transcript of Claude Code.
+        os.environ["CLAUDE_CONFIG_DIR"] = str(Path(temp) / "claude-config")
         hr = Hr(HrParams(state=Path(temp) / "demo-000000", session="s1"))
         first, second = hr.hire("machinist"), hr.hire("machinist")
         assert first != second and first.is_file(), (first, second)
@@ -66,23 +68,29 @@ def selftest() -> None:
         assert not is_test_file("src/stats.py") and not is_test_file("src/contest.py")
         assert test_markers("def test_a():\n    assert x\n    assert y\n") == 3
 
-        task = {"did": "d", "learned": "keep the build warm", "blockers": "",
-                "metrics": {"green_first_try": [1, 1]},
-                "tokens": {"input": 5, "cache_write": 1, "cache_read": 2, "output": 3, "model": "m"}}
-        hr.period("start", "plan-1")
-        for _ in range(2):
-            hr.report(str(second), json.dumps(task))
-        person = Personnel.load(second)
-        assert person.tokens == {"input": 10, "cache_write": 2, "cache_read": 4, "output": 6}, person.tokens
-        assert person.log[0]["period"] == "plan-1"
-        assert f"- **Policy:** {PLUGIN_DIR / 'policy.md'}" in second.read_text(), "the file does not name the policy"
-        lines = hr.review("machinist", None)
-        assert any(line.startswith(f"NOT JUDGED {second} green_first_try: 2 of 3") for line in lines), lines
-        hr.report(str(second), json.dumps({**task, "metrics": {"green_first_try": [0, 1]}}))
-        lines = hr.review("machinist", None)
-        assert any(line.startswith(f"PASS {second} green_first_try 0.67") for line in lines), lines
-        assert "- keep the build warm" in hr.lessons_path("machinist").read_text()
-        hr.period("end", None)
+        def report_review_case() -> None:
+            task = {"did": "d", "learned": "keep the build warm", "blockers": "", "past_plan": [],
+                    "metrics": {"green_first_try": [1, 1]},
+                    "tokens": {"input": 5, "cache_write": 1, "cache_read": 2, "output": 3, "model": "m"}}
+            hr.period("start", "plan-1")
+            try:
+                for _ in range(2):
+                    hr.report(str(second), json.dumps(task))
+                person = Personnel.load(second)
+                assert person.tokens == {"input": 10, "cache_write": 2, "cache_read": 4, "output": 6}, person.tokens
+                assert person.log[0]["period"] == "plan-1"
+                assert f"- **Policy:** {PLUGIN_DIR / 'policy.md'}" in second.read_text(), \
+                    "the file does not name the policy"
+                lines = hr.review("machinist", None)
+                assert any(line.startswith(f"NOT JUDGED {second} green_first_try: 2 of 3") for line in lines), lines
+                hr.report(str(second), json.dumps({**task, "metrics": {"green_first_try": [0, 1]}}))
+                lines = hr.review("machinist", None)
+                assert any(line.startswith(f"PASS {second} green_first_try 0.67") for line in lines), lines
+                assert "- keep the build warm" in hr.lessons_path("machinist").read_text()
+            finally:
+                hr.period("end", None)
+
+        run_case(report_review_case)
 
         def chief_engineer_case() -> None:
             chief = hr.chief_engineer()
@@ -120,15 +128,20 @@ def selftest() -> None:
                      numeral_test, name_bank_test, both_lists_test, draw_order_test, architect_draw_test,
                      chief_name_test, theme_names_test, theme_cli_test,
                      roster_test, fire_reason_test, review_all_test, zero_total_test, restaff_test,
-                     restaff_refusal_test,
+                     restaff_refusal_test, running_test,
                      directives_test, directive_command_test, correction_test, state_folder_cli_test,
                      correction_message_test, message_cli_test, message_check_cli_test, take_inbox_test,
                      send_cli_test, send_limit_test, remap_test, remap_cli_test, ledger_tokens_test,
-                     ledger_unbound_test, bind_space_test, bind_tree_test, bind_tree_cli_test, forgive_test,
+                     ledger_unbound_test, bind_space_test, bind_tree_test, bind_tree_cli_test, policy_path_test,
+                     forgive_test,
                      reset_test, reset_missing_test,
                      reset_unbound_tree_test, report_whole_test, report_fault_test, report_type_test,
-                     log_file_test, report_chars_test, drop_lesson_test, no_lessons_drop_test,
-                     compact_period_end_test, compact_logs_test, compact_no_period_test):
+                     log_file_test, report_chars_test, past_plan_test, bad_past_plan_test,
+                     other_role_past_plan_test, fact_past_plan_test, missing_worker_past_plan_test,
+                     item_text_past_plan_test, drop_lesson_test, no_lessons_drop_test,
+                     compact_period_end_test, compact_logs_test, compact_no_period_test,
+                     transcript_runs_test, session_usage_test, period_usage_test, ledger_partial_test,
+                     period_next_test, transcript_partial_test):
             run_case(case, Path(temp))
         for case in (stall_window_case, stall_line_case, stall_distinct_case, stall_repeat_case,
                      stall_newest_case, special_data_case, architect_stall_case, architect_glob_case,
@@ -211,7 +224,8 @@ def agent_id_test(base: Path) -> None:
     errors = io.StringIO()
     try:
         with contextlib.redirect_stderr(errors):
-            hr.report(str(worker), json.dumps({"did": "d", "learned": "", "blockers": "", "agent_id": "a7f3"}))
+            hr.report(str(worker), json.dumps({"did": "d", "learned": "", "blockers": "", "past_plan": [],
+                                               "agent_id": "a7f3"}))
     except SystemExit:
         raise AssertionError(f"binc hr report refused the agent_id key: {errors.getvalue().strip()}") from None
     entry = Personnel.load(worker).log[-1]
@@ -242,7 +256,7 @@ def ledger_tokens_test(base: Path) -> None:
     """Step 2b: a report with no tokens gets the sum of the worker's stop lines after its last record."""
     hr = Hr(HrParams(state=base / "ledger-tokens-000000", session="s1"))
     worker, other, fresh = hr.hire("machinist"), hr.hire("machinist"), hr.hire("machinist")
-    task = {"did": "d", "learned": "", "blockers": ""}
+    task = {"did": "d", "learned": "", "blockers": "", "past_plan": []}
     for line in (stop_line(LEDGER_PAST, str(worker), "agent-t0", usage((1000,) * 4, "m0", 1000)),
                  stop_line(ledger_future(1), str(worker), "agent-t1", usage((1, 2, 3, 4), "m1")),
                  stop_line(ledger_future(2), str(worker), "agent-t3", usage((10, 20, 30, 40), "m3", 60)),
@@ -311,7 +325,7 @@ def report_whole_test(base: Path) -> None:
     def report() -> subprocess.CompletedProcess:
         facts = [{"claim": claim, "source": {"ref": "README.md"}} for claim in claims]
         return run_binc(project, "report", str(worker),
-                        json.dumps({"did": "d", "learned": "", "blockers": "", "facts": facts}))
+                        json.dumps({"did": "d", "learned": "", "blockers": "", "past_plan": [], "facts": facts}))
 
     out = report()
     assert out.returncode == 1 and "fact 2" in out.stderr and "300" in out.stderr, \
@@ -321,7 +335,7 @@ def report_whole_test(base: Path) -> None:
     assert log == [], f"a report with a bad fact 2 writes the task to the log: {log}"
     written = sorted(str(path.relative_to(hr.state)) for path in hr.state.rglob("facts.jsonl"))
     assert not written, f"a report with a bad fact 2 writes facts: {written}"
-    text = json.dumps({"did": "d", "learned": "", "blockers": "",
+    text = json.dumps({"did": "d", "learned": "", "blockers": "", "past_plan": [],
                        "facts": [{"claim": "A claim.", "source": "README.md"}]})
     out = run_binc(project, "report", str(worker), text)
     assert out.returncode == 1 and "fact 1" in out.stderr, \
@@ -339,7 +353,7 @@ def report_whole_test(base: Path) -> None:
         if facts_file.is_file() else []
     assert recorded == claims, \
         f"the fixed report does not record its three facts in {facts_file}: {[c[:30] for c in recorded]}"
-    text = json.dumps({"did": "d", "learned": "", "blockers": "",
+    text = json.dumps({"did": "d", "learned": "", "blockers": "", "past_plan": [],
                        "facts": [{"claim": None, "source": {"ref": "README.md"}}]})
     out = run_binc(project, "report", str(worker), text)
     assert out.returncode == 1 and "fact 1" in out.stderr, \
@@ -350,7 +364,7 @@ def report_whole_test(base: Path) -> None:
 def refused_report(project: Path, hr: Hr, worker: Path, facts: object, why: str, words: str) -> None:
     """Send a report with facts through `binc hr report`. It must exit 1 with words on stderr and record nothing."""
     out = run_binc(project, "report", str(worker),
-                   json.dumps({"did": "d", "learned": "", "blockers": "", "facts": facts}))
+                   json.dumps({"did": "d", "learned": "", "blockers": "", "past_plan": [], "facts": facts}))
     assert out.returncode == 1 and words in out.stderr and "Traceback" not in out.stderr, \
         f"a report with {why} exits {out.returncode} with no line {words!r}, or with a traceback: " \
         f"{out.stderr.strip()[-300:]!r}"
@@ -412,7 +426,8 @@ def log_file_test(base: Path) -> None:
     tokens = {"input": 1, "cache_write": 2, "cache_read": 3, "output": 4, "model": "m"}
     dids = ["Built the parser of task one.", "Built the writer of task two."]
     for did in dids:
-        hr.report(str(worker), json.dumps({"did": did, "learned": "", "blockers": "", "tokens": tokens}))
+        hr.report(str(worker), json.dumps({"did": did, "learned": "", "blockers": "", "past_plan": [],
+                                           "tokens": tokens}))
     text = worker.read_text()
     assert "```jsonl" not in text and not any(did in text for did in dids), \
         f"after two reports, the personnel file holds a jsonl block or the did text of a task:\n{text}"
@@ -440,7 +455,8 @@ def log_file_test(base: Path) -> None:
         lines = [line for line in review if line.strip().startswith(f"tokens {path} ")]
         assert len(lines) == 2, f"review does not print a tokens line for each task of a file with {form}: {lines}"
     stopped = old.read_text()
-    hr.report(str(old), json.dumps({"did": "New task three.", "learned": "", "blockers": "", "tokens": tokens}))
+    hr.report(str(old), json.dumps({"did": "New task three.", "learned": "", "blockers": "", "past_plan": [],
+                                    "tokens": tokens}))
     assert [line.get("did") for line in log_lines(old)] == [*old_dids, "New task three."], \
         f"a report to a file of the old form does not give a log file of three tasks: {log_file(old).read_text()!r}"
     assert "```jsonl" not in old.read_text(), f"a report to a file of the old form keeps its jsonl block:\n" \
@@ -489,12 +505,11 @@ def log_file_test(base: Path) -> None:
 
 def report_chars_test(base: Path) -> None:
     """Stage 4: binc hr report refuses a did, a learned, or a blockers text longer than REPORT_CHARS."""
-    limit = vars(script_module).get("REPORT_CHARS")
-    assert isinstance(limit, int), "hr.py has no int REPORT_CHARS"
+    limit = report_limit()
     project, hr = cli_project(base, "report-chars-project")
     worker = hr.hire("machinist")
     for key in ("learned", "did", "blockers"):
-        report = {"did": "d", "learned": "", "blockers": "", key: "x" * (limit + 1)}
+        report = {"did": "d", "learned": "", "blockers": "", "past_plan": [], key: "x" * (limit + 1)}
         out = run_binc(project, "report", str(worker), json.dumps(report))
         assert out.returncode == 1 and key in out.stderr and str(limit) in out.stderr \
             and "Traceback" not in out.stderr, \
@@ -503,12 +518,177 @@ def report_chars_test(base: Path) -> None:
         assert not log_file(worker).exists() and Personnel.load(worker).log == [], \
             f"a report whose {key} has {limit + 1} characters records a task"
     out = run_binc(project, "report", str(worker),
-                   json.dumps({"did": "d", "learned": "y" * limit, "blockers": ""}))
+                   json.dumps({"did": "d", "learned": "y" * limit, "blockers": "", "past_plan": []}))
     assert out.returncode == 0, \
         f"a report whose learned has {limit} characters exits {out.returncode}: {out.stderr.strip()[-300:]}"
     log = Personnel.load(worker).log
     assert [task.get("learned") for task in log] == ["y" * limit], \
         f"a report whose learned has {limit} characters does not record one task with the whole text: {log}"
+
+
+# The refusal of a Machinist report with no past_plan key. Each other past_plan refusal ends with PAST_PLAN_END.
+PAST_PLAN_MISSING = "the report of a machinist needs past_plan"
+PAST_PLAN_END = "Nothing is recorded"
+PAST_PLAN_ITEM = "Refuses a negative count."
+
+
+def plan_report(**extra: object) -> str:
+    """Return the JSON of a report with a did, an empty learned and blockers, and the extra keys."""
+    return json.dumps({"did": "d", "learned": "", "blockers": "", **extra})
+
+
+def report_limit() -> int:
+    limit = vars(script_module).get("REPORT_CHARS")
+    assert isinstance(limit, int), "hr.py has no int REPORT_CHARS"
+    return limit
+
+
+def no_lock_files(state: Path) -> dict[str, bytes]:
+    """Return state_files of state with no lock file. Only a lock file can change on a refused report."""
+    return {name: data for name, data in state_files(state).items() if Path(name).name != ".lock"}
+
+
+def refused_past_plan(project: Path, hr: Hr, worker: Path, report: str, why: str, words: str) -> None:
+    """Send report through `binc hr report`. It must exit 1 with words, with no traceback, and change no state file.
+
+    Each refusal other than PAST_PLAN_MISSING must also end with PAST_PLAN_END.
+    """
+    before = no_lock_files(hr.state)
+    out = run_binc(project, "report", str(worker), report, timeout_s=CLI_TIMEOUT_S)
+    message = out.stderr.strip()
+    assert out.returncode == 1 and words in message and "Traceback" not in message, \
+        f"a report with {why} exits {out.returncode} with no message that holds {words!r}, or with a traceback: " \
+        f"{message[-300:]!r}"
+    if words != PAST_PLAN_MISSING:
+        assert message.rstrip(".").endswith(PAST_PLAN_END), \
+            f"the refusal of a report with {why} does not end with {PAST_PLAN_END!r}: {message[-300:]!r}"
+    changed = changed_files(before, no_lock_files(hr.state))
+    assert not changed, f"a refused report with {why} changes these state files: {changed}"
+
+
+def recorded_past_plan(project: Path, worker: Path, past_plan: list, why: str) -> None:
+    """Send a report with past_plan through `binc hr report`. It must exit 0 and add one record with the same list."""
+    count = len(Personnel.load(worker).log)
+    out = run_binc(project, "report", str(worker), plan_report(past_plan=past_plan), timeout_s=CLI_TIMEOUT_S)
+    assert out.returncode == 0, f"a report with {why} exits {out.returncode}: {out.stderr.strip()[-300:]!r}"
+    log = Personnel.load(worker).log
+    assert len(log) == count + 1, f"a report with {why} adds {len(log) - count} records, not 1"
+    assert "past_plan" in log[-1] and log[-1]["past_plan"] == past_plan, \
+        f"the record of a report with {why} does not hold past_plan {past_plan!r}: {log[-1]}"
+
+
+def past_plan_test(base: Path) -> None:
+    """Stage 2: a Machinist report with no past_plan is refused. An empty list and a list of texts are recorded."""
+    limit = report_limit()
+    project, hr = cli_project(base, "past-plan-project")
+    worker = hr.hire("machinist")
+    assert Personnel.load(worker).role == "machinist", f"the fixture worker {worker} has no role machinist"
+    refused_past_plan(project, hr, worker, plan_report(), "no past_plan from a machinist", PAST_PLAN_MISSING)
+    assert Personnel.load(worker).log == [], "a refused Machinist report records a task"
+    recorded_past_plan(project, worker, [], "an empty past_plan from a machinist")
+    recorded_past_plan(project, worker, [PAST_PLAN_ITEM], "a past_plan of one text from a machinist")
+    recorded_past_plan(project, worker, ["Adds the option --dry-run.", "y" * limit],
+                       f"a past_plan with a text of {limit} characters from a machinist")
+    refused_past_plan(project, hr, worker, plan_report(), "no past_plan from a machinist with 3 records",
+                      PAST_PLAN_MISSING)
+    out = run_binc(project, "report", "--help", timeout_s=CLI_TIMEOUT_S)
+    assert out.returncode == 0 and "past_plan" in out.stdout, \
+        f"the help text of binc hr report does not name past_plan: {out.stdout[-400:]!r}"
+
+
+def bad_past_plan_test(base: Path) -> None:
+    """Stage 2: past_plan that is not a list, or that holds a bad item at the middle or at the end, is refused."""
+    limit = report_limit()
+    project, hr = cli_project(base, "bad-past-plan-project")
+    worker = hr.hire("machinist")
+    for value, what in ((PAST_PLAN_ITEM, "a text"), ({"item": PAST_PLAN_ITEM}, "an object"), (None, "null")):
+        refused_past_plan(project, hr, worker, plan_report(past_plan=value), f"a past_plan that is {what}",
+                          "past_plan")
+    for item, what in ((7, "a number"), ("", "an empty text"), (" \t\n", "a text of only white space"),
+                       ("x" * (limit + 1), f"a text of {limit + 1} characters")):
+        middle, end = [PAST_PLAN_ITEM, item, PAST_PLAN_ITEM], [PAST_PLAN_ITEM, item]
+        for items, where in ((middle, "item 2 of 3"), (end, "item 2 of 2")):
+            refused_past_plan(project, hr, worker, plan_report(past_plan=items),
+                              f"a past_plan whose {where} is {what}", "past_plan")
+    assert Personnel.load(worker).log == [], "a refused Machinist report records a task"
+
+
+def other_role_past_plan_test(base: Path) -> None:
+    """Stage 2: a Toolmaker report needs no past_plan. When it holds one, the same checks apply."""
+    project, hr = cli_project(base, "other-role-past-plan-project")
+    worker = hr.hire("toolmaker")
+    out = run_binc(project, "report", str(worker), plan_report(), timeout_s=CLI_TIMEOUT_S)
+    assert out.returncode == 0, \
+        f"a Toolmaker report with no past_plan exits {out.returncode}: {out.stderr.strip()[-300:]!r}"
+    log = Personnel.load(worker).log
+    assert len(log) == 1, f"a Toolmaker report with no past_plan records {len(log)} tasks, not 1"
+    recorded_past_plan(project, worker, [PAST_PLAN_ITEM], "a past_plan of one text from a toolmaker")
+    refused_past_plan(project, hr, worker, plan_report(past_plan=PAST_PLAN_ITEM),
+                      "a past_plan that is a text from a toolmaker", "past_plan")
+    refused_past_plan(project, hr, worker, plan_report(past_plan=None), "a past_plan that is null from a toolmaker",
+                      "past_plan")
+    refused_past_plan(project, hr, worker, plan_report(past_plan=[PAST_PLAN_ITEM, ""]),
+                      "a past_plan whose item 2 of 2 is empty from a toolmaker", "past_plan")
+
+
+def fact_past_plan_test(base: Path) -> None:
+    """Stage 2: a Machinist report with a good fact and a bad or a missing past_plan stores no fact and no task."""
+    project, hr = cli_project(base, "fact-past-plan-project")
+    worker = hr.hire("machinist")
+    facts = [{"claim": "The build host is hw1.", "source": {"ref": "README.md"}}]
+    refused_past_plan(project, hr, worker, plan_report(facts=facts),
+                      "a good fact and no past_plan from a machinist", PAST_PLAN_MISSING)
+    refused_past_plan(project, hr, worker, plan_report(past_plan=PAST_PLAN_ITEM, facts=facts),
+                      "a good fact and a past_plan that is a text", "past_plan")
+    refused_past_plan(project, hr, worker, plan_report(past_plan=[PAST_PLAN_ITEM, ""], facts=facts),
+                      "a good fact and a past_plan whose item 2 of 2 is empty", "past_plan")
+    written = sorted(str(path.relative_to(hr.state)) for path in hr.state.rglob("facts.jsonl"))
+    assert not written, f"a refused report with a good fact writes facts: {written}"
+    out = run_binc(project, "report", str(worker), plan_report(past_plan=[], facts=facts), timeout_s=CLI_TIMEOUT_S)
+    assert out.returncode == 0, \
+        f"a report with a good fact and an empty past_plan exits {out.returncode}: {out.stderr.strip()[-300:]!r}"
+    log = Personnel.load(worker).log
+    assert len(log) == 1 and log[0].get("past_plan") == [], \
+        f"a report with a good fact and an empty past_plan does not record one task with past_plan []: {log}"
+    facts_file = hr.state / "consultants" / PROJECT_FACTS / "facts.jsonl"
+    stored = [json.loads(line).get("claim") for line in facts_file.read_text().splitlines()] \
+        if facts_file.is_file() else []
+    assert stored == [facts[0]["claim"]], \
+        f"a report with a good fact and an empty past_plan does not store the fact in {facts_file}: {stored}"
+
+
+def missing_worker_past_plan_test(base: Path) -> None:
+    """Stage 2: a report for a personnel file that does not exist is refused for the file before any key check."""
+    hr = hr_for(base, "missing-worker-past-plan-000000")
+    hr.hire("machinist")
+    missing = hr.state / "personnel" / "execution" / "MACHINIST-Nobody.md"
+    for report, what in ((json.dumps({"did": "d"}), "no learned and no blockers"),
+                         (plan_report(past_plan=[], bogus=1), "an unknown key"),
+                         (plan_report(), "no past_plan")):
+        before = state_files(hr.state)
+        message = exits(hr.report, str(missing), report)
+        assert "no personnel file" in message, \
+            f"a report with {what} for a personnel file that does not exist is not refused with " \
+            f"'no personnel file': {message.strip()!r}"
+        changed = changed_files(before, state_files(hr.state))
+        assert not changed, f"a report with {what} for a missing personnel file changes these state files: {changed}"
+
+
+def item_text_past_plan_test(base: Path) -> None:
+    """Stage 2: an item that is not a text with words gets one refusal text, and a long item gets its count."""
+    limit = report_limit()
+    hr = hr_for(base, "item-text-past-plan-000000")
+    worker = hr.hire("machinist")
+    bad = {what: exits(hr.report, str(worker), plan_report(past_plan=[PAST_PLAN_ITEM, item])).strip()
+           for item, what in ((7, "a number"), (None, "null"), ([], "a list"), ("", "an empty text"),
+                              (" \t\n", "a text of only white space"))}
+    assert len(set(bad.values())) == 1, f"the items that are not a text with words get more than one refusal: {bad}"
+    count = limit + 7
+    long = exits(hr.report, str(worker), plan_report(past_plan=[PAST_PLAN_ITEM, "x" * count])).strip()
+    assert str(count) in long, f"the refusal of an item of {count} characters does not give {count}: {long!r}"
+    assert long != bad["an empty text"], \
+        f"an item of {count} characters gets the same refusal as an empty item: {long!r}"
+    assert Personnel.load(worker).log == [], "a refused Machinist report records a task"
 
 
 def state_files(state: Path) -> dict[str, bytes]:
@@ -896,6 +1076,23 @@ def bind_tree_test(base: Path) -> None:
             f"a failed bind with the tree {bad}, {what}, changed bindings.json: {load_bindings(hr.state)}"
 
 
+def policy_path_test(base: Path) -> None:
+    """A save from a copy in a linked worktree names the policy.md of the main tree. Another save is unchanged."""
+    main, linked = git_worktrees(base, "policy")
+    (main / "src" / "policy.md").write_text("policy\n")
+    hr = hr_for(base, "policy-000000")
+    for plugin_dir, want, what in ((linked / "src", main / "src" / "policy.md", "a linked worktree"),
+                                   (main / "src", main / "src" / "policy.md", "the main tree")):
+        with swapped(PLUGIN_DIR=plugin_dir):
+            worker = hr.hire("machinist")
+        assert f"- **Policy:** {want}\n" in worker.read_text(), \
+            f"a save from a copy in {what} does not write the policy path {want}: {worker.read_text()}"
+    plain = base / "policy-plain"
+    plain.mkdir()
+    assert policy_path(plain) == plain / "policy.md", \
+        f"a copy outside git does not keep its own policy path: {policy_path(plain)}"
+
+
 def bind_tree_cli_test(base: Path) -> None:
     """Stage 2: binc hr bind --tree, run in tree A, stores the absolute root of tree B. Another path fails."""
     main, linked = git_worktrees(base, "bind-cli")
@@ -1230,9 +1427,9 @@ def escaped_test(base: Path) -> None:
     hr = Hr(HrParams(state=base / "escaped-000000"))
     builder, judge, other = hr.hire("machinist"), hr.hire("chief-inspector"), hr.hire("machinist")
     task = {"did": "d", "learned": "", "blockers": "", "metrics": {"escaped": [0, 1]}}
-    hr.report(str(builder), json.dumps({**task, "commit": "abc1234def"}))
+    hr.report(str(builder), json.dumps({**task, "past_plan": [], "commit": "abc1234def"}))
     hr.report(str(judge), json.dumps({**task, "commit": "abc1234def"}))
-    hr.report(str(other), json.dumps({**task, "commit": "9999999aaa"}))
+    hr.report(str(other), json.dumps({**task, "past_plan": [], "commit": "9999999aaa"}))
     assert sorted(hr.escaped("abc1234", "off-by-one in the total")) == sorted([builder, judge])
     entry = Personnel.load(builder).log[-1]
     assert entry["metrics"]["escaped"] == [1, 1] and entry["escaped_reason"].startswith("off-by-one"), entry
@@ -1249,10 +1446,10 @@ def folded_workers(hr: Hr, project: Path) -> tuple[Path, Path, Path, Path]:
     """
     a, b, c = hr.hire("machinist"), hr.hire("chief-inspector"), hr.hire("machinist")
     task = {"did": "d", "learned": "", "blockers": "", "metrics": {"escaped": [0, 1]}}
-    hr.report(str(a), json.dumps({**task, "commit": FOLD_OLD_A}))
+    hr.report(str(a), json.dumps({**task, "past_plan": [], "commit": FOLD_OLD_A}))
     hr.report(str(b), json.dumps({**task, "commit": FOLD_OLD_B[:7]}))
-    hr.report(str(c), json.dumps({**task, "commit": FOLD_OLD_D[:6]}))
-    hr.report(str(c), json.dumps({**task, "commit": FOLD_OTHER}))
+    hr.report(str(c), json.dumps({**task, "past_plan": [], "commit": FOLD_OLD_D[:6]}))
+    hr.report(str(c), json.dumps({**task, "past_plan": [], "commit": FOLD_OTHER}))
     map_file = project / "fold-map.json"
     map_file.write_text(json.dumps({"map": {FOLD_OLD_A: FOLD_NEW, FOLD_OLD_B: FOLD_NEW, FOLD_OLD_D: "6f" * 20}}))
     return a, b, c, map_file
@@ -1353,16 +1550,16 @@ def lessons_test(base: Path) -> None:
 
     old, kept, failing = hr.hire("machinist"), hr.hire("machinist"), hr.hire("machinist")
     hr.period("start", "p1")
-    hr.report(str(old), json.dumps({**task, "learned": "Only in p1."}))
-    hr.report(str(kept), json.dumps({**task, "learned": "Given again."}))
+    hr.report(str(old), json.dumps({**task, "past_plan": [], "learned": "Only in p1."}))
+    hr.report(str(kept), json.dumps({**task, "past_plan": [], "learned": "Given again."}))
     for _ in range(3):
-        hr.report(str(failing), json.dumps({**task, "learned": "From a failed period.",
+        hr.report(str(failing), json.dumps({**task, "past_plan": [], "learned": "From a failed period.",
                                             "metrics": {"green_first_try": [0, 1]}}))
     hr.period("end", None)
     for name in ("p2", "p3", "p4"):
         hr.period("start", name)
         if name == "p3":
-            hr.report(str(kept), json.dumps({**task, "learned": "Given again."}))
+            hr.report(str(kept), json.dumps({**task, "past_plan": [], "learned": "Given again."}))
         hr.period("end", None)
     hr.rebuild_lessons("machinist")
     text = hr.lessons_path("machinist").read_text()
@@ -1373,7 +1570,7 @@ def lessons_test(base: Path) -> None:
     fact = {"claim": "The build host resolves its own name through reverse DNS, so it cannot take a static global IP.",
             "source": {"ref": "nslookup output, 2026-12-18"}}
     with contextlib.redirect_stdout(io.StringIO()):
-        hr.report(str(kept), json.dumps({**task, "learned": "", "facts": [fact]}))
+        hr.report(str(kept), json.dumps({**task, "past_plan": [], "learned": "", "facts": [fact]}))
     for name in ("p5", "p6", "p7", "p8"):
         hr.period("start", name)
         hr.period("end", None)
@@ -1636,7 +1833,7 @@ def roster_test(base: Path) -> None:
     hr.chief_engineer()
     hr.period("start", "r1")
     striker, idle, judge = hr.hire("machinist"), hr.hire("machinist"), hr.hire("inspector")
-    report = {"did": "d", "learned": "", "blockers": "", "strikes": ["stalled"],
+    report = {"did": "d", "learned": "", "blockers": "", "past_plan": [], "strikes": ["stalled"],
               "tokens": {"input": 1, "cache_write": 0, "cache_read": 0, "output": 1, "model": "m", "wall_s": 30}}
     errors = io.StringIO()
     try:
@@ -1702,8 +1899,8 @@ def review_all_test(base: Path) -> None:
     project, hr = cli_project(base, "review-project")
     hr.period("start", "v1")
     inspector, machinist, idle = hr.hire("inspector"), hr.hire("machinist"), hr.hire("toolmaker")
-    for worker in (inspector, machinist):
-        hr.report(str(worker), json.dumps({"did": "d", "learned": "", "blockers": ""}))
+    hr.report(str(inspector), json.dumps({"did": "d", "learned": "", "blockers": ""}))
+    hr.report(str(machinist), json.dumps({"did": "d", "learned": "", "blockers": "", "past_plan": []}))
     out = run_binc(project, "review")
     assert out.returncode == 0, f"binc hr review with no role exits {out.returncode}: {out.stderr.strip()}"
     lines = out.stdout.splitlines()
@@ -1809,6 +2006,35 @@ def restaff_refusal_test(base: Path) -> None:
     assert out.returncode == 0, \
         f"restaff --yes after the bound agent stopped exits {out.returncode}: {out.stderr.strip()}"
     assert not bound_worker.exists() and not other.exists(), "restaff --yes after the agent stopped fired no one"
+
+
+def running_test(base: Path) -> None:
+    """Stage 13: Hr.running is true when the last SubagentStart or SubagentStop line of the agent is a start."""
+    state = base / "running-000000"
+    hr = Hr(HrParams(state=state, session="s1"))
+    assert hr.running("m1") is False, "Hr.running with no ledger file is not False"
+    start = {"event": "SubagentStart", "agent_id": "m1", "agent_type": "binc:machinist"}
+    append_ledger(state, "s1", start)
+    append_ledger(state, "s1", {"event": "PostToolUse", "agent_id": "m1", "tool": "Edit"})
+    append_ledger(state, "s9", {**start, "agent_id": "x9"})
+    found = [hr.running("m1"), hr.running("m2"), Hr(HrParams(state=state, session="s9")).running("m1"),
+             Hr(HrParams(state=state)).running("x9")]
+    assert found == [True, False, False, True], \
+        f"m1 runs in s1, and x9 runs in s9, which ledger/current names. Hr.running of m1, of m2, of m1 in s9, " \
+        f"and of x9 with no session give {found}, not [True, False, False, True]"
+    append_ledger(state, "s1", {**start, "event": "SubagentStop"})
+    append_ledger(state, "s1", {"event": "ScopeDenied", "agent_id": "m1", "tool": "Edit"})
+    assert hr.running("m1") is False, "Hr.running of m1 after its SubagentStop line is not False"
+    append_ledger(state, "s1", start)
+    assert hr.running("m1") is True, "Hr.running of m1 after a second SubagentStart line, a resume, is not True"
+    # restaff keeps its has_ledger check: with no session and no ledger/current, a claimed binding does not run.
+    other = hr_for(base, "running-restaff-000000")
+    worker = other.hire("machinist")
+    other.bind(str(worker), "binc:machinist", ["src/**"])
+    claim_binding(other.state, "r1", "binc:machinist")
+    with contextlib.redirect_stdout(io.StringIO()):
+        other.restaff(yes=True)
+    assert not worker.exists(), "restaff --yes with a claimed binding and no ledger fired no one"
 
 
 def directives_test(base: Path) -> None:
@@ -2316,6 +2542,407 @@ def test_of_test_case() -> None:
     tests = ("a/x_test.py", "scripts/freeze_tests_test.py", "scripts/qc_workflow_selftest.js", "src/contest_test.py")
     wrong = [path for path in tests if is_test_of_test(path)]
     assert not wrong, f"is_test_of_test is true for these tests of a script: {wrong}"
+
+
+def stage_function(name: str):  # noqa: ANN201
+    """Return a function that Stage 10 adds to hr.py. A missing function fails the case with its name."""
+    function = vars(script_module).get(name)
+    assert callable(function), f"hr.py has no function {name}"
+    return function
+
+
+@contextmanager
+def claude_config(folder: Path) -> Iterator[None]:
+    """Set CLAUDE_CONFIG_DIR to folder while a case runs, and put the earlier value back after."""
+    saved = os.environ.get("CLAUDE_CONFIG_DIR")
+    os.environ["CLAUDE_CONFIG_DIR"] = str(folder)
+    try:
+        yield
+    finally:
+        if saved is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = saved
+
+
+def seeded(seed: int) -> tuple[int, int, int, int]:
+    """Return the four token counts of a message with seed: seed, 3 seed, 5 seed, and 7 seed.
+
+    Each message of a case gets another power of 2, so a sum shows which messages it holds.
+    """
+    return seed, 3 * seed, 5 * seed, 7 * seed
+
+
+def model_line(when: str | None, message_id: str, model: str, numbers: tuple[int, ...]) -> str:
+    """Return one transcript line of the model, with no timestamp when when is None."""
+    record: dict = {"type": "assistant", "message": {
+        "id": message_id, "model": model, "role": "assistant", "usage": dict(zip(TOKEN_KEYS.values(), numbers))}}
+    if when is not None:
+        record["timestamp"] = when
+    return json.dumps(record) + "\n"
+
+
+def run_of(model: str, *seeds: int) -> dict:
+    """Return the run of a model whose counted messages have seeds."""
+    return {**dict(zip(TOKEN_KEYS, seeded(sum(seeds)))), "model": model}
+
+
+def by_model(runs: object) -> object:
+    """Return runs in the order of their model, or runs as it is when it is no list of dicts."""
+    if isinstance(runs, list) and all(isinstance(run, dict) for run in runs):
+        return sorted(runs, key=lambda run: str(run.get("model")))
+    return runs
+
+
+def write_lines(path: Path, *lines: str) -> Path:
+    """Append lines to the file at path, and make its folder. Return path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as out:
+        out.write("".join(lines))
+    return path
+
+
+def ledger_records(state: Path, session: str) -> list[dict]:
+    path = state / "ledger" / f"{session}.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.is_file() else []
+
+
+def usage_records(state: Path, session: str) -> list[dict]:
+    return [line for line in ledger_records(state, session) if line.get("event") == "SessionUsage"]
+
+
+def usage_line(chief: Path, until: str, *runs: dict) -> dict:
+    """Return the SessionUsage line that a record of the runs until that time writes, with no event_timestamp."""
+    return {"event": "SessionUsage", "worker": str(chief), "tokens": by_model(list(runs)), "until": until}
+
+
+def normal(line: object) -> object:
+    """Return a ledger line with no event_timestamp, and with its tokens in the order of their model."""
+    if not isinstance(line, dict):
+        return line
+    kept = {key: value for key, value in line.items() if key != "event_timestamp"}
+    return {**kept, "tokens": by_model(kept["tokens"])} if "tokens" in kept else kept
+
+
+RUNS_DAY = "2026-06-01T10:00:"
+
+
+def transcript_runs_test(base: Path) -> None:
+    """Stage 10: transcript_runs counts each message of a main session once, for each model, in a time window."""
+    transcript_runs = stage_function("transcript_runs")
+    mixed = write_lines(base / "runs-mixed.jsonl",
+                        model_line(f"{RUNS_DAY}01.000Z", "m1", "ma", seeded(1)),
+                        transcript_line(f"{RUNS_DAY}01.200Z", None),
+                        model_line(None, "m9", "ma", seeded(1024)),
+                        model_line(f"{RUNS_DAY}02.000Z", "m1", "ma", seeded(2)),
+                        model_line(f"{RUNS_DAY}03.000Z", "m2", "mb", seeded(4)),
+                        model_line(f"{RUNS_DAY}03.500Z", "m0", "<synthetic>", (0, 0, 0, 0)),
+                        model_line(f"{RUNS_DAY}04.000Z", "m3", "ma", seeded(8)),
+                        transcript_line(f"{RUNS_DAY}06.000Z", None),
+                        model_line(None, "m8", "mb", seeded(2048)))
+    result = transcript_runs(mixed)
+    runs, until = result
+    assert by_model(runs) == [run_of("ma", 2, 8), run_of("mb", 4)], \
+        f"a transcript gives no run of ma with the last line of m1 and with m3 {run_of('ma', 2, 8)}, and of mb " \
+        f"with m2 {run_of('mb', 4)}, and no run of a model with only zero counts or of a line with no timestamp: " \
+        f"{result}"
+    assert until == f"{RUNS_DAY}04.000Z", \
+        f"the second result is not the time text of m3, the latest message that counts, {RUNS_DAY}04.000Z: {result}"
+
+    # p3 has a line at 00.500 and a later line at 01.500. Its time is that of its first line.
+    window = write_lines(base / "runs-window.jsonl",
+                         model_line(f"{RUNS_DAY}00.000Z", "p1", "m", seeded(1)),
+                         model_line(f"{RUNS_DAY}00.001Z", "p2", "m", seeded(2)),
+                         model_line(f"{RUNS_DAY}00.500Z", "p3", "m", seeded(4)),
+                         model_line(f"{RUNS_DAY}01.500Z", "p3", "m", seeded(8)),
+                         model_line(f"{RUNS_DAY}02.000Z", "p4", "m", seeded(16)),
+                         model_line(f"{RUNS_DAY}02.001Z", "p5", "m", seeded(32)))
+    windows = (
+        (f"{RUNS_DAY}00.000Z", None, (2, 8, 16, 32), "02.001Z", "after the time of p1"),
+        (f"{RUNS_DAY}00+00:00", None, (2, 8, 16, 32), "02.001Z", "after the time of p1, as a ledger writes it"),
+        (f"{RUNS_DAY}01.000Z", None, (16, 32), "02.001Z", "after the first line of p3 and before its second line"),
+        (f"{RUNS_DAY}00.000Z", f"{RUNS_DAY}02.000Z", (2, 8, 16), "02.000Z", "after p1 and until the time of p4"),
+        (None, f"{RUNS_DAY}02+00:00", (1, 2, 8, 16), "02.000Z", "until the time of p4, as a ledger writes it"),
+    )
+    for after, until, seeds, latest, what in windows:
+        result = transcript_runs(window, after=after, until=until)
+        assert result == ([run_of("m", *seeds)], f"{RUNS_DAY}{latest}"), \
+            f"transcript_runs {what} (after {after}, until {until}) does not give the messages with the seeds " \
+            f"{seeds} and the time text {RUNS_DAY}{latest}: {result}"
+    for path, after, what in ((window, f"{RUNS_DAY}02.001Z", "after the time of the last message"),
+                              (base / "runs-missing.jsonl", None, "of a path that does not exist"),
+                              (base, None, "of a folder")):
+        result = transcript_runs(path, after=after)
+        assert result == ([], None), f"transcript_runs {what} does not give ([], None): {result}"
+
+    # n1 and n2 have usage and no message ID, so each line is a message of its own.
+    lines = [json.loads(model_line(f"{RUNS_DAY}0{second}.000Z", "-", "m", seeded(seed)))
+             for second, seed in ((1, 1), (2, 2))]
+    for record in lines:
+        del record["message"]["id"]
+    no_id = write_lines(base / "runs-no-id.jsonl", *(json.dumps(record) + "\n" for record in lines))
+    for after, seeds, what in ((None, (1, 2), "n1 and n2"), (f"{RUNS_DAY}01.500Z", (2,), "only n2")):
+        result = transcript_runs(no_id, after=after)
+        assert result == ([run_of("m", *seeds)], f"{RUNS_DAY}02.000Z"), \
+            f"two lines with usage and no message ID, after {after}, do not count as two messages and give " \
+            f"{what} {run_of('m', *seeds)} and the time text of n2 {RUNS_DAY}02.000Z: {result}"
+
+
+USAGE_DAY = "2026-06-01T09:00:"
+
+
+def session_usage_test(base: Path) -> None:
+    """Stage 10: record_session_usage writes one SessionUsage line with the tokens since the line before it."""
+    chief_engineer_file = stage_function("chief_engineer_file")
+    office = base / "usage-pair-000000" / "personnel" / "office"
+    office.mkdir(parents=True)
+    for name in ("Zed", "Abe", "Mo"):
+        (office / f"CHIEF-ENGINEER-{name}.md").write_text("x\n")
+    found = chief_engineer_file(office.parents[1])
+    assert found == office / "CHIEF-ENGINEER-Abe.md", \
+        f"chief_engineer_file does not give the first file in name order, CHIEF-ENGINEER-Abe.md: {found}"
+    empty = base / "usage-empty-000000"
+    found = chief_engineer_file(empty)
+    assert found is None and not empty.exists(), \
+        f"chief_engineer_file of a state folder with no file gives {found}, or makes {empty}"
+
+    record = stage_function("record_session_usage")
+    config, state = base / "usage-config", base / "usage-000000"
+    projects = config / "projects" / "x"
+    first = write_lines(projects / "s1.jsonl",
+                        model_line(f"{USAGE_DAY}00.000Z", "a1", "ma", seeded(1)),
+                        transcript_line(f"{USAGE_DAY}05.000Z", None),
+                        model_line(f"{USAGE_DAY}10.000Z", "a2", "mb", seeded(2)),
+                        model_line(f"{USAGE_DAY}20.000Z", "a3", "ma", seeded(4)))
+    with claude_config(config):
+        line = record(state, "s1", first)
+        chiefs = sorted(state.rglob("CHIEF-ENGINEER-*.md")) if state.exists() else []
+        assert line is None and ledger_records(state, "s1") == [] and chiefs == [], \
+            f"a project with no file of the Chief Engineer gets the line {line}, the ledger lines " \
+            f"{ledger_records(state, 's1')}, or the files {chiefs}"
+
+        chief = Hr(HrParams(state=state)).chief_engineer()
+        expected = usage_line(chief, f"{USAGE_DAY}20.000Z", run_of("ma", 1, 4), run_of("mb", 2))
+        line = record(state, "s1", first)
+        written = usage_records(state, "s1")
+        assert [normal(entry) for entry in written] == [expected] and normal(line) == expected, \
+            f"the first record with no open period does not write and return one line {expected}: it returns " \
+            f"{line}, and the ledger has {written}"
+
+        line = record(state, "s1", first)
+        assert line is None and len(usage_records(state, "s1")) == 1, \
+            f"a second record with no new message returns {line}, and the ledger has {usage_records(state, 's1')}"
+        # a3 gets a later line with a greater usage. It counted in the first line, so it does not count again.
+        write_lines(first, model_line(f"{USAGE_DAY}25.000Z", "a3", "ma", seeded(64)),
+                    model_line(f"{USAGE_DAY}30.000Z", "a4", "ma", seeded(8)),
+                    transcript_line(f"{USAGE_DAY}35.000Z", None))
+        expected = usage_line(chief, f"{USAGE_DAY}30.000Z", run_of("ma", 8))
+        line = record(state, "s1", first)
+        written = usage_records(state, "s1")
+        assert normal(line) == expected and len(written) == 2 and normal(written[-1]) == expected, \
+            f"after one new message a4, the next record is not {expected}: it returns {line}, and the ledger has " \
+            f"{written}"
+
+        # The open period starts at 09:00:10. The s1 line until 09:00:30 is of another session.
+        (state / "period.json").write_text(json.dumps({
+            "name": "p2", "start_timestamp": f"{USAGE_DAY}10+00:00", "end_timestamp": None, "ended": []}) + "\n")
+        second = write_lines(projects / "s2.jsonl",
+                             model_line(f"{USAGE_DAY}05.000Z", "b1", "m", seeded(1)),
+                             model_line(f"{USAGE_DAY}10.000Z", "b2", "m", seeded(2)),
+                             model_line(f"{USAGE_DAY}15.000Z", "b3", "m", seeded(4)),
+                             model_line(f"{USAGE_DAY}40.000Z", "b4", "m", seeded(8)))
+        expected = usage_line(chief, f"{USAGE_DAY}40.000Z", run_of("m", 4, 8))
+        line = record(state, "s2", second)
+        assert normal(line) == expected and [normal(entry) for entry in usage_records(state, "s2")] == [expected], \
+            f"the first record of the session s2, with a period open since 09:00:10, does not hold only b3 and " \
+            f"b4 {expected}: it returns {line}, and the ledger has {usage_records(state, 's2')}"
+
+        (state / "period.json").write_text(json.dumps({
+            "name": "p2", "start_timestamp": f"{USAGE_DAY}10+00:00", "end_timestamp": f"{USAGE_DAY}50+00:00",
+            "ended": ["p2"]}) + "\n")
+        third = write_lines(projects / "s3.jsonl", model_line(f"{USAGE_DAY}05.000Z", "c1", "m", seeded(1)),
+                            model_line(f"{USAGE_DAY}15.000Z", "c2", "m", seeded(2)))
+        expected = usage_line(chief, f"{USAGE_DAY}15.000Z", run_of("m", 1, 2))
+        line = record(state, "s3", third)
+        assert normal(line) == expected, \
+            f"the first record of the session s3, with no open period, does not hold each message {expected}: " \
+            f"{line}"
+
+        find_transcript = stage_function("find_transcript")
+        own = write_lines(projects / "s4.jsonl", model_line(f"{USAGE_DAY}45.000Z", "d1", "m", seeded(1)))
+        write_lines(projects / "s4" / "subagents" / "agent-q1.jsonl",
+                    model_line(f"{USAGE_DAY}46.000Z", "q1", "m", seeded(4096)))
+        found = find_transcript("s4")
+        assert found == own, f"find_transcript('s4') does not give {own}: {found}"
+        expected = usage_line(chief, f"{USAGE_DAY}45.000Z", run_of("m", 1))
+        line = record(state, "s4")
+        assert normal(line) == expected, \
+            f"a record of s4 with no transcript argument does not read {own} only, {expected}: {line}"
+        found = find_transcript("s5")
+        assert found is None, f"find_transcript of a session with no transcript gives {found}"
+        for session, transcript in (("s5", None), ("s6", base / "usage-missing.jsonl")):
+            line = record(state, session, transcript)
+            assert line is None and ledger_records(state, session) == [], \
+                f"a record of {session} with no transcript file returns {line}, and the ledger has " \
+                f"{ledger_records(state, session)}"
+
+        printed = Watcher().feed(usage_records(state, "s1")[-1])
+        assert printed == [], f"Watcher().feed of a SessionUsage line prints {printed}"
+
+
+PERIOD_DAY = "2026-06-01T08:00:"
+
+
+def period_usage_test(base: Path) -> None:
+    """Stage 10: `binc hr period start` and `period end` write a SessionUsage line before the period line."""
+    project, hr = cli_project(base, "period-usage-project")
+    chief = hr.chief_engineer()
+    config = base / "period-usage-config"
+    transcript = write_lines(config / "projects" / "x" / "s1.jsonl",
+                             model_line(f"{PERIOD_DAY}00.000Z", "m1", "ma", seeded(1)),
+                             transcript_line(f"{PERIOD_DAY}05.000Z", None),
+                             model_line(f"{PERIOD_DAY}10.000Z", "m2", "mb", seeded(2)))
+    with claude_config(config):
+        out = run_binc(project, "--session", "s1", "period", "start", "p1", timeout_s=CLI_TIMEOUT_S)
+        assert out.returncode == 0, f"binc hr --session s1 period start p1 exits {out.returncode}: {out.stderr}"
+        lines = ledger_records(hr.state, "s1")
+        expected = usage_line(chief, f"{PERIOD_DAY}10.000Z", run_of("ma", 1), run_of("mb", 2))
+        assert [line.get("event") for line in lines] == ["SessionUsage", "PeriodStart"] \
+            and normal(lines[0]) == expected, \
+            f"binc hr --session s1 period start p1 does not write the line {expected}, and then the PeriodStart " \
+            f"line: {lines}"
+
+        write_lines(transcript, model_line(f"{PERIOD_DAY}20.000Z", "m3", "ma", seeded(4)))
+        out = run_binc(project, "--session", "s1", "period", "end", timeout_s=CLI_TIMEOUT_S)
+        assert out.returncode == 0, f"binc hr --session s1 period end exits {out.returncode}: {out.stderr}"
+        lines = ledger_records(hr.state, "s1")
+        expected = usage_line(chief, f"{PERIOD_DAY}20.000Z", run_of("ma", 4))
+        assert [line.get("event") for line in lines[2:]] == ["SessionUsage", "PeriodEnd"] \
+            and normal(lines[2]) == expected, \
+            f"after one new message m3, binc hr --session s1 period end does not write the line {expected}, and " \
+            f"then the PeriodEnd line: {lines[2:]}"
+
+        # With no --session, the period line and the record go to the session of ledger/current, s1.
+        write_lines(transcript, model_line(f"{PERIOD_DAY}30.000Z", "m4", "mb", seeded(8)))
+        for args in (("period", "start", "p3"), ("period", "end")):
+            out = run_binc(project, *args, timeout_s=CLI_TIMEOUT_S)
+            assert out.returncode == 0, f"binc hr {' '.join(args)} exits {out.returncode}: {out.stderr}"
+        lines = ledger_records(hr.state, "s1")
+        expected = usage_line(chief, f"{PERIOD_DAY}30.000Z", run_of("mb", 8))
+        assert [line.get("event") for line in lines[4:]] == ["SessionUsage", "PeriodStart", "PeriodEnd"] \
+            and normal(lines[4]) == expected, \
+            f"after one new message m4, binc hr period start p3 and period end with no --session do not write " \
+            f"the line {expected}, the PeriodStart line, and the PeriodEnd line to the ledger of s1: {lines[4:]}"
+
+        for args in (("period", "start", "p2"), ("period", "end")):
+            out = run_binc(project, "--session", "s2", *args, timeout_s=CLI_TIMEOUT_S)
+            assert out.returncode == 0, \
+                f"binc hr --session s2 {' '.join(args)} with no transcript exits {out.returncode}: {out.stderr}"
+        events = [line.get("event") for line in ledger_records(hr.state, "s2")]
+        assert events == ["PeriodStart", "PeriodEnd"], \
+            f"binc hr period start and end of the session s2, which has no transcript, write {events}"
+
+
+def ledger_partial_test(base: Path) -> None:
+    """Stage 11: read_ledger skips a last line with no newline at its end, because a hook can be in its write."""
+    hr = Hr(HrParams(state=base / "ledger-partial-000000", session="s1"))
+    path = hr.state / "ledger" / "s1.jsonl"
+    path.parent.mkdir(parents=True)
+    whole = [stop_line(ledger_future(1), "w1", "agent-1", usage((1, 2, 3, 4), "m")),
+             stop_line(ledger_future(2), "w2", "agent-2", None)]
+    last = {"event_timestamp": ledger_future(3), "event": "SessionUsage", "worker": "w0",
+            "tokens": [usage((5, 6, 7, 8), "m")], "until": ledger_future(3)}
+    text, last_text = "".join(json.dumps(line) + "\n" for line in whole), json.dumps(last)
+    for content, expected, what in (
+            (text + last_text[:40], whole, "two whole lines and a part of a third line with no newline"),
+            (text + last_text, whole, "two whole lines and a third line with no newline"),
+            (last_text[:40], [], "only a part of a line"),
+            (text + last_text + "\n", [*whole, last], "three lines that each end with a newline"),
+            (text + "\n" + last_text + "\n", [*whole, last], "an empty line between whole lines")):
+        path.write_text(content)
+        try:
+            got = hr.read_ledger()
+        except ValueError as error:
+            raise AssertionError(f"a ledger of {what}: read_ledger raises {type(error).__name__}: {error}") from None
+        assert got == expected, f"a ledger of {what}: read_ledger returns {got}, not {expected}"
+
+
+def period_next_test(base: Path) -> None:
+    """Stage 12: `binc hr period end` prints the payroll command last. A start that ends a period does not print it."""
+    project, _ = cli_project(base, "period-next-project")
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        out = run_binc(project, "--session", "s1", *args, timeout_s=CLI_TIMEOUT_S)
+        assert out.returncode == 0, f"binc hr --session s1 {' '.join(args)} exits {out.returncode}: {out.stderr}"
+        return out
+
+    def no_next(out: subprocess.CompletedProcess, what: str) -> None:
+        lines = [line for line in (out.stdout + out.stderr).splitlines() if line.startswith("next:")]
+        assert not lines, f"binc hr --session s1 {what} prints {lines}"
+
+    for name, start, command in (("p1", None, "binc finance payroll --period p1"),
+                                 ("p2", "p1", "binc finance payroll --period p2"),
+                                 ("plan two", None, "binc finance payroll --period 'plan two'")):
+        if start is not None:
+            run("period", "start", start)
+            no_next(run("period", "start", name), f"period start {name}, while {start} is open")
+        else:
+            no_next(run("period", "start", name), f"period start {name}, with no open period")
+        lines = run("period", "end").stdout.splitlines()
+        compacted = [number for number, line in enumerate(lines) if COMPACTED_LINE.fullmatch(line)]
+        assert lines[-1:] == [f"next: {command}"] and compacted and compacted[-1] < len(lines) - 1, \
+            f"binc hr --session s1 period end of {name!r} does not print the compacted line and then, as its last " \
+            f"line, 'next: {command}': {lines}"
+
+
+def transcript_partial_test(base: Path) -> None:
+    """Stage 12: transcript_runs and record_session_usage skip a transcript line that json cannot read.
+
+    The Stop hook reads the transcript while Claude Code writes its last line.
+    """
+    transcript_runs = stage_function("transcript_runs")
+    whole = [model_line(f"{RUNS_DAY}01.000Z", "k1", "m", seeded(1)),
+             model_line(f"{RUNS_DAY}02.000Z", "k2", "m", seeded(2))]
+    cut = model_line(f"{RUNS_DAY}03.000Z", "k3", "m", seeded(4))
+    for name, lines, what in (("end", [*whole, cut[:40]], "a part of a last line, with no newline"),
+                              ("middle", [whole[0], cut[:40] + "\n", whole[1]], "a part of a line in the middle")):
+        path = write_lines(base / f"partial-{name}.jsonl", *lines)
+        try:
+            result = transcript_runs(path)
+        except ValueError as error:
+            raise AssertionError(f"transcript_runs of a transcript with {what} raises {type(error).__name__}: "
+                                 f"{error}") from None
+        assert result == ([run_of("m", 1, 2)], f"{RUNS_DAY}02.000Z"), \
+            f"transcript_runs of a transcript with {what} does not give k1 and k2 {run_of('m', 1, 2)} and the time " \
+            f"text of k2: {result}"
+
+    path = base / "partial-bytes.jsonl"
+    path.write_bytes((whole[0] + whole[1]).encode() + "é".encode()[:1])
+    try:
+        result = transcript_runs(path)
+    except ValueError as error:
+        raise AssertionError(f"transcript_runs of a transcript with a part of a character at the end raises "
+                             f"{type(error).__name__}: {error}") from None
+    assert result == ([run_of("m", 1, 2)], f"{RUNS_DAY}02.000Z"), \
+        f"transcript_runs of a transcript with a part of a character at the end does not give k1 and k2: {result}"
+
+    record = stage_function("record_session_usage")
+    state = base / "partial-usage-000000"
+    chief = Hr(HrParams(state=state)).chief_engineer()
+    path = write_lines(base / "partial-usage.jsonl", *whole, cut[:40])
+    try:
+        line = record(state, "s1", path)
+    except ValueError as error:
+        raise AssertionError(f"record_session_usage of a transcript with a part of a last line raises "
+                             f"{type(error).__name__}: {error}") from None
+    expected = usage_line(chief, f"{RUNS_DAY}02.000Z", run_of("m", 1, 2))
+    assert normal(line) == expected, \
+        f"record_session_usage of a transcript with a part of a last line does not give k1 and k2 {expected}: {line}"
+    write_lines(path, cut[40:])
+    line = record(state, "s1", path)
+    expected = usage_line(chief, f"{RUNS_DAY}03.000Z", run_of("m", 4))
+    assert normal(line) == expected, \
+        f"after the last line of k3 is whole, the next record_session_usage does not give only k3 {expected}: {line}"
 
 
 if __name__ == "__main__":

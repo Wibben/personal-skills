@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -145,6 +146,187 @@ def tree_binding_case(base: Path, decide) -> None:  # noqa: ANN001
             f"denied: {result}"
     assert denied(decide("src/a.py", agent_id="g3", cwd=tree_a)), \
         f"an Edit of src/a.py with the cwd {tree_a}, by a worker bound to the tree {link}, was allowed"
+
+
+def commit_tree(folder: Path) -> None:
+    """Make folder a git repository, with one commit that holds each file in it."""
+    for args in (("init", "-q"), ("add", "-A"),
+                 ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m",
+                  "x")):
+        subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True)
+
+
+def head_marker_case(base: Path) -> list[str]:
+    """binc_enforce Stage 1: the guard protects only the asserts that a test file holds at HEAD.
+
+    Each case sends an Edit or a Write of a bound worker to a test file. The repository head has one commit. On
+    disk, each file can differ from HEAD, as after the earlier edits of the worker. The folder head-plain is no git
+    repository, and the repository head-empty has no commit. Return the failed cases.
+    """
+    repo, plain, empty = base / "head", base / "head-plain", base / "head-empty"
+    failed: list[str] = []
+    committed = {
+        "test_sum.py": "def test_sum():\n    assert add(1, 2) == 3\n    assert add(2, 2) == 4\n"
+                       "    assert add(0, 0) == 0\n",
+        "test_mean.py": "def test_mean():\n    assert mean([1]) == 1\n",
+        "test_ok.py": "def test_ok():\n    assert ok\n    assert done\n    assert ok\n",
+        "test_max.py": "def test_max():\n    assert top([1, 2]) == 2\n    assert top([3]) == 3\n",
+        "test_min.py": "def test_min():\n    assert low([1, 2]) == 1\n    assert low([4]) == 4\n",
+        "test_len.py": "def test_len():\n    assert size(\"ab\") == 2\n    assert size(\"\") == 0\n",
+        "test_join.py": "def test_join():\n    assert join([\"a\"]) == \"a\"\n    assert join([]) == \"\"\n",
+    }
+    on_disk = {
+        "test_mean.py": "def test_mean():\n    assert mean([2, 4]) == 3\n    assert mean([1]) == 1\n"
+                        "    assert mean([5]) == 5\n",
+        "test_ok.py": "def test_ok():\n    assert ok\n    assert ok\n    assert done\n    assert okay\n"
+                      "    assert ok\n",
+        "test_max.py": "def test_max():\n    assert top([1, 2]) >= 2\n    assert top([3]) == 3\n"
+                       "    assert top([5]) == 5\n",
+        "test_min.py": committed["test_min.py"] + "    assert low([5, 6]) == 5\n    assert low([7]) == 7\n",
+        "test_len.py": committed["test_len.py"] + "    assert size(\"ab\") == 2\n",
+        "test_join.py": "def test_join():\n    assert join([\"a\"]) == \"a\"\n"
+                        "    assert join([\"a\", \"b\"]) == \"ab\"\n    assert join([]) == \"\"\n",
+        "test_bytes.py": "# cafe\ndef test_bytes():\n    assert one() == 1\n    assert two() == 2\n"
+                         "    assert three() == 3\n",
+    }
+    new = "def test_new():\n    assert new(1)\n    assert new(2)\n"
+    for folder in (repo, plain, empty):
+        (folder / "src").mkdir(parents=True)
+    for name, text in committed.items():
+        (repo / "src" / name).write_text(text)
+    (repo / "src" / "test_bytes.py").write_bytes(b"# caf\xe9\ndef test_bytes():\n    assert one() == 1\n"
+                                                 b"    assert two() == 2\n")
+    commit_tree(repo)
+    for name, text in on_disk.items():
+        (repo / "src" / name).write_text(text)
+    for folder in (repo, plain, empty):
+        (folder / "src" / "test_new.py").write_text(new)
+    (repo / "src" / "test_staged.py").write_text(new)
+    subprocess.run(["git", "add", "src/test_staged.py"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "init", "-q"], cwd=empty, check=True, capture_output=True)
+    workers = {}
+    for folder in (repo, plain, empty):
+        state = state_dir(folder)
+        boss = hr.Hr(hr.HrParams(state=state, session="s1"))
+        workers[folder] = str(boss.hire("machinist"))
+        boss.bind(workers[folder], "binc:machinist", ["src/**"])
+        hr.claim_binding(state, "h1", "binc:machinist")
+
+    def check(allowed: bool, why: str, tool: str, name: str, folder: Path = repo, **tool_input: object) -> None:
+        """Send the call, and check the verdict and the ledger: one tests line for a denial, and none otherwise."""
+        ledger = state_dir(folder) / "ledger" / "s1.jsonl"
+        count = len(ledger.read_text().splitlines()) if ledger.is_file() else 0
+        event = {"session_id": "s1", "cwd": str(folder), "hook_event_name": "PreToolUse", "tool_name": tool,
+                 "tool_input": {"file_path": f"src/{name}", **tool_input}, "agent_id": "h1",
+                 "agent_type": "binc:machinist"}
+        result = ScopeGuard(ScopeGuardParams(event=event)).decide()
+        added = ledger.read_text().splitlines()[count:] if ledger.is_file() else []
+        if allowed:
+            assert result is None and not added, \
+                f"{why}: the guard must allow it, and it gives {result} and the ledger lines {added}"
+            return
+        output = (result or {}).get("hookSpecificOutput", {})
+        assert output.get("permissionDecision") == "deny" \
+            and "fewer tests or assertions" in " ".join(output.get("permissionDecisionReason", "").split()), \
+            f"{why}: the guard must deny it for fewer tests or assertions, and it gives {result}"
+        path = str((folder / "src" / name).resolve())
+        expected = {"event": "ScopeDenied", "worker": workers[folder], "tool": tool, "tests": [path], "paths": [path]}
+        records = [json.loads(line) for line in added]
+        assert len(records) == 1 and {key: records[0].get(key) for key in expected} == expected, \
+            f"{why}: the denial must add one ledger line {expected}, and it adds {records}"
+
+    def committed_case() -> None:
+        check(False, "an Edit removes the committed assert add(2, 2) in the middle of the file", "Edit",
+              "test_sum.py", old_string="    assert add(2, 2) == 4\n", new_string="")
+        check(False, "an Edit whose old_string starts inside the word assert removes the committed assert "
+              "add(0, 0) at the end of the file", "Edit", "test_sum.py", old_string="sert add(0, 0) == 0\n",
+              new_string="")
+
+    def missing_old_case() -> None:
+        # The file does not hold old_string, so the guard reads no change: after equals before.
+        check(True, "an Edit whose old_string the file does not hold", "Edit", "test_sum.py",
+              old_string="    assert add(9, 9) == 18\n", new_string="")
+
+    def uncommitted_case() -> None:
+        check(True, "an Edit removes the uncommitted assert mean([2, 4]) in the middle of the file", "Edit",
+              "test_mean.py", old_string="    assert mean([2, 4]) == 3\n", new_string="")
+        check(True, "an Edit removes the uncommitted assert mean([5]) at the end of the file", "Edit",
+              "test_mean.py", old_string="    assert mean([5]) == 5\n", new_string="")
+
+    def copies_case() -> None:
+        # HEAD holds `assert ok` 2 times, and the disk 3 times. `assert okay` is no copy of `assert ok`.
+        check(True, "an Edit removes 1 of the 3 copies of assert ok, and HEAD holds 2", "Edit", "test_ok.py",
+              old_string="    assert ok\n", new_string="")
+        check(False, "an Edit removes 2 of the 3 copies of assert ok, and HEAD holds 2", "Edit", "test_ok.py",
+              old_string="    assert ok\n    assert ok\n", new_string="")
+
+    def changed_case() -> None:
+        # An earlier edit changed the committed assert top([1, 2]) == 2 to top([1, 2]) >= 2.
+        check(True, "an Edit removes the uncommitted assert top([5]), and the file keeps as many markers as HEAD",
+              "Edit", "test_max.py", old_string="    assert top([5]) == 5\n", new_string="")
+        (repo / "src" / "test_max.py").write_text("def test_max():\n    assert top([1, 2]) >= 2\n"
+                                                  "    assert top([3]) == 3\n")
+        check(False, "an Edit deletes the line of the changed committed assert top([1, 2])", "Edit", "test_max.py",
+              old_string="    assert top([1, 2]) >= 2\n", new_string="")
+
+    def mixed_case() -> None:
+        check(True, "an Edit removes the 2 uncommitted asserts low([5, 6]) and low([7]), and adds low([0])", "Edit",
+              "test_min.py", old_string="    assert low([5, 6]) == 5\n    assert low([7]) == 7\n",
+              new_string="    assert low([0]) == 0\n")
+        check(False, "an Edit removes the 2 committed asserts low([1, 2]) and low([4]), and adds low([0])", "Edit",
+              "test_min.py", old_string="    assert low([1, 2]) == 1\n    assert low([4]) == 4\n",
+              new_string="    assert low([0]) == 0\n")
+        check(True, "an Edit changes the committed assert low([4]) and keeps the count", "Edit", "test_min.py",
+              old_string="    assert low([4]) == 4\n", new_string="    assert low([4, 9]) == 4\n")
+
+    def replace_all_case() -> None:
+        # HEAD holds `assert size("ab") == 2` 1 time, and the disk 2 times.
+        check(True, "an Edit with no replace_all removes the first of 2 copies of the committed assert size(\"ab\")",
+              "Edit", "test_len.py", old_string="    assert size(\"ab\") == 2\n", new_string="")
+        check(False, "an Edit with replace_all removes each copy of the committed assert size(\"ab\")", "Edit",
+              "test_len.py", old_string="    assert size(\"ab\") == 2\n", new_string="", replace_all=True)
+
+    def write_case() -> None:
+        kept = "def test_join():\n    with context():\n        assert join([\"a\"]) == \"a\"\n" \
+               "        assert join([]) == \"\"\n"
+        check(True, "a Write keeps each marker line of HEAD, indented, and drops the uncommitted assert "
+              "join([\"a\", \"b\"])", "Write", "test_join.py", content=kept)
+        dropped = "def test_join():\n    assert join([\"a\"]) == \"a\"\n    assert join([\"a\", \"b\"]) == \"ab\"\n"
+        check(False, "a Write drops the committed assert join([])", "Write", "test_join.py", content=dropped)
+
+    def undecodable_case() -> None:
+        # At HEAD the file holds a byte that is not UTF-8.
+        check(True, "an Edit removes the uncommitted assert three(), and HEAD is not UTF-8", "Edit", "test_bytes.py",
+              old_string="    assert three() == 3\n", new_string="")
+        check(False, "an Edit removes the committed assert one(), and HEAD is not UTF-8", "Edit", "test_bytes.py",
+              old_string="    assert one() == 1\n", new_string="")
+
+    def untracked_case() -> None:
+        for name, kind in (("test_new.py", "a file that git does not track"),
+                           ("test_staged.py", "a file that git stages and HEAD does not hold")):
+            check(True, f"an Edit removes an assert of {kind}", "Edit", name, old_string="    assert new(2)\n",
+                  new_string="")
+            check(True, f"a Write removes the asserts of {kind}", "Write", name, content="def test_new():\n    pass\n")
+        check(True, "an Edit removes an assert in a repository with no commit", "Edit", "test_new.py", folder=empty,
+              old_string="    assert new(2)\n", new_string="")
+        check(True, "a Write removes the asserts in a repository with no commit", "Write", "test_new.py",
+              folder=empty, content="def test_new():\n    pass\n")
+
+    def no_git_case() -> None:
+        check(True, "an Edit removes an assert in a folder that is no git repository", "Edit", "test_new.py",
+              folder=plain, old_string="    assert new(2)\n", new_string="")
+        check(True, "a Write removes the asserts in a folder that is no git repository", "Write", "test_new.py",
+              folder=plain, content="def test_new():\n    pass\n")
+
+    for case in (committed_case, missing_old_case, uncommitted_case, copies_case, changed_case, mixed_case,
+                 replace_all_case, write_case, undecodable_case, untracked_case, no_git_case):
+        try:
+            case()
+        except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
+            failed.append(f"{head_marker_case.__name__}.{case.__name__}")
+            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
+            print(f"scope_guard: FAIL {head_marker_case.__name__}.{case.__name__}: {detail}", file=sys.stderr)
+    return failed
 
 
 def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # noqa: ANN001
@@ -326,6 +508,60 @@ def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # 
     return failed
 
 
+def message_guard_case(base: Path) -> None:
+    """Stage 13: the guard denies a SendMessage of the main session to a bound worker that runs.
+
+    The worker is bound and claimed for the agent m1. Each event is a PreToolUse event of SendMessage in the session
+    s1, and each ledger line comes from hr.append_ledger. A denial adds no ledger line.
+    """
+    repo = base / "message"
+    repo.mkdir()
+    state = state_dir(repo)
+    ledger = state / "ledger"
+    boss = hr.Hr(hr.HrParams(state=state, session="s1"))
+    worker = str(boss.hire("machinist"))
+    boss.bind(worker, "binc:machinist", ["src/**"])
+    hr.claim_binding(state, "m1", "binc:machinist")
+    reason = (f"binc HR: the agent m1 is the bound worker {worker}, and it runs. Put the message in its inbox: "
+              f"binc hr send {worker} <file>. The file holds a message of policy.md, \"Messages\". "
+              "Use SendMessage after the worker ends its turn.")
+    expected = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                       "permissionDecisionReason": reason}}
+
+    def send(to: str | None = "m1", agent_id: str | None = None) -> dict | None:
+        tool_input = {"message": "Stop and report."} if to is None else {"to": to, "message": "Stop and report."}
+        event = {"session_id": "s1", "cwd": str(repo), "hook_event_name": "PreToolUse", "tool_name": "SendMessage",
+                 "tool_input": tool_input}
+        if agent_id:
+            event.update(agent_id=agent_id, agent_type="binc:machinist")
+        return ScopeGuard(ScopeGuardParams(event=event)).decide()
+
+    def line(event: str, agent_id: str = "m1", session: str = "s1") -> None:
+        hr.append_ledger(state, session, {"event": event, "agent_id": agent_id, "agent_type": "binc:machinist"})
+
+    def files() -> dict[str, str]:
+        return {path.name: path.read_text() for path in sorted(ledger.iterdir())} if ledger.is_dir() else {}
+
+    assert send() is None, "a SendMessage to m1, bound and claimed, with no ledger file, was denied"
+    assert files() == {}, f"an allowed SendMessage with no ledger file wrote a ledger file: {files()}"
+    line("SubagentStart")
+    line("PostToolUse")
+    # ledger/current names s9, so only the ledger of the event's session s1 shows that m1 runs.
+    line("SubagentStart", agent_id="x9", session="s9")
+    before = files()
+    denial = send()
+    assert denial == expected, f"a SendMessage to m1, which runs, does not give the denial {expected}: {denial}"
+    assert files() == before, f"the denial of a SendMessage changed the ledger: {files()}"
+    line("SubagentStop")
+    assert send() is None, "a SendMessage to m1 after its SubagentStop line was denied"
+    line("SubagentStart")
+    assert send() == expected, "a SendMessage to m1 after a second SubagentStart line, a resume, was allowed"
+    line("SubagentStart", agent_id="m2")
+    assert send(to="m2") is None, "a SendMessage to m2, which runs and has no binding, was denied"
+    assert send(agent_id="m3") is None, "a SendMessage to m1 by the subagent m3 was denied"
+    assert send(to=None) is None, "a SendMessage with no to was denied"
+
+
 def selftest() -> None:
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp).resolve()
@@ -363,16 +599,25 @@ def selftest() -> None:
         assert len(lines) == 1 and lines[0].startswith(f"STRIKE {worker} scope "), \
             f"the denied edit of README.md does not give one STRIKE scope line: {lines}"
 
-        test = "src/test_stats.py"
+        # The guard protects only the asserts that git holds at HEAD, and repo is no git repository. So the test
+        # file is in the repository stats, and the worker is bound to src/** of that tree.
+        stats = base / "stats"
+        (stats / "src").mkdir(parents=True)
+        (stats / "src" / "test_stats.py").write_text("    assert a\n    assert b\n")
+        commit_tree(stats)
+        boss.bind(worker, "binc:machinist", ["src/**"], tree=stats)
+        hr.claim_binding(state, "a1", "binc:machinist")
+        test = str(stats / "src" / "test_stats.py")
         weaker = decide(test, old_string="    assert a\n    assert b\n", new_string="    assert a\n")
         assert weaker and "fewer tests" in weaker["hookSpecificOutput"]["permissionDecisionReason"], weaker
         assert decide(test, old_string="    assert a\n", new_string="    assert a\n    assert b\n") is None
-        assert decide("src/stats.py", old_string="assert a", new_string="") is None, "a non-test file was guarded"
+        assert decide(str(stats / "src" / "stats.py"), old_string="assert a", new_string="") is None, \
+            "a non-test file was guarded"
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
             boss.watch(follow=False)
         assert printed.getvalue().splitlines()[-1].startswith(f"BREACH {worker} tests "), printed.getvalue()
-        boss.bind(worker, "binc:machinist", ["src/**"], allow_test_changes=True)
+        boss.bind(worker, "binc:machinist", ["src/**"], allow_test_changes=True, tree=stats)
         hr.claim_binding(state, "a1", "binc:machinist")
         assert decide(test, old_string="assert a", new_string="") is None, "an allowed test change was denied"
 
@@ -511,6 +756,18 @@ def selftest() -> None:
             failed.append(tree_binding_case.__name__)
             detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
             print(f"scope_guard: FAIL {tree_binding_case.__name__}: {detail}", file=sys.stderr)
+        try:
+            failed += head_marker_case(base)
+        except (Exception, SystemExit) as error:  # noqa: BLE001  # a failed fixture: report it with the cases above
+            failed.append(head_marker_case.__name__)
+            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
+            print(f"scope_guard: FAIL {head_marker_case.__name__}: {detail}", file=sys.stderr)
+        try:
+            message_guard_case(base)
+        except (Exception, SystemExit) as error:  # noqa: BLE001  # Hr.fail exits: report it with the cases above
+            failed.append(message_guard_case.__name__)
+            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
+            print(f"scope_guard: FAIL {message_guard_case.__name__}: {detail}", file=sys.stderr)
     if failed:
         sys.exit(f"scope_guard: selftest failed: {', '.join(failed)}")
     print("scope_guard: selftest passed")

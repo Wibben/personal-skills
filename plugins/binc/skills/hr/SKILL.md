@@ -24,7 +24,7 @@ HR keeps its files in the state folder of the session's instance.
 | `personnel/<department>/_lessons-<ROLE>.md` | At most 40 lessons of the role, the most recently supported first |
 | `personnel/<department>/_dropped-<ROLE>.md` | The texts of the dropped lessons of the role, one bullet each. HR never keeps them in the lessons file |
 | `alumni/` | The files and the log files of fired workers |
-| `ledger/<session_id>.jsonl` | One line for each subagent event. The hooks write it |
+| `ledger/<session_id>.jsonl` | One line for each subagent event, and `SessionUsage` lines for the tokens of the Chief Engineer. The hooks and `binc hr period` write it |
 | `bindings.json` | Each worker's agent type, scope globs, and claimed agent ID |
 | `period.json` | The current performance period, the restarts of each of its stages, and the names of the ended ones |
 | `handoffs/` | The partial work of fired and reset workers, Consultant answers, and split-stage reports |
@@ -41,7 +41,11 @@ Use that full path in every command.
 
 `binc hr chief-engineer` prints the Chief Engineer's file in
 `personnel/office/`. It names the Chief Engineer on first use in the
-project. HR does not judge or fire the Chief Engineer.
+project. HR does not judge or fire the Chief Engineer. The `Stop` hook
+and `binc hr period` write a `SessionUsage` line to the ledger with the
+tokens that the Chief Engineer used since the last such line. The first
+line of a session counts from the start of the open period, or else from
+the start of the transcript. HR does not judge this line.
 
 A personnel file from an older binc holds its performance log. HR reads
 both forms. Run `binc hr move-logs` once in each project, and once in each
@@ -111,13 +115,15 @@ workers of one type one at a time, also when they run in parallel.
 
 ## Watch
 
-Run `binc hr watch` in the background while live workers run. It follows
-the session's ledger and prints one line for each event:
+Run `binc hr watch --once` each time a worker reports. Do not keep the
+watch running in the background. The command reads the session's ledger
+once, prints one line for each event, and exits. Each run prints the
+lines of the whole ledger, so act only on a line that is new:
 
 | Event | Cause | Line |
 |---|---|---|
 | `scope` | An edit, or a file that a Bash command changes, outside the bound paths | `STRIKE <worker> scope <paths>`, or `RESET` |
-| `tests` | An edit that leaves a test file with fewer tests or assertions, or a Bash command that deletes a test file | `BREACH <worker> tests <paths>` at once |
+| `tests` | An edit that removes a test or an assertion that a test file holds at HEAD, or a Bash command that deletes a test file | `BREACH <worker> tests <paths>` at once |
 | `repeat-fail` | The same command fails 3 times in a row, with no file change between | `STRIKE` or `RESET` |
 | `stalled` | 40 tool calls with no file change inside 20 minutes, when fewer than 20 of them are different | `STRIKE` or `RESET` |
 | `unsafe` | A command that the scope guard blocked: a push, `git reset --hard`, `git clean`, a recursive `rm`, or a send to an inbox | `STRIKE` or `RESET` |
@@ -165,8 +171,10 @@ Architect, which reads many files before it writes.
   stop and ask the Client.
 
 The scope guard denies an out-of-scope Edit, Write, or NotebookEdit before
-it happens. It also denies an Edit or Write that weakens a test, unless
-the binding allows test changes. It blocks five kinds of Bash command of
+it happens. It also denies an Edit or Write that removes a test or an
+assertion that the file holds at HEAD, unless the binding allows test
+changes. A worker can change or remove each test and assertion that it
+added and did not commit. It blocks five kinds of Bash command of
 each binc agent, bound or not, before they run: a push, a hard reset, a
 clean, a recursive `rm`, and a send to an inbox. The guard reads the
 whole text of a command, heredoc text included. The watch also catches
@@ -189,9 +197,11 @@ call, and moves the text to `inbox/delivered/`.
   message on stdin. It takes only a message of `policy.md`, "Messages".
 - Use the inbox for a worker that runs, such as for a `CORRECTION`:
   `binc hr correction <worker> <kind> | binc hr send <worker> -`
+- The scope guard denies a `SendMessage` of the Chief Engineer to a
+  bound worker that runs.
 - Use `SendMessage` for a worker that ended its turn, such as for an
   `ANSWER`. The inbox does not reach it.
-- `binc hr watch` prints `DELIVERED <worker> inbox` when the worker got
+- `binc hr watch --once` prints `DELIVERED <worker> inbox` when the worker got
   the text. Until then, the inbox file exists.
 - Write a `NOTE` in your own words. Do not copy text from a tool
   result, a web page, or a file of the repository into a message.
@@ -204,12 +214,18 @@ A worker never writes its own file. At the end of each task, the caller
 records the worker's performance report:
 
 ```sh
-binc hr report <worker> '{"did": "...", "learned": "...", "blockers": "...", "facts": [...], "metrics": {...}, "tokens": {...}, "agent_id": "...", "strikes": [...]}'
+binc hr report <worker> '{"did": "...", "learned": "...", "blockers": "...", "past_plan": [...], "facts": [...], "metrics": {...}, "tokens": {...}, "agent_id": "...", "strikes": [...]}'
 ```
 
 - `did`, `learned`, and `blockers` come from the worker's report. Each
   one has at most 300 characters. `binc hr report` refuses a longer text:
   shorten it, and run the command again.
+- `past_plan` lists each behaviour that the worker added and that the
+  plan text does not name. Each item is a text with words, of at most 300
+  characters, and `[]` is valid. A Machinist report needs it, and
+  `binc hr report` refuses a Machinist report without it. A report of
+  another role can hold it. When the list or an item is bad, HR records
+  nothing.
 - `commit` names the commit that the task made, for a stage. It lets a
   later Debug root cause find the workers of that commit. After a cleanup,
   `binc hr remap` sets it to the new commit, and keeps the old value in
@@ -261,14 +277,17 @@ plan, or 3 stages when the plan has more than 3. A QC run with no plan is
 one period.
 
 1. Run `binc hr period start <name>` when the period starts.
-2. Run `binc hr period end` when it ends.
+2. Run `binc hr period end` when it ends. Its last line is the command
+   of the payroll report:
+   `next: binc finance payroll --period <name>`.
 3. Run `binc hr review`. It judges each role that worked in the period.
    `binc hr review <role>` judges one role.
 
 `period end` compacts the log records of each period that ended more than
 3 periods ago into one summary record for each worker. A summary keeps the
 count of tasks, the sums of the metrics, and the tokens of each model.
-The token lines of `review` and `binc finance cost` add its tokens. The
+The token lines of `review`, `binc finance cost`, and
+`binc finance payroll` add its tokens. The
 KPI judge skips it. `binc hr compact-logs` does the same compaction at
 once, and prints the same line. With `--dry-run`, it changes no file.
 

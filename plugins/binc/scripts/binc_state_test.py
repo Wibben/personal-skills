@@ -438,6 +438,37 @@ def stray_help_case(base: Path, repo: Path, root: Path) -> None:
         f"stderr: {stopped.stderr.strip()[-300:]!r}"
 
 
+def config_dir_case(base: Path, repo: Path, root: Path) -> None:
+    """Stage 10: claude_config_dir gives CLAUDE_CONFIG_DIR, or else ~/.claude, and find_skill looks there."""
+    import binc_state
+
+    claude_config_dir = vars(binc_state).get("claude_config_dir")
+    assert callable(claude_config_dir), "binc_state.py has no function claude_config_dir"
+    config, home = base / "config-dir-case", base / "config-dir-home"
+    skills = {folder: folder / "skills" / "staged-plan" for folder in (config, home / ".claude")}
+    for skill in skills.values():
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("x")
+    saved = {key: os.environ.get(key) for key in ("CLAUDE_CONFIG_DIR", "HOME")}
+    os.environ["HOME"] = str(home)
+    try:
+        for value, folder in ((str(config), config), (None, home / ".claude"), ("", home / ".claude")):
+            if value is None:
+                os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            else:
+                os.environ["CLAUDE_CONFIG_DIR"] = value
+            found, skill = claude_config_dir(), find_skill("staged-plan", base / "no-repo")
+            assert found == folder and skill == skills[folder], \
+                f"with CLAUDE_CONFIG_DIR {value!r} and HOME {home}, claude_config_dir gives {found}, and " \
+                f"find_skill gives {skill}, not {folder} and {skills[folder]}"
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def selftest() -> None:
     def git(*args: str, cwd: Path) -> None:
         subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
@@ -457,7 +488,7 @@ def selftest() -> None:
         assert state_dir(base / "demo-linked") == root, "a linked worktree gives another folder"
         state_folder_case(base, root)
         failed = instance_cases(base, repo, root)
-        for case in (stray_folder_case, stray_own_wins_case, stray_help_case):
+        for case in (stray_folder_case, stray_own_wins_case, stray_help_case, config_dir_case):
             try:
                 case(base, repo, root)
             except Exception as error:  # noqa: BLE001  # report each failing case, then fail once

@@ -53,6 +53,10 @@ case lowers your share.
 - Do not propose a matter of taste that no rule supports.
 - Do not propose an edit to text that the plan dictates, or to code that a
   coding-standards rule requires. Put a doubt about it in a note.
+- Do not call a default or a pattern dead before you search the
+  `coding-standards` skill for it. A rule can require it. Example:
+  `python.md` requires `params: XyzParams | None = None`,
+  also when `XyzParams()` raises.
 - Do not put two fixes in one edit.
 - Do not delete or weaken a test, unless the scope says that the Client
   approved it.

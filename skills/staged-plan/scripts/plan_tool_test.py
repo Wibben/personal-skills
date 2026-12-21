@@ -700,6 +700,27 @@ def check_faults_case(folder: Path) -> None:
     assert code == 1, f"check exits {code} for a plan with faults, wants 1"
 
 
+def check_approved_case(folder: Path) -> None:
+    good = GOOD.replace("[default; other: two tokens]", '[approved: "yes, one token"]')
+    _write(folder, {PLAN: good, SIDE: GOOD_SIDE})
+    code, out = _run(folder, "check", PLAN)
+    assert not _problems(out), f"check finds a problem in a plan with one good approved marker: {out}"
+    assert "defaults: 0" in [line.strip() for line in out], f"check counts an approved marker as a default: {out}"
+    assert code == 0, f"check exits {code} for a plan with one good approved marker, wants 0"
+    fault = 'an approved marker that is not [approved: "<words>"] alone on a line'
+    bad_forms = ["[approved]", "[approved: yes]", '[approved: ""]', '[approved; other: "yes"]', '[approved: "yes"',
+                 '[approved: "yes"] is in a line']
+    for number, form in enumerate(bad_forms):
+        case_folder = folder / f"bad{number}"
+        case_folder.mkdir()
+        _write(case_folder, {PLAN: good.replace('[approved: "yes, one token"]', form), SIDE: GOOD_SIDE})
+        code, out = _run(case_folder, "check", PLAN)
+        marker = form.removesuffix(" is in a line")
+        assert _problems(out) == [(_line_of(good, "[approved"), f"{fault}: {marker}")], \
+            f"check prints no one problem line that names {marker!r} for the line {form!r}: {out}"
+        assert code == 1, f"check exits {code} for the line {form!r}, wants 1"
+
+
 def check_targets_case(folder: Path) -> None:
     plan = """
         # T1: demo
@@ -1198,6 +1219,15 @@ def _runs(folder: Path, script: list[str], logs: list[tuple[str, list[str], bool
             f"the script of {behaviour} exits {code} when {name}, wants {'0' if passes else 'not 0'}: {script}"
 
 
+# The second line of a text check reads the output that the first line keeps, so `set -e` sees the exit code.
+TEXT_CHECK = "printf '%s\\n' \"$green_out\" | grep -qF"
+
+
+def _text_check(command: str, text: str) -> list[str]:
+    """Give the two script lines of the clause `command` prints `text`, for a text with no '."""
+    return [f"green_out=$({command})", f"{TEXT_CHECK} -- '{text}'"]
+
+
 # Each of the four forms, on one line. A text after an empty line, Additional context, and Stage 3 are no Green text.
 FORMS_GREEN = ("**Green:** `grep -q apple log.txt`, and `grep -q berry log.txt` passes, and "
                "`grep -q cherry log.txt` exits 0. `grep -c date log.txt` prints 2, and "
@@ -1246,10 +1276,11 @@ def green_case(folder: Path) -> None:
     files = sorted(path.name for path in folder.iterdir())
     assert files == [PLAN], f"plan_tool.py green writes a file: the folder holds {files}, wants only {PLAN}"
     _lines(script[:-1], ["set -e", "grep -q apple log.txt", "grep -q berry log.txt", "grep -q cherry log.txt",
-                         'test "$(grep -c date log.txt)" -eq 2', 'test "$(grep -c fig log.txt)" -ge 2'], behaviour)
-    assert script[-1].startswith("cat log.txt | grep -qF -- "), \
+                         'test "$(grep -c date log.txt)" -eq 2', 'test "$(grep -c fig log.txt)" -ge 2',
+                         "green_out=$(cat log.txt)"], behaviour)
+    assert script[-1].startswith(f"{TEXT_CHECK} -- "), \
         f"plan_tool.py green on {behaviour}: the last line is {script[-1]!r}, " \
-        f"wants 'cat log.txt | grep -qF -- <the text, quoted>'"
+        f"wants '{TEXT_CHECK} -- <the text, quoted>'"
     _runs(folder, script, [
         ("each check is true", FRUIT, True),
         ("fig is there 3 times, more than 2", FRUIT + ["fig"], True),
@@ -1374,25 +1405,25 @@ REAL_GREENS = [
         prints `qc_record: selftest passed`, and
         `grep -c 'green_token_test' plugins/binc/skills/qc/scripts/qc_record_test.py`
         prints 2 or more.""",
-     ["python3 plugins/binc/skills/qc/scripts/qc_record.py --selftest | grep -qF -- 'qc_record: selftest passed'",
+     [*_text_check("python3 plugins/binc/skills/qc/scripts/qc_record.py --selftest", "qc_record: selftest passed"),
       """test "$(grep -c 'green_token_test' plugins/binc/skills/qc/scripts/qc_record_test.py)" -ge 2"""]),
     ("""**Green:** `python3 plugins/binc/scripts/commit_amend.py --selftest`
         prints `commit_amend: selftest passed`, and
         `grep -c 'remap_test' plugins/binc/scripts/commit_amend_test.py` prints 2
         or more.""",
-     ["python3 plugins/binc/scripts/commit_amend.py --selftest | grep -qF -- 'commit_amend: selftest passed'",
+     [*_text_check("python3 plugins/binc/scripts/commit_amend.py --selftest", "commit_amend: selftest passed"),
       """test "$(grep -c 'remap_test' plugins/binc/scripts/commit_amend_test.py)" -ge 2"""]),
     ("""**Green:** `python3 plugins/binc/skills/qc/scripts/qc_parts.py --selftest`
         prints `qc_parts: selftest passed`, and
         `grep -c 'pair_test' plugins/binc/skills/qc/scripts/qc_parts_test.py`
         prints 2 or more.""",
-     ["python3 plugins/binc/skills/qc/scripts/qc_parts.py --selftest | grep -qF -- 'qc_parts: selftest passed'",
+     [*_text_check("python3 plugins/binc/skills/qc/scripts/qc_parts.py --selftest", "qc_parts: selftest passed"),
       """test "$(grep -c 'pair_test' plugins/binc/skills/qc/scripts/qc_parts_test.py)" -ge 2"""]),
     ("""**Green:** `python3 plugins/binc/scripts/teams.py --selftest` prints
         `teams: selftest passed`, and
         `grep -c 'start_unknown_team_test' plugins/binc/scripts/teams_test.py`
         prints 2 or more.""",
-     ["python3 plugins/binc/scripts/teams.py --selftest | grep -qF -- 'teams: selftest passed'",
+     [*_text_check("python3 plugins/binc/scripts/teams.py --selftest", "teams: selftest passed"),
       """test "$(grep -c 'start_unknown_team_test' plugins/binc/scripts/teams_test.py)" -ge 2"""]),
     ("""**Green:** `python3 skills/staged-plan/scripts/plan_tool.py --selftest`
         prints `plan_tool: selftest passed`, and
@@ -1400,7 +1431,7 @@ REAL_GREENS = [
         prints 2 or more, and
         `grep -c 'plan_tool.py green' skills/staged-plan/SKILL.md` prints 1 or
         more.""",
-     ["python3 skills/staged-plan/scripts/plan_tool.py --selftest | grep -qF -- 'plan_tool: selftest passed'",
+     [*_text_check("python3 skills/staged-plan/scripts/plan_tool.py --selftest", "plan_tool: selftest passed"),
       """test "$(grep -c 'green_refusal_case' skills/staged-plan/scripts/plan_tool_test.py)" -ge 2""",
       """test "$(grep -c 'plan_tool.py green' skills/staged-plan/SKILL.md)" -ge 1"""]),
 ]
@@ -1413,7 +1444,7 @@ def green_wrap_case(folder: Path) -> None:
                      "and 'prints 1 or', line end, 'more'")
         script = _script(folder, stage, behaviour)
         _lines(script, ["set -e", 'test "$(grep -c pear log.txt)" -ge 2', 'test "$(grep -c plum log.txt)" -ge 1',
-                        "cat log.txt | grep -qF -- 'ripe quince'"], behaviour)
+                        *_text_check("cat log.txt", "ripe quince")], behaviour)
         log = ["pear", "pear", "plum", "ripe quince"]
         _runs(folder / f"stage{stage}", script, [
             ("pear is there 2 times and plum 1 time", log, True),
@@ -1482,6 +1513,10 @@ REFUSAL_PLAN = """
     **Step 9b** — show
 
     **Green:** the viewer test passes.
+
+    ### Stage 10 — T1: a placeholder of two words
+
+    **Green:** `git diff <base branch> HEAD` passes.
     """
 
 
@@ -1500,6 +1535,8 @@ def green_refusal_case(folder: Path) -> None:
         ("7", "a Green line with no code font", re.escape("the base test passes"), "the base test passes"),
         ("8", "the placeholder <base> in a command", re.escape("<base>"), "<base>"),
         ("9", "a text outside code font in Step 9b", re.escape("the viewer test passes"), "the viewer test"),
+        ("10", "the placeholder <base branch> of two words in a command",
+         r"(?=.*\bplaceholder\b).*<base branch>", "<base branch>"),
     ]
     for stage, behaviour, names, green in refusals:
         code, out, err = _run_all(folder, "green", PLAN, stage)
@@ -1577,7 +1614,7 @@ def green_gap_case(folder: Path) -> None:
     behaviour = "four clauses with only a space or a line end between them"
     script = _script(folder, "1", behaviour)
     _lines(script, ["set -e", "grep -q apple log.txt", "grep -q berry log.txt",
-                    'test "$(grep -c cherry log.txt)" -eq 1', "cat log.txt | grep -qF -- 'ripe fig'"], behaviour)
+                    'test "$(grep -c cherry log.txt)" -eq 1', *_text_check("cat log.txt", "ripe fig")], behaviour)
     log = ["apple", "berry", "cherry", "ripe fig"]
     _runs(folder, script, [
         ("each check is true", log, True),
@@ -1603,16 +1640,64 @@ def green_redirect_case(folder: Path) -> None:
                                              "sort < log.txt > sorted.txt", "sort < log>sorted.txt"], behaviour)
 
 
+# The first text clause is not the last clause, so a failure that `set -e` does not see leaves the script at exit 0.
+EXIT_PLAN = r"""
+    # T1: demo
+
+    ## Staging
+
+    ### Stage 1 — T1: text checks of commands that can fail
+
+    **Green:** `sh tool.sh` prints `ripe quince`, and
+    `cat note.txt` prints `50%d \c kiwi`, and `grep -c date log.txt` prints 0.
+    """
+# tool.sh prints log.txt, and then exits with the code in code.txt.
+TOOL = 'cat log.txt\nexit "$(cat code.txt)"\n'
+KIWI = r"50%d \c kiwi"
+
+
+def green_exit_case(folder: Path) -> None:
+    _write(folder, {PLAN: EXIT_PLAN})
+    behaviour = "two text clauses, of a command that can exit 1 and of an output with % and \\, and 'prints 0'"
+    script = _script(folder, "1", behaviour)
+    quince, middle, end = ["apple", "ripe quince", "berry"], ["one", KIWI, "two"], ["one", KIWI]
+    # Each run: the name, the lines of log.txt, the exit code of tool.sh, the lines of note.txt, and if it passes.
+    runs = [
+        ("tool.sh prints the text and exits 0, the note holds the text, and grep -c prints 0", quince, 0, middle,
+         True),
+        ("each text is on the last line of its output", ["apple", "ripe quince"], 0, end, True),
+        ("tool.sh prints the text and exits 1", quince, 1, middle, False),
+        ("tool.sh prints the text on its last line and exits 1", ["apple", "ripe quince"], 1, end, False),
+        ("tool.sh exits 0 and does not print the text", ["apple", "ripe"], 0, middle, False),
+        ("only note.txt holds the text of tool.sh", ["apple"], 0, ["ripe quince", KIWI], False),
+        ("only the output of tool.sh holds the text of note.txt", ["ripe quince", KIWI], 0, ["one"], False),
+        ("the note holds the text with no \\", quince, 0, ["50%d c kiwi"], False),
+        ("the note holds the text with no %", quince, 0, ["50d \\c kiwi"], False),
+        ("date is in the log 1 time, so grep -c prints 1, not 0", quince + ["date"], 0, middle, False),
+    ]
+    for number, (name, log, code, note, passes) in enumerate(runs):
+        run = folder / f"sh{number}"
+        run.mkdir()
+        (run / "tool.sh").write_text(TOOL, encoding="utf-8")
+        (run / "code.txt").write_text(f"{code}\n", encoding="utf-8")
+        (run / "note.txt").write_text("".join(line + "\n" for line in note), encoding="utf-8")
+        got = _sh(run, script, log)
+        assert (got == 0) == passes, \
+            f"the script of {behaviour} exits {got} when {name}, wants {'0' if passes else 'not 0'}: {script}"
+    _lines(script, ["set -e", *_text_check("sh tool.sh", "ripe quince"), *_text_check("cat note.txt", KIWI),
+                    'test "$(grep -c date log.txt)" -eq 0'], behaviour)
+
+
 CASES = [
     green_words_case, stage_order_case, step_order_case, bold_label_case, bold_label_check_case, side_file_case, bare_number_case,
     question_case, fence_case, range_case, second_run_case, dry_run_case, duplicate_renumber_case,
-    check_good_case, check_faults_case, check_targets_case, check_wrapped_code_case,
+    check_good_case, check_faults_case, check_approved_case, check_targets_case, check_wrapped_code_case,
     team_good_case, tree_two_groups_case, tree_write_case, tree_refuses_case, tree_long_row_case,
     tree_long_fence_case, renumber_tree_case, depends_missing_case, depends_later_case, depends_same_time_case, touches_missing_case,
     touches_overlap_case, main_line_open_case, sync_missing_team_case, sync_closed_team_case,
     team_no_sync_case, group_three_case, group_one_case, tree_missing_case, tree_wrong_team_case,
     tree_missing_row_case, green_case, green_steps_case, green_wrap_case, green_refusal_case,
-    green_heading_case, green_gap_case, green_redirect_case,
+    green_heading_case, green_gap_case, green_redirect_case, green_exit_case,
 ]
 
 

@@ -128,8 +128,8 @@ does not take the quick path to `/binc:design`.
    to the Chief Engineer.
 5. **Tickets.** When the plan's Work items list tickets, run `/binc:pm` at
    each of its five milestones.
-6. **HR.** Run `binc hr watch` while live workers run, and act on each
-   line of the watch. Record each worker's task, and run
+6. **HR.** Run `binc hr watch --once` when each worker reports, and act
+   on each new line of the watch. Record each worker's task, and run
    `binc hr review` at the end of each period.
 7. **Consultants.** When a worker ends its turn with a `CONSULT` message,
    ask the subject's Consultant, as `/binc:consult` describes, and send
