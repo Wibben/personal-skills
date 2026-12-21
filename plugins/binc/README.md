@@ -84,6 +84,7 @@ Skills and workers run every script through `binc`, never by path.
 | `binc pm vet <file>` | Checks a draft ticket comment: at most 5 lines outside the stage list, and the prose checks of the `asd-ste100` skill |
 | `binc pm comment get`, `binc pm comment set` | Keeps the comment ID and the last sent body of each ticket's progress comment, in one record folder for each plan. `get` prints both as JSON, and `set` stores them |
 | `binc qc cleanup` | Folds each group of commits that are not pushed into one commit, and can put the groups in a new order. It keeps the final tree, refuses a range that it must not change, and writes the map of the hashes. `--check` runs a command on each new commit before the branch moves. It also removes the worktrees, the branches, and the scratch folders that binc made. `--sweep` only removes, `--made` records a worktree, and `--dry-run` changes nothing. `--selftest` runs its self-test. `--help` lists the options |
+| `binc qc findings` | Keeps the findings file of a review shift. `new` writes it from the run folder of the shift, with an ID and the status `open` for each finding. `report` prints the report with each count. `set` changes the status of one finding. `--selftest` runs its self-test |
 | `binc qc metrics` | Measures the complexity of each function that a change touches, before and after. Also counts the lines and the prose of each changed file, the comment blocks over a limit, and the lines of the diff. The prose counts come from `comment-check.py` of the `coding-standards` skill. `--selftest` runs its self-test. `--help` lists the options |
 | `binc qc survey` | Prints a structure report of a change. It lists each changed file with its lines at the base and at HEAD, and the new files. For each new function, it names the existing functions that have its name, or its first and last word. It also lists each import or include line that the change adds. `--selftest` runs its self-test. `--help` lists the options |
 | `binc roles check` | Checks `roles.json`, each role card against it, and the skills that each card preloads. It also checks the QC specialty table against `workflow.js`, each relative link in the plugin's Markdown, and the required skills. `--selftest` tests the check |
@@ -105,6 +106,7 @@ Chief Engineer's part.
 | `/binc:design <goal> [tickets] [files]` | The stage outline and the research topics |
 | `/binc:pm <plan> <milestone>` | The vetted batch of ticket changes |
 | `/binc:qc [branch] [scope] [specialties]` | The QC shift report: the edits applied and dropped, per crew, and the metrics before and after |
+| `/binc:qc --review [branch] [sources]` | The intake question, and then the table of counts and the path of the review report |
 | `/binc:hr review <role>` | A `PASS`, `FAIL`, or `NOT JUDGED` line for each worker of the role and each KPI |
 
 Give `--instance <name>` to a skill to run it in a secondary instance,

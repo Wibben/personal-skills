@@ -77,7 +77,8 @@ file names, personal names, and text that other people read never change.
 |---|---|
 | A feature or a change | `/binc:design`, then `/binc:execute` |
 | A bug, a failure, or a flaky test | `/binc:debug`, then `/binc:execute` on its fix handoff |
-| A review of a commit or a branch | `/binc:qc` |
+| A review of another author's change, for comments: an MR, a PR, or a branch | `/binc:qc` with a review shift |
+| QC of a change that binc or the Client made | `/binc:qc` |
 | A cleanup, a fold, or a squash of the commits of a branch | `/binc:qc` with a history shift, then the cleanup |
 | A plan that exists | `/binc:execute` |
 | A question about a subject, or a new subject or source | `/binc:consult` |
@@ -95,7 +96,8 @@ it. Send every other change to `/binc:design`.
 
 ## The operating loop
 
-1. **Intake.** Read the brief, and route it.
+1. **Intake.** Read the brief, and route it. For a review shift, ask for
+   every source in one question, as `/binc:qc` describes.
 2. **Finance.** Take the models from the project's `finance.json`, as
    `/binc:finance` describes.
 3. **Staff.** Hire or keep each worker through HR, as `/binc:hr` describes.

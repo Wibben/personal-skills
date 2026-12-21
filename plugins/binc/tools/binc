@@ -19,6 +19,7 @@ COMMANDS = {
     ("hr",): "skills/hr/scripts/hr.py",
     ("pm",): "skills/pm/scripts/pm.py",
     ("qc", "cleanup"): "skills/qc/scripts/qc_cleanup.py",
+    ("qc", "findings"): "skills/qc/scripts/qc_findings.py",
     ("qc", "metrics"): "skills/qc/scripts/qc_metrics.py",
     ("qc", "survey"): "skills/qc/scripts/qc_survey.py",
     ("roles", "check"): "scripts/check_roles.py",

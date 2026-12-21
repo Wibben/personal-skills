@@ -31,8 +31,8 @@ The company has three places:
 | Foreman | Execution | Merges the parts of a split stage from the Machinists' worktrees, and runs Green |
 | Toolmaker | Execution | Writes the failing tests and the fixtures of a stage before the build. So the worker who writes the code never writes the test that grades it |
 | Machinist | Execution | Builds one stage or part to its **Green:** check, inside its scope |
-| Chief Inspector | QC | Judges each crew's edits, applies what passes, and measures the code again |
-| Inspector | QC | Proposes edits as data, from the whole change or through one specialty. One Inspector, the Record Clerk, checks commit messages and proposes the groups for a cleanup |
+| Chief Inspector | QC | Judges each crew's edits, applies what passes, and measures the code again. In a review shift, it checks the findings and applies nothing |
+| Inspector | QC | Proposes edits as data, from the whole change or through one specialty. One Inspector, the Record Clerk, checks commit messages and proposes the groups for a cleanup. In a review shift, it is a Reviewer: it runs commands and returns findings |
 | Technician | Debug | Reproduces a bug, tests one hypothesis at a time, and proves the root cause |
 | Project Manager | Project Management | Keeps the plan's Jira and GitHub tickets current with one progress comment on each ticket. It posts the comment at the first milestone, and edits it at each later one |
 | Consultant | Consulting | Knows one subject, and answers from its dated, sourced knowledge store. It stands outside the chain of command |
@@ -41,7 +41,8 @@ The company has three places:
 Read-only roles: Researcher, Tech Lead, Principal, Inspector, Process Engineer, Project
 Manager, and Consultant. Their tools are Read, Grep, and Glob, and the
 Skill tool, which loads text only. The Consultant also reads web pages and
-wiki pages.
+wiki pages. In a review shift, an Inspector works from the card
+`binc:reviewer`, which also has the Bash tool.
 
 ## How a brief moves
 
@@ -52,7 +53,7 @@ flowchart LR
     route -- small change --> onestage[One-stage plan]
     route -- existing plan --> build
     route -- bug --> debug[Debug:<br/>debug plan]
-    route -- review --> qc[QC shift]
+    route -- review --> qc[QC shift or<br/>review shift]
     route -- fold --> history[QC history shift,<br/>then the cleanup]
     route -- question --> consult[Consultant]
     design --> answer([Client: answers<br/>the Questions])
@@ -232,7 +233,8 @@ The QC skill holds the rules of a shift:
 [The verdict grid](../skills/qc/SKILL.md#the-verdict-grid),
 [Evidence for each verdict](../skills/qc/SKILL.md#evidence-for-each-verdict),
 [The integration shift](../skills/qc/SKILL.md#the-integration-shift),
-[Clean up](../skills/qc/SKILL.md#clean-up).
+[Clean up](../skills/qc/SKILL.md#clean-up),
+[A review shift](../skills/qc/SKILL.md#a-review-shift).
 
 ## The logo
 

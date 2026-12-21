@@ -16,6 +16,9 @@ const GREEN_LABEL = 'Chief Inspector: Green'
 const GREEN_COMMAND = 'sh /q/green.sh'
 const GREEN_FAILED = 'Green failed. No crew is judged, and no edit is applied.'
 const GREEN_NOTHING = 'The Green call returned nothing.'
+const FINDINGS_LABEL = 'Chief Inspector: findings'
+const REVIEWER = 'binc:reviewer'
+const REVIEW_REFUSAL = 'Review mode takes no commitsFile and no green'
 // The Green call takes more turns than an Inspector call, so a judging call that does not wait for it starts first.
 const GREEN_TURNS = 5
 // The most characters that a report text of the record can have.
@@ -59,8 +62,17 @@ function isGreen(call) {
   return call.label.endsWith(GREEN_LABEL)
 }
 
+// In review mode, a judging call is a verifying call or the findings call.
 function isJudge(call) {
   return call.label.includes('Chief Inspector: ') && !isMerge(call) && !isGreen(call)
+}
+
+function isFindings(call) {
+  return call.label.endsWith(FINDINGS_LABEL)
+}
+
+function isVerify(call) {
+  return isJudge(call) && !isFindings(call)
 }
 
 // The calls that are in flight when a merge starts.
@@ -78,7 +90,16 @@ function inspectorOf(judgeLabel) {
   const crew = judgeLabel.replace(/^.*Chief Inspector: /, '')
   if (crew === 'Line Inspectors') return 'Line Inspector 1'
   if (crew === 'Surveyors') return 'Surveyor'
+  if (crew === 'Stack Reviewers') return 'Stack Reviewer'
   return `${crew} 1`
+}
+
+// The one finding that the stub agent of a review call returns. Its title holds the label of the call.
+function findingOf(label) {
+  return {
+    title: `finding of ${label}`, severity: 'should-fix', kind: 'defect', file: 'a.py', line: 1,
+    evidence: { command: '', output: '', source: 'a.py:1' }, fix: `fix of ${label}`,
+  }
 }
 
 // The fold groups of the stub Record Clerk.
@@ -93,6 +114,13 @@ function stubReply(call, keys) {
   if (keys.includes('commit_notes')) {
     const fold = keys.includes('fold_groups') ? { fold_groups: foldGroups(call.label) } : {}
     return { commit_notes: [{ commit: 'abc1234', note: `A note of ${call.label}.` }], ...fold, report }
+  }
+  // REVIEW has change_verdict, VERIFICATION has rejected, and FINDINGS has neither.
+  if (keys.includes('findings')) {
+    const checked = { ...findingOf(call.label), check: 'read', check_note: '' }
+    if (keys.includes('change_verdict')) return { findings: [findingOf(call.label)], report }
+    if (keys.includes('rejected')) return { findings: [{ ...checked, reviewers: [inspectorOf(call.label)] }], rejected: [], report }
+    return { findings: [{ ...checked, reviewers: [call.label] }], report }
   }
   if (keys.includes('verdicts')) {
     const verdict = {
@@ -209,6 +237,9 @@ async function guards(check) {
     ['history mode with no scopeFile', history({ scopeFile: undefined }), ['qc needs commitsFile and scopeFile for mode history.']],
     ['history mode with 2 inspectors', history({ workers: { inspector: [CLERK, '/state/personnel/qc/INSPECTOR-2.md'] } }),
       ['args.workers.inspector must list 1 workers for this shift, got 2']],
+    // 9 workers are one too few for a normal shift with commitsFile, so only the check of review mode gives this text.
+    ['review mode with commitsFile', oneDiff({ mode: 'review', workers: workers(9), commitsFile: SURVEY.commitsFile }), [REVIEW_REFUSAL]],
+    ['review mode with green', oneDiff({ mode: 'review', workers: workers(9), green: GREEN_COMMAND }), [REVIEW_REFUSAL]],
   ]
   for (const [name, args, texts] of throwing) {
     const run = await runWorkflow(args)
@@ -900,6 +931,307 @@ async function dedupeFailedJudge(check) {
   }
 }
 
+// The kept findings in the prompt of the findings call: one JSON array, between its heading and the rules.
+function titled(text) {
+  return JSON.parse(text.split('as JSON:\n')[1].split('\n\nRules:')[0])
+}
+
+function review(extra) {
+  return oneDiff({ mode: 'review', workers: workers(9), ...extra })
+}
+
+function isReviewer(call) {
+  return call.agentType === REVIEWER
+}
+
+function isChiefCall(call) {
+  return call.agentType === 'binc:chief-inspector'
+}
+
+function inspectorEntries(run) {
+  return ((run.result || {}).worker_reports || []).filter(entry => entry.role === 'inspector')
+}
+
+// The Reviewer whose finding the default verifying call of each crew keeps.
+function keptReviewers() {
+  return Object.keys(CREW_LABELS).map(crew => inspectorOf(`Chief Inspector: ${crew}`))
+}
+
+const CHANGE = { net_code_lines: 5, net_prose_lines: 0, complexity: '10 -> 11', not_asked: [], worth_its_size: 'yes' }
+
+// A review shift: Reviewers return findings, each crew gets a verifying call, and one findings call merges them.
+async function reviewMode(check) {
+  const first = await runWorkflow(review())
+  if (ran(check, first)) {
+    const calls = first.calls
+    const reviewers = calls.filter(isReviewer)
+    check(reviewers.length === 9, `run 1: 9 calls with the agent type ${REVIEWER} expected, got ${reviewers.length}: ${show(labels(reviewers))}`)
+    const inspectors = calls.filter(call => call.agentType === 'binc:inspector')
+    check(inspectors.length === 0, `run 1: calls run as binc:inspector in review mode: ${show(labels(inspectors))}`)
+    const stack = labels(calls).filter(label => label.endsWith('Stack Reviewer'))
+    check(stack.length === 0, `run 1: a Stack Reviewer ran for a run with no stack: ${show(stack)}`)
+    const verifying = calls.filter(isVerify)
+    const findings = calls.filter(isFindings)
+    check(verifying.length === 4 && verifying.every(isChiefCall),
+      `run 1: 4 verifying calls as binc:chief-inspector expected, got ${show(verifying.map(call => [call.label, call.agentType]))}`)
+    check(show(labels(findings)) === show([FINDINGS_LABEL]) && findings.every(isChiefCall),
+      `run 1: one call "${FINDINGS_LABEL}" as binc:chief-inspector expected, got ${show(findings.map(call => [call.label, call.agentType]))}`)
+    const merges = calls.filter(isMerge)
+    check(merges.length === 0, `run 1: a merge call ran in review mode: ${show(labels(merges))}`)
+    if (findings.length) {
+      const late = verifying.filter(call => call.end === null || call.end > findings[0].start)
+      check(late.length === 0, `run 1: verifying calls end after the findings call starts at ${findings[0].start}: ${show(late.map(call => [call.label, call.end]))}`)
+      for (const call of verifying) {
+        check(findings[0].prompt.includes(findingOf(call.label).title),
+          `run 1: the prompt of the findings call does not hold the kept finding "${findingOf(call.label).title}"`)
+      }
+    }
+    const line = calls.find(call => call.label === 'Line Inspector 1')
+    if (!line) {
+      check(false, `run 1: no call has the label "Line Inspector 1": ${show(labels(calls))}`)
+    } else {
+      for (const text of ['b0', '/q/proof', 'Line-Inspector-1-']) {
+        check(line.prompt.includes(text), `run 1: the prompt of "Line Inspector 1" does not hold "${text}"`)
+      }
+      check(!line.prompt.includes('undefined'), 'run 1: the prompt of "Line Inspector 1" holds "undefined"')
+    }
+    const all = Object.values(CREW_LABELS).flat()
+    for (const call of verifying) {
+      check(call.prompt.includes('/q/proof'), `run 1: the prompt of "${call.label}" does not hold the proof folder /q/proof`)
+      const own = CREW_LABELS[call.label.replace(/^.*Chief Inspector: /, '')] || []
+      check(own.length > 0, `run 1: the verifying call "${call.label}" checks no crew of a default shift`)
+      for (const label of all) {
+        const holds = call.prompt.includes(findingOf(label).title)
+        check(holds === own.includes(label),
+          `run 1: the prompt of "${call.label}" ${holds ? 'holds' : 'does not hold'} the finding of ${label}, ${own.includes(label) ? 'a Reviewer of its crew' : 'a Reviewer of another crew'}`)
+      }
+    }
+    const result = first.result || {}
+    check(result.findings === 1, `run 1: the result has findings ${show(result.findings)}, not 1, the count of the findings call`)
+    check(result.rejected === 0, `run 1: the result has rejected ${show(result.rejected)}, not 0`)
+    check(!('applied' in result), `run 1: the result of review mode has an applied key: keys ${show(Object.keys(result))}`)
+    check(show(result.workers_not_run) === show([]), `run 1: workers_not_run is ${show(result.workers_not_run)}, not empty`)
+    const entries = inspectorEntries(first)
+    check(entries.length === 9, `run 1: ${entries.length} entries with the role inspector, not 9`)
+    for (const entry of entries) {
+      const want = keptReviewers().includes(entry.label) ? [1, 1] : [0, 1]
+      const got = entry.metrics && entry.metrics.edit_taken
+      check(show(got) === show(want), `run 1: "${entry.label}" has edit_taken ${show(got)}, not ${show(want)}`)
+    }
+    const chiefs = (result.worker_reports || []).filter(entry => entry.role === 'chief-inspector')
+    check(chiefs.length === 1, `run 1: ${chiefs.length} entries with the role chief-inspector, not 1`)
+    const chief = chiefs[0] || {}
+    const did = (chief.report || {}).did
+    check(did === `Did the task of ${FINDINGS_LABEL}.`, `run 1: the did of the Chief Inspector is ${show(did)}, not the did of the findings call`)
+    check(chief.applied === 0, `run 1: the Chief Inspector entry has applied ${show(chief.applied)}, not 0`)
+  }
+
+  // The verifying call of the Labellers keeps the finding of Labellers 1 and rejects the finding of Labellers 2.
+  const second = await runWorkflow(review(), {
+    reply: (call, keys) => {
+      if (call.label === 'Chief Inspector: Labellers' && keys.includes('rejected')) {
+        return { ...stubReply(call, keys), rejected: [{ title: findingOf('Labellers 2').title, why: 'The code disproves it.' }] }
+      }
+      if (call.label === 'Line Inspector 1' && keys.includes('change_verdict')) return { ...stubReply(call, keys), change_verdict: CHANGE }
+      return null
+    },
+  })
+  if (ran(check, second)) {
+    const result = second.result || {}
+    check(result.rejected === 1, `run 2: the result has rejected ${show(result.rejected)}, not 1`)
+    const entries = inspectorEntries(second)
+    for (const [label, want] of [['Labellers 1', [1, 1]], ['Labellers 2', [0, 1]]]) {
+      const entry = entries.find(item => item.label === label)
+      const got = entry && entry.metrics && entry.metrics.edit_taken
+      check(show(got) === show(want), `run 2: "${label}" has edit_taken ${show(got)}, not ${show(want)}`)
+    }
+    check(show(result.change_verdict) === show(CHANGE), `run 2: the result has change_verdict ${show(result.change_verdict)}, not the one of Line Inspector 1`)
+  }
+
+  // Each try of the findings call throws, or returns nothing.
+  for (const hook of ['fail', 'none']) {
+    const run = await runWorkflow(review(), { [hook]: isFindings })
+    const name = `run 3 (${hook})`
+    if (!run.error) {
+      check(false, `${name}: the workflow does not throw when each try of the findings call ${hook === 'fail' ? 'throws' : 'returns nothing'}`)
+    } else {
+      check(run.error.message.includes('The findings call returned nothing'),
+        `${name}: the message does not hold "The findings call returned nothing": ${run.error.message}`)
+    }
+    const tries = run.calls.filter(isFindings).length
+    check(tries === 2, `${name}: the findings call ran ${tries} times, not twice (the first try and the retry)`)
+    if (hook === 'fail') {
+      check(run.logs.some(line => line.includes('The findings call failed')), `${name}: no log line holds "The findings call failed": ${show(run.logs)}`)
+    }
+  }
+
+  // Each try of each Reviewer call throws, so no crew has a finding to check.
+  const fourth = await runWorkflow(review(), { fail: call => !call.label.includes('Chief Inspector') })
+  const chiefCalls = fourth.calls.filter(isJudge)
+  check(chiefCalls.length === 0, `run 4: no Reviewer returned, and Chief Inspector calls ran: ${show(labels(chiefCalls))}`)
+  if (!fourth.error) {
+    check(false, 'run 4: the workflow does not throw when no Reviewer returns')
+  } else {
+    check(fourth.error.message.includes('No verifying call returned'),
+      `run 4: the message does not hold "No verifying call returned": ${fourth.error.message}`)
+  }
+
+  // Each verifying call and the findings call return no finding.
+  const fifth = await runWorkflow(review(), {
+    reply: (call, keys) => keys.includes('findings') && !keys.includes('change_verdict') ? { ...stubReply(call, keys), findings: [] } : null,
+  })
+  if (ran(check, fifth)) {
+    const findings = fifth.calls.filter(isFindings)
+    check(findings.length === 1, `run 5: no finding was kept, and the findings call ran ${findings.length} times, not once`)
+    check((fifth.result || {}).findings === 0, `run 5: the result has findings ${show((fifth.result || {}).findings)}, not 0`)
+  }
+
+  // The first Reviewer call throws. Its retry keeps the card of the Reviewer.
+  let failed = null
+  const sixth = await runWorkflow(review(), {
+    fail: call => {
+      if (failed || !isReviewer(call)) return false
+      failed = call.label
+      return true
+    },
+  })
+  if (ran(check, sixth)) {
+    if (!failed) {
+      check(false, `run 6: no call ran with the agent type ${REVIEWER}`)
+    } else {
+      const again = sixth.calls.filter(call => call.label === failed)
+      check(again.length === 2 && again.every(isReviewer),
+        `run 6: "${failed}" ran with the agent types ${show(again.map(call => call.agentType))}, not twice as ${REVIEWER}`)
+    }
+    const plain = sixth.calls.filter(call => call.agentType === 'default')
+    check(plain.length === 0, `run 6: calls of a review shift run as a default agent: ${show(labels(plain))}`)
+    check(sixth.logs.some(line => line.includes(`${REVIEWER} failed`)), `run 6: no log line holds "${REVIEWER} failed": ${show(sixth.logs)}`)
+  }
+
+  // Each try of the verifying call of the Labellers throws, or returns nothing. The other crews still count.
+  const labellers = ['Labellers 1', 'Labellers 2']
+  for (const hook of ['fail', 'none']) {
+    const name = `run 7 (${hook})`
+    const run = await runWorkflow(review(), { [hook]: call => call.label === 'Chief Inspector: Labellers' })
+    if (!ran(check, run)) continue
+    const findings = run.calls.filter(isFindings)
+    check(findings.length === 1, `${name}: the findings call ran ${findings.length} times, not once`)
+    const missing = (run.result || {}).missing_inspectors
+    check(show([...(missing || [])].sort()) === show(labellers), `${name}: missing_inspectors is ${show(missing)}, not ${show(labellers)}`)
+    for (const entry of inspectorEntries(run)) {
+      if (labellers.includes(entry.label)) {
+        check(show(entry.metrics) === show({}), `${name}: nobody checked the findings of "${entry.label}", and its metrics are ${show(entry.metrics)}, not {}`)
+      } else {
+        check(Array.isArray((entry.metrics || {}).edit_taken), `${name}: "${entry.label}" has no edit_taken: ${show(entry.metrics)}`)
+      }
+    }
+    check(run.logs.some(line => line.includes('The verifying call for Labellers returned nothing')),
+      `${name}: no log line holds "The verifying call for Labellers returned nothing": ${show(run.logs)}`)
+  }
+}
+
+// A review of a stack of two branches. Each part is one branch, with its own tree and base.
+function stack(count, branches) {
+  return {
+    ...BASE, repo: '/t/top', mode: 'review', workers: workers(count),
+    models: { ...MODELS, 'inspector:stack': { model: 'haiku', effort: 'low' } },
+    parts: [
+      { ...part(1, 100, 1), branch: branches[0], repo: '/t/a', base: 'b0' },
+      { ...part(2, 100, 1), branch: branches[1], repo: '/t/b', base: 'b1' },
+    ],
+  }
+}
+
+// The verifying call of part 2 whose kept finding names the branch feat-a.
+const FEAT_A_VERIFY = 'Part 2: Chief Inspector: Labellers'
+
+async function reviewStack(check) {
+  const first = await runWorkflow(stack(10, ['feat-a', 'feat-b']), {
+    reply: (call, keys) => {
+      if (call.label !== FEAT_A_VERIFY || !keys.includes('rejected')) return null
+      const reply = stubReply(call, keys)
+      return { ...reply, findings: reply.findings.map(finding => ({ ...finding, branch: 'feat-a' })) }
+    },
+  })
+  if (ran(check, first)) {
+    const calls = first.calls
+    const stackCalls = calls.filter(call => call.label.endsWith('Stack Reviewer'))
+    check(show(labels(stackCalls)) === show(['Part 1: Stack Reviewer']),
+      `run 1: one call "Part 1: Stack Reviewer" expected, got ${show(labels(stackCalls))}`)
+    const stackCall = stackCalls[0]
+    if (stackCall) {
+      for (const text of ['feat-a', 'feat-b', part(1).diffFile, part(2).diffFile, '/q/parts/01/proof', '/t/top', 'b0']) {
+        check(stackCall.prompt.includes(text), `run 1: the prompt of the Stack Reviewer does not hold "${text}"`)
+      }
+      for (const text of ['/t/a', 'undefined']) {
+        check(!stackCall.prompt.includes(text), `run 1: the prompt of the Stack Reviewer holds "${text}"`)
+      }
+    }
+    const reviewers = calls.filter(isReviewer)
+    checkModels(check, 'run 1', reviewers,
+      call => call.label === 'Part 1: Stack Reviewer' ? ['haiku', 'low'] : [MODELS.inspector.model, MODELS.inspector.effort])
+    check(reviewers.length === 19, `run 1: 19 calls with the agent type ${REVIEWER} expected, got ${reviewers.length}: ${show(labels(reviewers))}`)
+    const verifying = calls.filter(isVerify)
+    check(verifying.length === 9, `run 1: 9 verifying calls expected, got ${verifying.length}: ${show(labels(verifying))}`)
+    const stackVerify = 'Part 1: Chief Inspector: Stack Reviewers'
+    check(count(calls, stackVerify) === 1, `run 1: the label "${stackVerify}" ran ${count(calls, stackVerify)} times, not once`)
+    const line = calls.find(call => call.label === 'Part 2: Line Inspector 1')
+    if (!line) {
+      check(false, `run 1: no call has the label "Part 2: Line Inspector 1": ${show(labels(calls))}`)
+    } else {
+      for (const text of ['/t/b', 'b1', 'feat-b', '/q/parts/02/proof']) {
+        check(line.prompt.includes(text), `run 1: the prompt of "Part 2: Line Inspector 1" does not hold "${text}"`)
+      }
+    }
+    const lineVerify = calls.find(call => call.label === 'Part 2: Chief Inspector: Line Inspectors')
+    check(lineVerify && lineVerify.prompt.includes('/t/b'),
+      `run 1: the prompt of "Part 2: Chief Inspector: Line Inspectors" ${lineVerify ? 'does not hold the tree /t/b' : 'is missing'}`)
+    const findings = calls.filter(isFindings)
+    check(show(labels(findings)) === show([FINDINGS_LABEL]), `run 1: one call "${FINDINGS_LABEL}" expected, got ${show(labels(findings))}`)
+    if (findings.length) {
+      const objects = titled(findings[0].prompt)
+      for (const call of verifying) {
+        const want = call.label === FEAT_A_VERIFY || call.label.startsWith('Part 1: ') ? 'feat-a' : 'feat-b'
+        const title = findingOf(call.label).title
+        const branches = objects.filter(item => item.title === title).map(item => item.branch)
+        check(branches.length > 0 && branches.every(value => value === want),
+          `run 1: in the prompt of the findings call, the finding "${title}" has the branches ${show(branches)}, not ${want}`)
+      }
+    }
+    const result = first.result || {}
+    for (const key of ['applied', 'shifts']) check(!(key in result), `run 1: the result of review mode has the key ${key}`)
+    const chiefs = (result.worker_reports || []).filter(entry => entry.role === 'chief-inspector')
+    check(chiefs.length === 1 && !('part' in chiefs[0]), `run 1: the entries with the role chief-inspector are ${show(chiefs)}, not one entry with no part`)
+    const entries = inspectorEntries(first)
+    const byPart = [1, 2].map(number => entries.filter(entry => entry.part === number).length)
+    check(entries.length === 19 && show(byPart) === show([10, 9]),
+      `run 1: ${entries.length} entries with the role inspector, ${show(byPart)} for part 1 and part 2, not 19 with [10, 9]`)
+    const stackEntry = entries.find(entry => entry.label === 'Stack Reviewer' && entry.part === 1)
+    const stackTaken = stackEntry && stackEntry.metrics && stackEntry.metrics.edit_taken
+    check(show(stackTaken) === show([1, 1]),
+      `run 1: the entry "Stack Reviewer" of part 1 has edit_taken ${show(stackTaken)}, not [1, 1]`)
+  }
+
+  const second = await runWorkflow(stack(9, ['feat-a', 'feat-b']))
+  if (!second.error) {
+    check(false, 'run 2: a stack with 9 workers does not throw')
+  } else {
+    check(second.error.message.includes('must list 10 workers'), `run 2: the message does not hold "must list 10 workers": ${second.error.message}`)
+  }
+  check(second.calls.length === 0, `run 2: ${second.calls.length} agent calls ran before the throw`)
+
+  // Parts of one branch are not a stack.
+  const third = await runWorkflow(stack(9, ['feat-a', 'feat-a']))
+  if (ran(check, third)) {
+    const stackCalls = labels(third.calls).filter(label => label.endsWith('Stack Reviewer'))
+    check(stackCalls.length === 0, `run 3: a Stack Reviewer ran for parts of one branch: ${show(stackCalls)}`)
+    // With no stack, the prompt lists no branches, so only the branch of the part puts feat-a in it.
+    const line = third.calls.find(call => call.label === 'Part 2: Line Inspector 1')
+    check(line && line.prompt.includes('feat-a'),
+      `run 3: the prompt of "Part 2: Line Inspector 1" ${line ? 'does not name the branch feat-a of its part' : 'is missing'}`)
+  }
+}
+
 const CASES = [
   ['guards', guards],
   ['dedupe', dedupe],
@@ -918,6 +1250,8 @@ const CASES = [
   ['report-limit', reportLimit],
   ['reorder-groups', reorderGroups],
   ['green-gate', greenGate],
+  ['review-mode', reviewMode],
+  ['review-stack', reviewStack],
 ]
 
 function withTimeout(promise) {
