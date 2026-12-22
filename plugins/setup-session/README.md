@@ -100,7 +100,8 @@ hook script or to `hooks/hooks.json` needs a new upload of the plugin.
   with permission. Blanket permission to commit for one session is allowed.
 - `rules/decisions.md` tells Claude to record each decision that waits for
   you with the `decision_open` tool, when the `circle-back` plugin gives
-  the tool.
+  the tool. It also tells Claude to mark a decision that stops the work as
+  blocking.
 
 Rules come from this public repository, so keep internal names and private
 details out of them.

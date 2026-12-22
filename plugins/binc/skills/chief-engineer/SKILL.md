@@ -137,7 +137,15 @@ does not take the quick path to `/binc:design`.
    Debug root cause or a failed Green run disproves a fact, retract it.
 8. **Report** to the Client: the result first, then what the Client must
    decide. When the `decision_open` tool is available, record each such
-   decision with it. Close it with `decision_close` when the Client answers.
+   decision with it. Set `blocking: true` when the work on the brief
+   cannot continue before the Client answers. Examples are the approval
+   of a plan, a Question of a plan, and a permission that the next step
+   needs. The tool then sends you a request to ask the decision with
+   `AskUserQuestion` when your turn ends, so do not ask it yourself.
+   Leave `blocking` out for a decision that can wait, such as the
+   proposals of the Process Engineer, and do not ask it by yourself.
+   When a request of the tool lists it, ask it with `AskUserQuestion`.
+   Close each decision with `decision_close` when the Client answers.
    The Client's approval covers each item of the message that it
    answers. A decision that the Client closed stays closed: do not list
    it again, and do not record it again with `decision_open`.
