@@ -5,7 +5,10 @@ import type {
   On,
   PaneOpenArgs,
   RenderSurface,
+  SessionEndReason,
   ToolCallResult,
+  TurnCompleteInput,
+  TurnCompleteResult,
 } from 'claude-code'
 import { expect, mock } from 'claude-code/testing'
 import type { Engine, MockClock } from 'claude-code/testing'
@@ -69,6 +72,7 @@ export type Refusable =
   | 'store.keys'
   | 'prompt.fill'
   | 'prompt.submit'
+  | 'prompt.read'
 
 export type StartOptions = {
   /** What the store holds before the session starts. */
@@ -79,6 +83,8 @@ export type StartOptions = {
   surfaces?: readonly RenderSurface[]
   /** The reason that each `prompt.submit` answers as `{ drop }`; the prompt enters when not given. */
   submitDrop?: string
+  /** The text of the prompt box that `prompt.read` answers; empty when not given. */
+  draft?: string
 }
 
 /** What the mod did beneath it, in call order, and the handles of the case. */
@@ -107,6 +113,8 @@ export type Records = {
   fills: { text: string; mode: string }[]
   /** The text of each `prompt.submit` that reached the engine beneath the mod, a dropped one included. */
   submits: string[]
+  /** Changes the text of the prompt box that each later `prompt.read` answers, as the user types it. */
+  setDraft: (text: string) => void
 }
 
 type Held = { value: unknown; version: number }
@@ -128,6 +136,7 @@ export async function start(
   let lastVersion = 0
   let failedSetsLeft = 0
   const armed = new Set<Refusable>()
+  let draft = options.draft ?? ''
 
   // Each refused call of the mod rejects, as a failed engine call does.
   const refuseIfArmed = (event: Refusable): void => {
@@ -168,6 +177,9 @@ export async function start(
     toasts: [],
     fills: [],
     submits: [],
+    setDraft: text => {
+      draft = text
+    },
   }
 
   on('store.keys', () => {
@@ -284,9 +296,19 @@ export async function start(
     return options.submitDrop === undefined ? { text: e.text } : { drop: options.submitDrop }
   })
 
+  on('prompt.read', () => {
+    refuseIfArmed('prompt.read')
+
+    return { value: { text: draft, cursor: 0 } }
+  })
+
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+
   on('command.run', () => ({ text: ENGINE_COMMAND_TEXT }))
 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
 
   // The session runs in a subfolder, so the project comes from the root only.
   await $.session.start({
@@ -296,6 +318,32 @@ export async function start(
   })
 
   return records
+}
+
+/** The session `s1` ends for `reason`, such as `clear` for a `/clear`. */
+export function sessionEnds($: Engine, reason: SessionEndReason): Promise<unknown> {
+  return $.session.end({ reason, sessionId: 's1', resume: { id: 's1' } })
+}
+
+/**
+ * A model turn of the main loop ends with the answer `Done.` and the reason
+ * `answer`. `fields` replaces or adds fields, such as `agentId` for a
+ * subagent's turn, or `reason: 'refusal'` with its `refusal`.
+ */
+export function turnEnds(
+  $: Engine,
+  fields: Readonly<Record<string, unknown>> = {},
+): Promise<TurnCompleteResult> {
+  const input = {
+    answer: 'Done.',
+    durationMs: 1,
+    isAborted: false,
+    turnId: 't1',
+    reason: 'answer',
+    ...fields,
+  } as TurnCompleteInput
+
+  return $.turn.complete(input)
 }
 
 /** The strings under `node`, in document order, with no separator. */

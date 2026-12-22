@@ -88,7 +88,8 @@ that waits for you, and a row above the prompt shows the count. On the
 terminal, `ctrl+x c` or `/circle-back` expands the row into one tab for each
 decision. On the other surfaces, `/circle-back` opens a pane. The model
 records a decision with a tool, and each question of a question dialog
-counts too.
+counts too. A blocking decision opens the question dialog by itself when the
+model's turn ends.
 `setup-session` links it when it links binc.
 
 ## Working on this repository

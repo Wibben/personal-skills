@@ -15,6 +15,7 @@ import {
   askableDecisions,
   askedDecisions,
   bandLines,
+  blockingCount,
   chatRow,
   fillText,
   folderName,
@@ -42,6 +43,14 @@ const others = atom({ plugin: 'circle-back', key: 'others' } as const, [], { sha
 const COLLAPSED: BandView = { isExpanded: false }
 
 const view = atom({ plugin: 'circle-back', key: 'view' } as const, COLLAPSED)
+
+/**
+ * The ids of the blocking decisions that no dialog and no request asked yet.
+ * An id enters only in the `decision_open` hook, so the mod sends at most one
+ * request for each blocking decision. The state outlives a reload, and the
+ * variables of the module do not.
+ */
+const unasked = atom({ plugin: 'circle-back', key: 'unasked' } as const, [])
 
 const PANE = 'circle-back'
 
@@ -80,20 +89,24 @@ const ATTEMPTS = 5
 /** What a tool answers when its hook throws or overruns its budget. */
 const FAILED = 'circle-back failed. Call the tool again.'
 
-/** The text of the band for `count` open decisions of the project and `elsewhere` of the other projects. */
-function bandText(count: number, elsewhere = 0): string {
+/**
+ * The text of the band for `count` open decisions of the project, `blocking`
+ * of them blocking, and `elsewhere` of the other projects.
+ */
+function bandText(count: number, elsewhere = 0, blocking = 0): string {
+  const here = blocking === 0 ? `${count} to circle back on` : `${count} to circle back on (${blocking} blocking)`
+
   if (elsewhere === 0) {
-    return `⟲ ${count} to circle back on`
+    return `⟲ ${here}`
   }
 
-  return count === 0
-    ? `⟲ ${elsewhere} in other projects`
-    : `⟲ ${count} to circle back on · ${elsewhere} in other projects`
+  return count === 0 ? `⟲ ${elsewhere} in other projects` : `⟲ ${here} · ${elsewhere} in other projects`
 }
 
 /**
  * Puts the stored tool decisions of the session's project in `decisions`, in
- * place of the tool decisions that it holds, and keeps each ask decision.
+ * place of the tool decisions that it holds. Keeps each ask decision and each
+ * blocking decision, because the store never holds one.
  * Puts the stored decisions of the other projects in `others`, in the order
  * of their project, so the tabs of one project stay together.
  *
@@ -118,7 +131,10 @@ async function load($: EngineInterface): Promise<Decision[]> {
   }
   await update($, others, () => elsewhere.sort((first, second) => first.project.localeCompare(second.project)))
 
-  return update($, decisions, held => [...held.filter(decision => decision.source === 'ask'), ...stored])
+  return update($, decisions, held => [
+    ...held.filter(decision => decision.source === 'ask' || decision.blocking === true),
+    ...stored,
+  ])
 }
 
 /**
@@ -170,12 +186,14 @@ async function removeDecisions($: EngineInterface, ids: readonly string[]): Prom
 
 /**
  * Removes the decision `id` from the store and from the atom, as
- * `removeDecisions` does.
+ * `removeDecisions` does. A blocking decision has no store key to remove.
  *
  * @returns the count of the decisions of the project that stay open
  */
 async function closeDecision($: EngineInterface, id: string): Promise<number> {
-  await $.store.delete(storeKey(id))
+  if (!(await read($, decisions)).some(decision => decision.id === id && decision.blocking === true)) {
+    await $.store.delete(storeKey(id))
+  }
 
   return removeDecisions($, [id])
 }
@@ -228,6 +246,11 @@ function askByModel($: EngineInterface, askable: readonly Decision[]): void {
   }, 0)
 }
 
+/** Removes the ids of `asked` from `unasked`, so the turn end does not ask them again. */
+async function markAsked($: EngineInterface, asked: readonly Decision[]): Promise<void> {
+  await update($, unasked, ids => ids.filter(id => !asked.some(decision => decision.id === id)))
+}
+
 /**
  * Loads the decisions for `/circle-back` and `ctrl+x c` on the terminal. When
  * a project has an open decision, it expands the band for `isList` or when
@@ -248,10 +271,28 @@ async function openAnswers($: EngineInterface, isList: boolean): Promise<{ count
 
   await update($, view, current => ({ ...current, isExpanded }))
   if (!isExpanded) {
+    await markAsked($, askable)
     askByModel($, askable)
   }
 
   return { count: list.length, elsewhere }
+}
+
+/**
+ * Sends the model one request to ask each blocking decision of `unasked` that
+ * is still open, and collapses the band. While the prompt box holds text, it
+ * sends nothing, and the ids wait for the next turn end.
+ */
+async function askBlocking($: EngineInterface): Promise<void> {
+  const ids = await read($, unasked)
+  const askable = askableDecisions(await read($, decisions)).filter(decision => ids.includes(decision.id))
+
+  if (askable.length === 0 || (await $.prompt.read()).text.trim() !== '') {
+    return
+  }
+  await markAsked($, askable)
+  await update($, view, current => ({ ...current, isExpanded: false }))
+  askByModel($, askable)
 }
 
 /** Writes the view of the band for a band Button. Shows a toast when the write fails. */
@@ -368,7 +409,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'decision_open',
       description:
-        "Records a decision that waits for the user. Call it each time that you stop for the user's decision. Call decision_close when the user answers.",
+        "Records a decision that waits for the user. Call it each time that you stop for the user's decision. Set blocking to true when the work cannot continue before the user answers. For a blocking decision, circle-back sends you a request to ask it with AskUserQuestion when your turn ends, so do not ask it yourself. A decision that is not blocking stays in the list until the user opens it, so do not ask it by yourself. Ask it when a circle-back request lists it. Call decision_close when the user answers.",
       isDeferred: false,
       inputSchema: {
         type: 'object',
@@ -384,6 +425,11 @@ export const register: Register = on => {
               properties: { label: { type: 'string' }, description: { type: 'string' } },
               required: ['label'],
             },
+          },
+          blocking: {
+            type: 'boolean',
+            description:
+              'True when the work cannot continue before the user answers. Leave it out for a decision that can wait.',
           },
         },
         required: ['title', 'question'],
@@ -407,6 +453,28 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // A blocking decision ends with its session. After a /clear the process
+  // and its atoms go on, so the hook removes each one for each reason.
+  on('session.end', async ($, e, next) => {
+    const ids = (await read($, decisions)).filter(decision => decision.blocking === true).map(decision => decision.id)
+
+    if (ids.length > 0) {
+      await removeDecisions($, ids)
+    }
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // A hook that waits for its own prompt.submit in a turn can hang, so the
+  // request starts without await, and the answer of the turn stays as it is.
+  on('turn.complete', ($, e, next) => {
+    if (e.agentId === undefined && e.reason === 'answer') {
+      void askBlocking($).catch((error: unknown) => $.ui.toast(`circle-back could not send the request: ${String(error)}`))
+    }
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   // The terminal answers with a request to the model or the band in place of
   // the pane: a pane there is too narrow in the dock, and hides the prompt in
   // the full window.
@@ -418,11 +486,12 @@ export const register: Register = on => {
         return { text: 'circle-back could not open its pane.' }
       }
 
-      return { text: count === 0 ? NOTHING : bandText(count) }
+      return { text: count === 0 ? NOTHING : bandText(count, 0, blockingCount(await read($, decisions))) }
     }
     const { count, elsewhere } = await openAnswers($, e.args.trim() === 'list')
+    const blocking = blockingCount(await read($, decisions))
 
-    return { text: count === 0 && elsewhere === 0 ? NOTHING : bandText(count, elsewhere) }
+    return { text: count === 0 && elsewhere === 0 ? NOTHING : bandText(count, elsewhere, blocking) }
   }).catch(($, e, next) => {
     $.ui.toast(`circle-back could not open its pane: ${next.error.message ?? next.error.kind}`)
 
@@ -450,11 +519,16 @@ export const register: Register = on => {
       }
     }
     const { Box, Button, Text } = $.ui.resolve(e)
+    const blocking = blockingCount(list)
 
     // The terminal expands the band with the key, so its band has no Button.
     return (
       <Box gap="sm" borderStyle="round">
-        <Text>{isTerminal ? `${bandText(list.length, elsewhere.length)} · ${KEY}` : bandText(list.length)}</Text>
+        <Text>
+          {isTerminal
+            ? `${bandText(list.length, elsewhere.length, blocking)} · ${KEY}`
+            : bandText(list.length, 0, blocking)}
+        </Text>
         {!isTerminal && <Button key="open" label="Open" hotkey="o" onPress={() => openPane($)} />}
       </Box>
     )
@@ -555,17 +629,21 @@ export const register: Register = on => {
     const held = await read($, decisions)
 
     // A claim with ifVersion 0 fails when another session holds the key. An
-    // id that the atom holds uses one of the attempts.
+    // id that the atom holds uses one of the attempts. A blocking decision is
+    // never stored, and its prefix b keeps its id apart from each store key.
     for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-      const id = newId('d', now, attempt)
+      const id = newId(draft.blocking === true ? 'b' : 'd', now, attempt)
 
       if (held.some(decision => decision.id === id)) {
         continue
       }
       const decision: Decision = { v: 1, id, ...draft, askedAt: now, source: 'tool', project }
-      const { isSet } = await $.store.set(storeKey(id), decision, { ifVersion: 0 })
+      const isSet = draft.blocking === true || (await $.store.set(storeKey(id), decision, { ifVersion: 0 })).isSet
 
       if (isSet) {
+        if (draft.blocking === true) {
+          await update($, unasked, ids => [...ids, id])
+        }
         const list = await update($, decisions, open => [...open, decision])
 
         return { result: `Opened decision ${id}. ${list.length} pending.` }
@@ -626,6 +704,8 @@ export const register: Register = on => {
 
       ids = asked.map(decision => decision.id)
       await update($, decisions, held => [...held, ...asked])
+      // The model asked these blocking decisions, so the turn end does not ask them again.
+      await markAsked($, askedDecisions(e.questions, held))
     } catch {
       // The dialog runs without its decisions.
     }

@@ -6,7 +6,9 @@ export type DecisionOption = { label: string; description?: string }
 /**
  * One question that waits for the user. `source` is `tool` for a decision
  * from `decision_open`, and `ask` for one from an `AskUserQuestion` dialog.
- * `project` is the session root of the session that opened it.
+ * `project` is the session root of the session that opened it. A tool
+ * decision with `blocking` stops the work, ends with its session, and is
+ * never stored.
  */
 export type Decision = {
   v: 1
@@ -19,6 +21,7 @@ export type Decision = {
   askedAt: number
   source: 'tool' | 'ask'
   project: string
+  blocking?: true
 }
 
 /**
@@ -32,6 +35,6 @@ export type BandLines = { question: number; recommendation: number; context: num
 
 declare module 'claude-code' {
   interface PluginState {
-    'circle-back': { decisions: Shaped<Decision[]>; others: Shaped<Decision[]>; view: BandView }
+    'circle-back': { decisions: Shaped<Decision[]>; others: Shaped<Decision[]>; view: BandView; unasked: string[] }
   }
 }

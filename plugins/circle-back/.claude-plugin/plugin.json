@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "circle-back",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Keeps each decision that waits for you. A band above the prompt shows the count, and one pane opens on demand.",
   "author": {
     "name": "Wibben"

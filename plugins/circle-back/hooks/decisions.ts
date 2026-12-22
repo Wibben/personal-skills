@@ -5,7 +5,7 @@
 import type { BandLines, Decision, DecisionOption } from '../types'
 
 /** What `decision_open` takes from the model's input. */
-type Draft = Pick<Decision, 'title' | 'question' | 'context' | 'options' | 'recommendation'>
+type Draft = Pick<Decision, 'title' | 'question' | 'context' | 'options' | 'recommendation' | 'blocking'>
 
 /** The longest title that the pane shows. */
 export const TITLE_CHARS = 40
@@ -56,12 +56,13 @@ function parseOption(value: unknown): DecisionOption[] {
 
 /**
  * Reads the input of `decision_open`. Cuts the title to the length that the
- * pane shows, and drops each option with no `label`.
+ * pane shows, and drops each option with no `label`. Only the JSON value
+ * `true` of `blocking` makes a blocking decision.
  *
  * @returns the fields of the decision, or the reason for the refusal
  */
 export function parseOpen(input: Readonly<Record<string, unknown>>): Draft | string {
-  const { title, question, context, recommendation, options } = input
+  const { title, question, context, recommendation, options, blocking } = input
 
   if (typeof title !== 'string' || title.trim() === '' || typeof question !== 'string' || question.trim() === '') {
     return 'decision_open needs a title and a question.'
@@ -73,7 +74,13 @@ export function parseOpen(input: Readonly<Record<string, unknown>>): Draft | str
     ...(typeof context === 'string' ? { context } : {}),
     ...(typeof recommendation === 'string' ? { recommendation } : {}),
     options: Array.isArray(options) ? options.flatMap(parseOption) : [],
+    ...(blocking === true ? { blocking } : {}),
   }
+}
+
+/** The count of the blocking tool decisions of `decisions`. */
+export function blockingCount(decisions: readonly Decision[]): number {
+  return decisions.filter(decision => decision.blocking === true).length
 }
 
 /** The text `<id> (<title>)` of each tool decision, joined with commas. */
@@ -104,9 +111,13 @@ export function age(askedAt: number, now: number): string {
   return hours < 24 ? `asked ${hours} h ago` : `asked ${Math.floor(hours / 24)} d ago`
 }
 
-/** Where a decision was asked: `by the model` or `in a question dialog`. */
+/** Where a decision was asked, and its kind: `by the model`, `by the model, blocking`, or `in a question dialog`. */
 export function sourceLabel(decision: Decision): string {
-  return decision.source === 'ask' ? 'in a question dialog' : 'by the model'
+  if (decision.source === 'ask') {
+    return 'in a question dialog'
+  }
+
+  return decision.blocking === true ? 'by the model, blocking' : 'by the model'
 }
 
 /** The last segment of the path `project`, or the whole path when it has no segment. */
@@ -123,11 +134,14 @@ export function fillText(decision: Decision, option: DecisionOption): string {
 const ASK_OPTIONS = 4
 
 /**
- * The tool decisions, with any count of options. The model writes options
- * for a decision with fewer than two.
+ * The tool decisions, with any count of options, the blocking decisions
+ * first. Each kind keeps its order. The model writes options for a decision
+ * with fewer than two.
  */
 export function askableDecisions(decisions: readonly Decision[]): Decision[] {
-  return decisions.filter(decision => decision.source === 'tool')
+  const tools = decisions.filter(decision => decision.source === 'tool')
+
+  return [...tools.filter(decision => decision.blocking === true), ...tools.filter(decision => decision.blocking !== true)]
 }
 
 /** The tool decisions of `held` whose question is the question of an entry of `questions`, the input of `AskUserQuestion`. */
@@ -143,7 +157,10 @@ export function askPrompt(decisions: readonly Decision[]): string {
   const list = decisions.map(({ id, title, question, options }) => ({ id, title, question, options }))
 
   return [
+    'The circle-back plugin sends this request. It covers each decision of the list, blocking or not.',
     'Ask the user the open circle-back decisions of the list with the AskUserQuestion tool.',
+    'Skip each decision of the list that is already closed.',
+    'A decision that is not blocking is in the list because the user asked for it, so ask it too.',
     'Use the question, the option labels, and the option descriptions of each decision with no change.',
     `For a decision with more than ${ASK_OPTIONS} options, use the first ${ASK_OPTIONS}.`,
     'For a decision with fewer than two options, keep the given option first, if there is one.',
