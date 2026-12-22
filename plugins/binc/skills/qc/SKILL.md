@@ -347,7 +347,10 @@ the tree of the session:
    part" with the files of the part. These are the files that a shift
    names.
 5. **Staff the shift.** A shift with N specialties needs 3 + 2N
-   inspectors and one Chief Inspector. Add 1 inspector for the Surveyor
+   inspectors and one Chief Inspector. N counts each default crew that
+   `without` keeps, and each added crew key once. The workflow refuses
+   an N over 6. Then turn off `reuse` with `without`. If N is still over
+   6, ask the Client. Add 1 inspector for the Surveyor
    and 1 for the Record Clerk when step 6 gives their files. Staff a split
    diff once: each part runs with the same workers. A worker runs as one
    agent for each part that runs its crew. The reviews run at the same time, and the merges

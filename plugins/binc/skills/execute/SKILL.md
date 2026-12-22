@@ -255,12 +255,14 @@ Engineer starts the parts itself:
    clean record, or run `binc hr hire foreman`. Bind it to the paths of
    the stage:
    ```sh
-   binc hr bind <worker> binc:foreman --paths <glob>...
+   binc hr bind <worker> binc:foreman --paths <glob>... '<state>/scratch/<stage>-merge/**'
    ```
    Give the path globs of each Machinist of the stage, without the
    handoff glob. Add `--allow-test-changes` only when a Machinist's
-   binding has it. Start the Foreman with the handoff paths, the paths
-   of its binding, and its personnel file path. Run
+   binding has it. The last glob is the Foreman's scratch folder, as an
+   absolute glob. Start the Foreman with the handoff paths, the paths
+   of its binding, the path of its scratch folder, and its personnel
+   file path. Run
    `binc hr bound <worker>`. Run `binc hr watch --once` when the Foreman
    reports, and act on each new line as `/binc:hr` describes. The Foreman
    reads the handoffs

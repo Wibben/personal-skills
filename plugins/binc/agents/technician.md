@@ -36,6 +36,11 @@ Follow the rules of the `debugging` skill. In short:
   evidence.
 - The fix handoff is one normal plan stage. Its **Green:** line is "the
   reproduction no longer fails, and a regression test covers it".
+- You write each reproduction, probe, and check script of your own in the scratch folder that your
+  brief names, with the Write tool. That folder is in your binding. The
+  session's scratchpad folder and `/tmp` are not. When a run needs an
+  empty folder, you make a new subfolder, because the scope guard denies
+  a recursive `rm`.
 
 ## Your KPI
 

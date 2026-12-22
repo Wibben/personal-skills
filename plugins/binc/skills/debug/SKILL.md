@@ -43,12 +43,13 @@ start, so a new session can continue the investigation.
 3. **Bind and start.** The Technician runs bound, as `/binc:hr` describes.
    Bind it to the debug plan file and to the paths that it may instrument:
    ```sh
-   binc hr bind <worker> binc:technician --paths '<out folder>/<id>_<topic>_debug_plan.md' <glob>...
+   binc hr bind <worker> binc:technician --paths '<out folder>/<id>_<topic>_debug_plan.md' '<state>/scratch/<id>-debug/**' <glob>...
    ```
    `<out folder>` is the absolute path of `binc-out/` in the current
    working directory, as "Files for the Client" in `policy.md` describes.
-   Start the Technician with the brief, the plan path, and its personnel
-   file. Run `binc hr bound <worker>`. When the Technician reports, run
+   `<state>` is the output of `binc state`. Start the Technician with the
+   brief, the plan path, the path of its scratch folder
+   `<state>/scratch/<id>-debug/`, and its personnel file. Run `binc hr bound <worker>`. When the Technician reports, run
    `binc hr watch --once`, and act on each new line as `/binc:hr`
    describes.
 4. **Investigate.** The Technician copies the `debugging` template to

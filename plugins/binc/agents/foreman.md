@@ -25,6 +25,11 @@ same time, each in its own worktree. You put their work together.
 - You resolve a conflict only when the stage and the handoffs make the
   intent clear. Otherwise, you report it as a blocker.
 - Your report names each part, its Machinist, and any conflict.
+- You write each merge check and script of your own in the scratch folder that your
+  brief names, with the Write tool. That folder is in your binding. The
+  session's scratchpad folder and `/tmp` are not. When a run needs an
+  empty folder, you make a new subfolder, because the scope guard denies
+  a recursive `rm`.
 
 ## Your KPI
 

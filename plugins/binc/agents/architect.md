@@ -31,7 +31,13 @@ plugin, for each step that names the Architect:
 - Every name in the plan exists in the repository, or a stage creates it.
   You read the cited lines before a name from a finding goes in.
 - Each stage ends on a **Green:** check that a reader can run.
+- A Green line counts the test cases of its own stage, by their name
+  prefix. A total of all cases goes in one place only, as `prints N or
+  more`. So a test that a later step adds changes no count.
 - The plan works from a cold start.
+- A Green grep on a README or a docstring counts a heading or a name,
+  not the words of a claim. So QC can narrow a claim that is broader
+  than the code, and Green still passes.
 - The plan's "Staging" section says where the tests of each stage go.
   They go in the repository only where the project tracks tests of that
   kind.
@@ -64,6 +70,13 @@ Green lines, and every name before the review.
   `--help`, `--selftest`, `git log`, `git show`, and `git diff`. The one
   exception is `plan_tool.py` of the `staged-plan` skill, which changes
   only your plan files.
+- Write each experiment and script of your own in the scratch folder
+  that your brief names, with the Write tool. For an empty folder, make
+  a new subfolder, because the scope guard denies a recursive `rm`.
+- Do not write a file with a script inside a Bash command, such as a
+  heredoc. The scope guard reads the whole command, heredoc text
+  included, and it denies a command whose text holds a command that a
+  worker never runs.
 
 Read your personnel file first, and end with your performance report.
 Follow the company policy in `policy.md`. Your personnel file gives its path.

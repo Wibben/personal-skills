@@ -76,12 +76,13 @@ Read the template and the conventions again after a compaction.
    `<plan stem>` is the `<id>_<topic>` of step 5. Bind the Architect to
    the plan files:
    ```sh
-   binc hr bind <worker> binc:architect --paths '<plan folder>/<plan stem>*_plan.md'
+   binc hr bind <worker> binc:architect --paths '<plan folder>/<plan stem>*_plan.md' '<state>/scratch/design/**'
    ```
    `<plan folder>` is the absolute path of the folder that step 5 names.
    Add one path for each other file that the brief tells the Architect
-   to write. Start the Architect with the brief, the plan path, and its
-   personnel file path. Run `binc hr bound <worker>`. When the Architect
+   to write. Start the Architect with the brief, the plan path, the path of
+   its scratch folder `<state>/scratch/design/`, and its personnel file
+   path. `<state>` is the output of `binc state`. Run `binc hr bound <worker>`. When the Architect
    reports, run `binc hr watch --once`. Act on each new `STRIKE`, `NOTICE`,
    `RESET`, and `BREACH` line as `/binc:hr` describes. On a `RESET` line,
    reset the Architect without `--tree`: the plan file is the handoff. For a task that only
@@ -178,7 +179,7 @@ counts as the Client's request for it.
 | Workflow | `args` |
 |---|---|
 | `research.js` | `repo` (absolute path), `goal` (one paragraph), `topics`: a list of `{id, stage, question, start_files, subject, digest}`, `workers`: `{"researcher": [...], "consultant": [...]}` with one worker per topic |
-| `design-review.js` | `repo`, `planFile` (absolute path), `skillDir` (the `staged-plan` skill's folder), `workers`: `{"tech-lead": [4 workers], "principal": [1 worker]}` |
+| `design-review.js` | `repo`, `planFile` (absolute path), `skillDir` (the `staged-plan` skill's folder), `workers`: `{"tech-lead": [4 workers], "principal": [1 worker]}`, and `built` when a stage is built: the stage labels and the output of `git status --short` |
 
 A topic with a `subject` runs as that subject's Consultant. For each one,
 run `binc consult brief <subject>`, and give its worker and its `digest`

@@ -33,8 +33,9 @@ must not write the test that grades it.
 - Each test checks behaviour that the stage names, not how the code does
   it.
 - For each test, you imagine two wrong builds that look right. The test
-  fails on both. When you write a wrong build to try a test, you write it
-  in the scratch folder that your brief names.
+  fails on both. You write each wrong build, check script, and temporary
+  file of your own in the scratch folder that your brief names. The
+  session's scratchpad folder and `/tmp` are not in your binding.
 - For each call or input that the stage adds and that can fail, a test
   covers each way that it fails: it throws, it returns nothing, it never
   ends, or it gets a value of the wrong type. Use stubs and short time

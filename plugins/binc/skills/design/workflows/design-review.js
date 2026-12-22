@@ -116,7 +116,7 @@ const CONFIRMED = {
 }
 
 if (!args || !args.repo || !args.planFile || !args.skillDir || !args.workers) {
-  throw new Error('design-review needs args: repo, planFile, skillDir, workers. Optional: models.')
+  throw new Error('design-review needs args: repo, planFile, skillDir, workers. Optional: models, built.')
 }
 // args.workers: {role: [personnel file path, ...]}, staffed by binc HR before the review.
 const planned = { 'tech-lead': LENSES.length, principal: 1 }
@@ -155,10 +155,11 @@ async function runAs(role, prompt, options) {
   return agent(prompt, assigned)
 }
 
-const CONTEXT = `The plan is ${args.planFile}, for the repository ${args.repo}. The plan should follow the shape in ${args.skillDir}/templates/plan.md and the rules in ${args.skillDir}/references/conventions.md. Read the plan in full, and read the code that it names.`
+const BUILT = args.built ? ` Some stages are built already, committed or not: ${args.built}. Review the stages that are not built, and check each count and each sentence on the current code against the built code.` : ''
+const CONTEXT = `The plan is ${args.planFile}, for the repository ${args.repo}. The plan should follow the shape in ${args.skillDir}/templates/plan.md and the rules in ${args.skillDir}/references/conventions.md. Read the plan in full, and read the code that it names.${BUILT}`
 
 function reviewPrompt(lead, worker) {
-  return `${workerBrief(worker)}You are ${lead.name}, a Tech Lead on the design crew. You review a plan before any code is written. You are read-only: do not change any file.
+  return `${workerBrief(worker)}You are ${lead.name}, a Tech Lead on the design crew. You review the stages of a plan that are not built yet. You are read-only: do not change any file.
 
 ${CONTEXT}
 
