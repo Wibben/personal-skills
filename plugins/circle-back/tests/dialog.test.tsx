@@ -3,9 +3,11 @@ import { expect, test } from 'claude-code/testing'
 import type { Engine, FoundElement } from 'claude-code/testing'
 import {
   COLOUR,
+  DISMISSED,
   ENGINE,
   LIST,
   NAME,
+  NOT_SENT,
   OTHER_ROOT,
   QUESTIONS,
   TYPED,
@@ -13,17 +15,16 @@ import {
   ask,
   band,
   dialog,
+  holdsId,
   open,
   pause,
   shownOf,
   start,
   stored,
+  tabKeys,
   terminalBand,
   until,
 } from './setup'
-
-/** The first text of the toast when the request to the model does not enter. */
-const NOT_SENT = 'circle-back could not send the request: '
 
 /** A tool decision with no option: the model writes the options of the dialog. */
 const PORT = {
@@ -51,26 +52,9 @@ function expectWriteOptions(text: string): void {
   }
 }
 
-/** Whether `text` holds the decision id `id` as a whole word: an id can start with another id. */
-function holdsId(text: string, id: string): boolean {
-  return new RegExp(`\\b${id}\\b`).test(text)
-}
-
-/** What the dialog answers when the user presses Esc. */
-const DISMISSED = {
-  result: 'The user dismissed the dialog.',
-  text: 'The user dismissed the dialog.',
-  isError: true,
-} as unknown as ToolCallResult
-
 /** What the dialog answers when the user picks `label` for `question`, or types it under "Other". */
 function picked(question: string, label: string): ToolCallResult {
   return { result: { questions: [], answers: { [question]: label } } } as unknown as ToolCallResult
-}
-
-/** The keys of the tab Buttons that the terminal band shows now. */
-async function tabKeys($: Engine): Promise<(string | undefined)[]> {
-  return (await band($)).buttons.map(found => found.key).filter(key => key?.startsWith('tab-'))
 }
 
 test('with NAME open, a call of AskUserQuestion by the model with the question of NAME and the first of QUESTIONS adds one ask decision only: while the call waits, the band shows ⟲ 2, and after it ⟲ 1', async ($, on) => {

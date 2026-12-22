@@ -455,6 +455,29 @@ export function terminalBand(count: number): string {
   return `⟲ ${count} to circle back on · ctrl+x c`
 }
 
+/** The keys of the tab Buttons that the terminal band shows now, sorted. */
+export async function tabKeys($: Engine): Promise<(string | undefined)[]> {
+  return (await band($)).buttons
+    .map(found => found.key)
+    .filter(key => key?.startsWith('tab-'))
+    .sort()
+}
+
+/** Whether `text` holds the decision id `id` as a whole word: an id can start with another id. */
+export function holdsId(text: string, id: string): boolean {
+  return new RegExp(`\\b${id}\\b`).test(text)
+}
+
+/** The first text of the toast when the request to the model does not enter. */
+export const NOT_SENT = 'circle-back could not send the request: '
+
+/** What the dialog answers when the user presses Esc. */
+export const DISMISSED = {
+  result: 'The user dismissed the dialog.',
+  text: 'The user dismissed the dialog.',
+  isError: true,
+} as unknown as ToolCallResult
+
 /** Stands for the engine's own drawing, which shows when the mod draws no row. */
 export function engineDraws(on: On): void {
   on('ui.render', ($, e) => {

@@ -1,52 +1,31 @@
-import type { ToolCallResult } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
 import {
   COLOUR,
+  DISMISSED,
   LIST,
   NAME,
+  NOT_SENT,
   QUESTIONS,
   TYPED,
   answered,
   band,
   close,
   dialog,
+  holdsId,
   open,
   pause,
   sessionEnds,
   start,
+  tabKeys,
   turnEnds,
   until,
 } from './setup'
-
-/** The first text of the toast when the request to the model does not enter. */
-const NOT_SENT = 'circle-back could not send the request: '
 
 /** A third decision, for the cases that open one more decision after the first part. */
 const PORT = {
   title: 'Pick a port',
   question: 'Which port does the server take?',
   options: [{ label: '8080' }, { label: '443' }],
-}
-
-/** What the dialog answers when the user presses Esc: the decision stays open. */
-const DISMISSED = {
-  result: 'The user dismissed the dialog.',
-  text: 'The user dismissed the dialog.',
-  isError: true,
-} as unknown as ToolCallResult
-
-/** The keys of the tab Buttons that the terminal band shows now, sorted. */
-async function tabKeys($: Engine): Promise<(string | undefined)[]> {
-  return (await band($)).buttons
-    .map(found => found.key)
-    .filter(key => key?.startsWith('tab-'))
-    .sort()
-}
-
-/** Whether `text` holds the decision id `id` as a whole word: an id can start with another id. */
-function holdsId(text: string, id: string): boolean {
-  return new RegExp(`\\b${id}\\b`).test(text)
 }
 
 /** One minute: each case moves the clock on before a later open, so the ids of the two parts differ. */

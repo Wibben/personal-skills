@@ -1,6 +1,6 @@
 import type { ToolCallResult } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { PANE, QUESTIONS, answered, ask, band, dialog, open, start, terminalBand } from './setup'
+import { DISMISSED, PANE, QUESTIONS, answered, ask, band, dialog, open, start, terminalBand } from './setup'
 
 /** The tool decision that each case opens first. */
 const NAME = {
@@ -15,13 +15,6 @@ const PICKED = {
     questions: QUESTIONS,
     answers: { 'Which store does the cache use?': 'Memory', 'Which log level is the default?': 'Info' },
   },
-} as unknown as ToolCallResult
-
-/** What the dialog answers when the user dismisses it. */
-const DISMISSED = {
-  result: 'The user dismissed the dialog.',
-  text: 'The user dismissed the dialog.',
-  isError: true,
 } as unknown as ToolCallResult
 
 test('while the call waits, the band shows ⟲ 3 to circle back on, the pane shows the two headers and has Buttons for the tool decision only, and no ui.open was raised. After the call, the band shows ⟲ 1 to circle back on, the call resolves to the value that the test hook answered, and no new store.set and no ui.close was raised', async ($, on) => {
