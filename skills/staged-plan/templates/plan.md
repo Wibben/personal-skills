@@ -96,6 +96,12 @@ Opening lines: before the first stage, state what is true for all of them:
 
 Stage order: groundwork and refactors first, before the features that need
 them. The stage numbers are always a valid build order.
+A prefactor keeps the behaviour and makes a later stage smaller. It comes
+first, as a stage of its own or as Step Na of the stage that needs it.
+A wide refactor has an expand stage, migrate stages, and a contract stage.
+Depends on names only the earlier stages of blocking edges. A blocking
+edge means that a stage cannot build, or cannot pass its Green check,
+without the result of an earlier stage.
 
 Dependencies and tiger teams: each stage has the line
 `- **Depends on:**` after **Result:**. It names `none`, or the earlier
@@ -115,7 +121,8 @@ the first stage. The tree is the line **Execution tree:**, an empty line,
 and a `text` fence. Do not draw it by hand.
 `scripts/plan_tool.py tree <plan>` draws it from the stage lines. A row
 with `*` is a stage, `|\` is a split, and
-`|/` is a sync. Example:
+`|/` is a sync. A group of 3 tiger teams has 3 columns, the split
+`|\ \`, and the sync `|/ /`. Example:
 
 **Execution tree:**
 

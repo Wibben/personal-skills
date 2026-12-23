@@ -28,7 +28,8 @@ Read the template and the conventions again after a compaction.
    Without a tracker, use a task list.
 2. **Scout.** Read the core sources in full: the files that the goal and
    the tickets name, and the code, configs, and scripts that they use. Do
-   not guess a name. Draft a stage outline. List each question that a stage
+   not guess a name. Look for a prefactor: a refactor that keeps the
+   behaviour and makes a later stage smaller. Draft a stage outline. List each question that a stage
    needs answered, with the files to start from.
 3. **Research.** Give each open question to one read-only subagent. It
    answers from the code and the docs, with a `path:line` source for every

@@ -410,7 +410,9 @@ class PlanTool:
         """
         path = self.params.plan
         faults: list[tuple[Path, int, str]] = []
-        rows: list[list[str]] = []
+        # The markers of a row in a group need the count of its tiger teams, which is known only at its sync stage.
+        # So such a row starts with the index of its group, and the column of its stage, or `\` or `/`.
+        rows: list[list] = []
         # Each open tiger team gives the line of its first Tiger team line. A group gives the line of its first stage,
         # and its tiger teams in column order. Each stage of the open group gives its tiger team and its paths.
         open_teams: dict[str, int] = {}
@@ -444,7 +446,7 @@ class PlanTool:
                     if not open_teams:
                         groups.append((heading.line, []))
                         group_stages = []
-                        rows.append(["|\\"])
+                        rows.append([(len(groups) - 1, "\\")])
                     open_teams[name] = team[1]
                     groups[-1][1].append(name)
                 paths = re.findall(r"`([^`]+)`", touches[0]) if touches else []
@@ -455,7 +457,7 @@ class PlanTool:
                                                          f"and both touch {both}"))
                 group_stages.append((label, name, paths))
                 team_of[label] = name
-                rows.append(["| *" if groups[-1][1].index(name) else "* |", label, name, self.titles[label]])
+                rows.append([(len(groups) - 1, groups[-1][1].index(name)), label, name, self.titles[label]])
             elif sync:
                 names = [name for name in TEAM_NAMES.split(sync[0]) if name]
                 faults += [(path, sync[1], f"Stage {label} syncs the tiger team {name}, which is not open")
@@ -463,7 +465,7 @@ class PlanTool:
                 faults += [(path, sync[1], f"Stage {label} does not sync the open tiger team {name}")
                            for name in open_teams if name not in names]
                 if open_teams:
-                    rows.append(["|/"])
+                    rows.append([(len(groups) - 1, "/")])
                 for name in names:
                     open_teams.pop(name, None)
                 rows.append(["*", label, "sync", self.titles[label]])
@@ -475,8 +477,14 @@ class PlanTool:
             earlier.add(label)
         faults += [(path, line, f"the tiger team {name} has no sync stage") for name, line in open_teams.items()]
         faults += [(path, line, f"the group of the tiger team {teams[0]} has {len(teams)} tiger teams. "
-                                "A group has 2 tiger teams")
-                   for line, teams in groups if len(teams) != 2]
+                                "A group has 2 or 3 tiger teams")
+                   for line, teams in groups if not 2 <= len(teams) <= 3]
+        for row in rows:
+            if isinstance(row[0], tuple):
+                group, column = row[0]
+                count = len(groups[group][1])
+                row[0] = (" ".join("*" if index == column else "|" for index in range(count))
+                          if isinstance(column, int) else "|" + column + f" {column}" * (count - 2))
         widths = [max((len(row[column]) for row in rows if len(row) == 4), default=0) for column in range(3)]
         drawn = []
         for row in rows:

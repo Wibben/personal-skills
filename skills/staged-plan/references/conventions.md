@@ -38,6 +38,26 @@ copy them into it.
   form, or a temporary namespace is named in the stage that adds it, with
   the stage that removes it. That stage also adds the code that replaces
   it, so no commit only removes interim code.
+- **Put a prefactor first.** A prefactor is a refactor that keeps the
+  behaviour and makes a later stage smaller. Look for one during the
+  scout. Make it a stage of its own, or Step Na of the stage that needs
+  it. Its **Green:** check is the tests that pass today. A prefactor adds
+  no test.
+- **Stage a wide refactor as expand, migrate, and contract.** A wide
+  refactor is one mechanical change with call sites in many files, such
+  as a new name for a shared symbol. One stage cannot change each call
+  site and stay green. So the refactor has three kinds of stage:
+  - The expand stage adds the new form next to the old form.
+  - Each migrate stage moves one batch of call sites to the new form, such
+    as one package or one folder. It depends on the expand stage only. So
+    migrate stages that touch no common file can be in tiger teams.
+  - The contract stage removes the old form. It depends on each migrate
+    stage. Its **Green:** line counts the uses of the old form that
+    remain.
+
+  The old form is not interim code, because it worked before the plan. So
+  the rule "Name each piece of interim code" does not apply, and the
+  contract stage can be a commit that only removes code.
 - **Decide the details.** Pick the interface, the value, and the name instead
   of listing options. Write the exact output that the verification section
   looks for, so the plan and the check match.
@@ -66,17 +86,22 @@ copy them into it.
   steps, the checks, and the Additional context stay in the plan. The
   first paragraph of a side file names each kind of note in it that does
   not ship, such as a source ID.
-- **Give each stage its dependencies.** The `**Depends on:**` line of a
-  stage names `none`, or each earlier stage whose result the stage needs.
-  The stage numbers stay a valid build order. So a reader with no
-  support for tiger teams builds the stages in number order, and a sync
-  stage is then only its **Green:** check.
-- **Put independent stages in tiger teams.** Stages in two tiger teams can
-  run at the same time. Follow these rules:
+- **Give each stage its dependencies.** Stage B has a blocking edge from
+  stage A when B cannot build, or cannot pass its **Green:** check,
+  without the result of A. The `**Depends on:**` line of a stage names
+  `none`, or stage A of each blocking edge to the stage. A lower stage
+  number alone is no blocking edge. For each stage on the line, a
+  **Preconditions.** bullet names the result that this stage needs. Fewer
+  blocking edges let more stages run in tiger teams. The stage numbers
+  stay a valid build order. So a reader with no support for tiger teams
+  builds the stages in number order, and a sync stage is then only its
+  **Green:** check.
+- **Put independent stages in tiger teams.** Stages in two or three tiger
+  teams can run at the same time. Follow these rules:
   - A tiger team is open from its first stage to the next sync stage that
     names it. While a tiger team is open, each stage is in a tiger team.
   - A group is the set of tiger teams that are open at the same time. A
-    group has exactly 2 tiger teams. A sync stage names each open tiger
+    group has 2 or 3 tiger teams. A sync stage names each open tiger
     team.
   - A stage does not depend on a stage of another open tiger team. It does
     not list an earlier stage of its own tiger team, because a tiger team

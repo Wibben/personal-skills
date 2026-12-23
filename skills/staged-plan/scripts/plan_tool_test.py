@@ -845,6 +845,38 @@ TWO_GROUPS_TREE = [
     "|/",
     "*    10  sync  Sync: the tiger teams `docs` and `feed` merge",
 ]
+# A group of 3 tiger teams draws 3 columns. The group of 2 after it keeps 2 columns, in a first column of width 5.
+THREE = [
+    {"n": 1, "title": "T1: the server returns a role", "depends": "none", "team": "api", "touches": "`server/**`"},
+    {"n": 2, "title": "T2: the page hides the prices", "depends": "none", "team": "web", "touches": "`web/**`"},
+    {"n": 3, "title": "T3: the help page shows the roles", "depends": "none", "team": "docs",
+     "touches": "`help/**`"},
+    {"n": 4, "title": "Sync: the tiger teams `api`, `web`, and `docs` merge", "depends": "Stages 1, 2, and 3",
+     "sync": "api, web, docs"},
+]
+THREE_TREE = [
+    "|\\ \\",
+    "* | |  1  api   T1: the server returns a role",
+    "| * |  2  web   T2: the page hides the prices",
+    "| | *  3  docs  T3: the help page shows the roles",
+    "|/ /",
+    "*      4  sync  Sync: the tiger teams `api`, `web`, and `docs` merge",
+]
+THEN_TWO = [
+    {"n": 5, "title": "T1: the server checks the role", "depends": "Stage 4", "team": "api",
+     "touches": "`server/check.py`"},
+    {"n": 6, "title": "T2: the feed hides the prices", "depends": "Stage 4", "team": "web",
+     "touches": "`web/feed.js`"},
+    {"n": 7, "title": "Sync: the tiger teams `api` and `web` merge", "depends": "Stages 5 and 6", "sync": "api, web"},
+]
+THEN_TWO_TREE = [
+    "|\\",
+    "* |    5  api   T1: the server checks the role",
+    "| *    6  web   T2: the feed hides the prices",
+    "|/",
+    "*      7  sync  Sync: the tiger teams `api` and `web` merge",
+]
+GROUP_NAMES = ["api", "web", "docs", "feed", "mail"]
 TREE_FAULT = "the execution tree is not the tree of the stages. Run plan_tool.py tree"
 MAIN_LINE_PLAN = """
     # T1: demo
@@ -1150,9 +1182,34 @@ def team_no_sync_case(folder: Path) -> None:
 
 
 def group_three_case(folder: Path) -> None:
-    text = _teams_plan(_with(_with(TRIP, 3, team="docs", touches="`help/**`"), 4, sync="api, web, docs"), TRIP_TREE)
-    _faults(folder, text,
-            [(r"the group of the tiger team (api|web|docs) has 3 tiger teams\. A group has 2 tiger teams", None, 3)])
+    _tree_dry_run(folder, _teams_plan(THREE, THREE_TREE), THREE_TREE, "a plan with a group of 3 tiger teams")
+    _check_clean(folder, "a good plan with a group of 3 tiger teams and its tree finds a problem")
+    rows = THREE_TREE + THEN_TWO_TREE
+    _tree_dry_run(folder / "then", _teams_plan(THREE + THEN_TWO, rows), rows,
+                  "a plan with a group of 3 tiger teams and then a group of 2")
+    _check_clean(folder / "then", "a good plan with a group of 3 and then a group of 2 finds a problem")
+
+
+def group_four_case(folder: Path) -> None:
+    for count in (4, 5):
+        names = GROUP_NAMES[:count]
+        stages = [{"n": n, "title": f"T1: the {name} part works", "depends": "none", "team": name,
+                   "touches": f"`{name}/**`"} for n, name in enumerate(names, start=1)]
+        stages.append({"n": count + 1, "title": "Sync: the tiger teams merge",
+                       "depends": "Stages " + ", ".join(str(n) for n in range(1, count)) + f", and {count}",
+                       "sync": ", ".join(names)})
+        text = _teams_plan(stages, THREE_TREE)
+        fault = (rf"the group of the tiger team ({'|'.join(names)}) has {count} tiger teams\. "
+                 r"A group has 2 or 3 tiger teams")
+        _faults(folder / str(count), text, [(fault, None, count)])
+        path = _put(folder / str(count), text)
+        code, out, err = _run_all(folder / str(count), "tree", PLAN)
+        assert code == 1, f"tree exits {code} on a group of {count} tiger teams, wants 1: {err.strip()!r}"
+        printed = [line.strip() for line in out + err.splitlines()]
+        assert any(re.fullmatch(r"plan_tool: the stage lines have \d+ problems\. Run plan_tool\.py check\. "
+                                r"No file changed", line) for line in printed), \
+            f"tree prints no 'plan_tool: the stage lines have <N> problems' line on a group of {count}: {out} {err!r}"
+        assert path.read_text(encoding="utf-8") == text, f"tree writes a tree in a plan with a group of {count}"
 
 
 def group_one_case(folder: Path) -> None:
@@ -1160,7 +1217,7 @@ def group_one_case(folder: Path) -> None:
               {"n": 3, "title": "Sync: the tiger team `api` merges", "depends": "Stages 1 and 2", "sync": "api"}]
     text = _teams_plan(stages, ["|\\", "* |  1  api   T1: the server returns a role"])
     _faults(folder, text,
-            [(r"the group of the tiger team api has 1 tiger teams?\. A group has 2 tiger teams", None, 1)])
+            [(r"the group of the tiger team api has 1 tiger teams?\. A group has 2 or 3 tiger teams", None, 1)])
 
 
 def tree_missing_case(folder: Path) -> None:
@@ -1695,7 +1752,7 @@ CASES = [
     team_good_case, tree_two_groups_case, tree_write_case, tree_refuses_case, tree_long_row_case,
     tree_long_fence_case, renumber_tree_case, depends_missing_case, depends_later_case, depends_same_time_case, touches_missing_case,
     touches_overlap_case, main_line_open_case, sync_missing_team_case, sync_closed_team_case,
-    team_no_sync_case, group_three_case, group_one_case, tree_missing_case, tree_wrong_team_case,
+    team_no_sync_case, group_three_case, group_four_case, group_one_case, tree_missing_case, tree_wrong_team_case,
     tree_missing_row_case, green_case, green_steps_case, green_wrap_case, green_refusal_case,
     green_heading_case, green_gap_case, green_redirect_case, green_exit_case,
 ]
