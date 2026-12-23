@@ -1,6 +1,6 @@
 ---
 name: config-cleanup
-description: "Audit and clean up the user's Claude Code directory (~/.claude and ~/.claude.json): stale lock files, old shell snapshots, the skills trash, config entries for deleted folders, one-off permission rules, a default model that contradicts CLAUDE.md, outdated model names and prices in CLAUDE.md, and memory hygiene. Reports first, edits config only with approval, and never deletes files itself. Use when the user asks to clean up, tidy, audit, or review their ~/.claude, Claude Code settings, or memories."
+description: "Audit and clean up the user's Claude Code directory (~/.claude and ~/.claude.json). Finds stale lock files, old shell snapshots, the skills trash, large old cache entries, and config entries for deleted folders. Finds hook scripts that no setting names, and permission rules that are one-off, duplicate, or covered by another rule. Checks the default model against CLAUDE.md, model names and prices in CLAUDE.md, and memory hygiene. Reports first, edits config only with approval, and never deletes files itself. Use when the user asks to clean up, tidy, audit, or review their ~/.claude, Claude Code settings, or memories."
 ---
 
 # Claude Code cleanup
@@ -23,6 +23,8 @@ make. Keep the run cheap: read only the files that the inventory points at.
   `skills/synced/`. Claude Code prunes or manages these itself.
 - **Do not delete a memory** unless the user agrees. A memory that looks
   stale can hold the only record of a decision.
+- **Never edit and never delete `cleanup-log.md`.** It is the record of
+  each earlier cleanup, and `inventory.py --record` only appends to it.
 
 ## Process
 
@@ -32,9 +34,19 @@ make. Keep the run cheap: read only the files that the inventory points at.
    python3 -I <skill-dir>/scripts/inventory.py
    ```
 
-   It reports files to delete and config entries for missing folders. It
-   also reports one-off permission rules, the default model, memory links
+   It reports files to delete, large cache entries older than 30 days, and
+   config entries for missing folders. It reports permission rules that
+   are one-off, duplicate, or covered by another rule, and hook scripts
+   that no setting names. It also reports the default model, memory links
    and indexes, and the `CLAUDE.md` lines that name a model or a price.
+   A covered rule and a cache entry are candidates: the user decides.
+
+   Also save the report as JSON to a file in the session's scratch
+   folder. Step 4 needs it:
+
+   ```bash
+   python3 -I <skill-dir>/scripts/inventory.py --json > <scratch-dir>/inventory.json
+   ```
 
 2. **Add judgment** on these points only:
    - **Settings against `CLAUDE.md`.** Read `~/.claude/CLAUDE.md` and
@@ -74,14 +86,23 @@ make. Keep the run cheap: read only the files that the inventory points at.
 
 3. **Report** in three groups:
    - **Delete** — the `!` command from the inventory, with one line per kind
-     of file.
+     of file. Give the cache command of the inventory as a separate line,
+     which the user can leave out.
    - **Change** — each proposed edit: the file, the old value, the new value,
      and the reason.
    - **Leave** — what you checked and are not changing, and why.
 
 4. **Apply the approved changes.** Run `--prune-projects` if the user
-   approved it. Make the other edits with the Edit tool. Then run the
-   inventory again and check that the approved items are gone.
+   approved it. Make the other edits with the Edit tool. After the user
+   runs the `!` command, log what is gone:
+
+   ```bash
+   python3 -I <skill-dir>/scripts/inventory.py --record <scratch-dir>/inventory.json
+   ```
+
+   It appends one line to `~/.claude/cleanup-log.md` for each item of the
+   saved report that is gone, with an undo note. Then run the inventory
+   again and check that the approved items are gone.
 
 5. **Say what needs a new session.** A changed default model or a changed
    `CLAUDE.md` takes effect in the next session.

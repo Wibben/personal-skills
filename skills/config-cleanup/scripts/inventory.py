@@ -6,7 +6,10 @@ Reports, and never deletes:
   files     stale IDE locks, old shell snapshots, the skills trash folder,
             and failed-telemetry files older than 7 days
   config    ~/.claude.json project entries whose folder no longer exists
-  perms     one-off permission rules (exact commands with literal paths)
+  perms     one-off allow rules (exact commands with literal paths), and in
+            each list a duplicate rule or a rule that another rule covers
+  hooks     files under hooks/ that no settings file names
+  caches    entries of cache/ and debug/ of 1 MB or more, unchanged for 30 days
   model     the default model, flagged when it selects a 1M context
   memory    broken [[links]], index lines that point to missing files, and
             memory files missing from MEMORY.md
@@ -14,10 +17,13 @@ Reports, and never deletes:
             a CLAUDE.md longer than 200 lines
   rules     rule files with no paths: front matter (they load every session)
 
-The only change it can make is --prune-projects, which removes the config
-entries for missing folders from ~/.claude.json. Everything else is a report.
+The only changes it can make are --prune-projects, which removes the config
+entries for missing folders from ~/.claude.json, and --record FILE, which appends one
+line to cleanup-log.md for each item of the JSON report FILE that is gone.
 
 Usage: inventory.py [--json] [--prune-projects] [--claude-dir DIR] [--config FILE]
+       inventory.py --record FILE [--claude-dir DIR] [--config FILE]
+       inventory.py --selftest
 """
 
 import argparse
@@ -30,6 +36,10 @@ import time
 from pathlib import Path
 
 TELEMETRY_MAX_AGE_S = 7 * 24 * 3600
+CACHE_DIRS = ("cache", "debug")
+CACHE_MAX_AGE_S = 30 * 24 * 3600
+CACHE_MIN_BYTES = 1_000_000
+SETTINGS_FILES = ("settings.json", "settings.local.json")
 CLAUDE_MD_MAX_LINES = 200
 MODEL_MENTION = re.compile(r"\b(?:Opus|Sonnet|Haiku|Fable|Mythos)\s+\d+(?:\.\d+)?\b|\bclaude-[a-z]+-[\d-]+\b")
 PRICE_MENTION = re.compile(r"\$\d+(?:\.\d+)?\s*/\s*M\b|\$\d+(?:\.\d+)?/MTok|per million", re.IGNORECASE)
@@ -45,15 +55,28 @@ class Inventory:
                             help="remove ~/.claude.json entries for folders that no longer exist")
         parser.add_argument("--claude-dir", type=Path, default=Path.home() / ".claude")
         parser.add_argument("--config", type=Path, default=Path.home() / ".claude.json")
+        parser.add_argument("--selftest", action="store_true", help="run the cases of inventory_test.py and exit")
+        parser.add_argument("--record", type=Path, metavar="FILE",
+                            help="append a line to cleanup-log.md for each item of the JSON report FILE that is gone")
         self.args = parser.parse_args()
         self.root = self.args.claude_dir
-        self.report = {"delete": [], "config": [], "perms": [], "model": [], "memory": [],
-                       "claudemd": [], "claudemd_lines": 0, "rules": [], "sizes": {}}
+        self.report = {"delete": [], "config": [], "perms": [], "hooks": [], "caches": [], "model": [],
+                       "memory": [], "claudemd": [], "claudemd_lines": 0, "rules": [], "sizes": {}}
 
     def run(self):
+        if self.args.selftest:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import inventory_test
+            inventory_test.selftest()
+            return
+        if self.args.record:
+            self.record(self.args.record)
+            return
         self.check_files()
         self.check_config()
         self.check_settings()
+        self.check_hooks()
+        self.check_caches()
         self.check_memory()
         self.check_claude_md()
         self.check_rules()
@@ -106,25 +129,35 @@ class Inventory:
             self.report["config_pruned"] = True
 
     def check_settings(self):
-        """Flag one-off permission rules and a default model with a 1M context."""
-        for name in ("settings.json", "settings.local.json"):
+        """Flag one-off, duplicate, and covered permission rules, and a default model with a 1M context."""
+        for name in SETTINGS_FILES:
             path = self.root / name
             if not path.is_file():
                 continue
             settings = json.loads(path.read_text())
-            rules = settings.get("permissions", {}).get("allow", [])
-            seen = set()
-            for rule in rules:
-                if rule in seen:
-                    self.report["perms"].append({"file": name, "rule": rule, "why": "duplicate"})
-                seen.add(rule)
-                why = self.one_off_reason(rule)
-                if why:
-                    self.report["perms"].append({"file": name, "rule": rule, "why": why})
+            for kind in ("allow", "ask", "deny"):
+                for rule, why in self.rule_findings(kind, settings.get("permissions", {}).get(kind, [])):
+                    self.report["perms"].append({"file": name, "list": kind, "rule": rule, "why": why})
             model = settings.get("model")
             if model:
                 self.report["model"].append({"file": name, "model": model,
                                              "one_m_context": "[1m]" in model})
+
+    def rule_findings(self, kind, rules):
+        """Give (rule, why) for each duplicate or covered rule of one list, and each one-off rule of an allow list."""
+        seen = set()
+        for rule in rules:
+            if rule in seen:
+                yield rule, "duplicate"
+            else:
+                cover = next((other for other in rules if self.covers(other, rule)), None)
+                if cover:
+                    yield rule, f"covered by {cover}"
+            seen.add(rule)
+            if kind == "allow":
+                why = self.one_off_reason(rule)
+                if why:
+                    yield rule, why
 
     def one_off_reason(self, rule):
         """Return why a Bash rule looks like a one-off, or None."""
@@ -141,6 +174,54 @@ class Inventory:
         if len(words) >= 3 or any(c in command for c in "|\"'"):
             return "exact command with literal arguments"
         return None
+
+    def covers(self, pattern, rule):
+        """Tell whether the text of the rule `pattern` covers the other rule `rule`.
+
+        This compares text and is not the permission engine, so a covered rule is a candidate.
+        """
+        found = re.fullmatch(r"([^(]+)\((.*)\)", rule, re.DOTALL)
+        if pattern == rule:
+            return False
+        if not found:
+            return "(" not in pattern and "*" in pattern and "*" not in rule and self.wildcard_match(pattern, rule)
+        tool, content = found.groups()
+        if pattern in (tool, f"{tool}(*)"):
+            return True
+        bash = re.fullmatch(r"Bash\((.*)\)", pattern, re.DOTALL)
+        if tool != "Bash" or not bash or "*" in content:
+            return False
+        wildcard = bash.group(1)
+        if wildcard.endswith(":*"):
+            wildcard = wildcard[:-2] + " *"
+        return self.wildcard_match(wildcard, content)
+
+    def wildcard_match(self, wildcard, text):
+        """Tell whether `wildcard` matches all of `text`, where each `*` matches any text."""
+        return re.fullmatch(".*".join(map(re.escape, wildcard.split("*"))), text, re.DOTALL) is not None
+
+    def check_hooks(self):
+        """List the files under hooks/ whose name is in no settings file of the Claude folder."""
+        texts = [(self.root / name).read_text() for name in SETTINGS_FILES if (self.root / name).is_file()]
+        for script in sorted((self.root / "hooks").rglob("*")):
+            if script.is_file() and not any(script.name in text for text in texts):
+                self.report["hooks"].append(str(script))
+
+    def check_caches(self):
+        """List the large entries of the cache folders whose newest file is older than 30 days."""
+        now = time.time()
+        for name in CACHE_DIRS:
+            for entry in sorted((self.root / name).glob("*")):
+                files = [entry] if entry.is_file() else [f for f in entry.rglob("*") if f.is_file() and not f.is_symlink()]
+                stats = []
+                for f in files:
+                    try:
+                        stats.append(f.stat())
+                    except FileNotFoundError:
+                        continue  # A live session can delete a file of debug/ after rglob lists it.
+                if (sum(s.st_size for s in stats) >= CACHE_MIN_BYTES
+                        and now - max(s.st_mtime for s in stats) > CACHE_MAX_AGE_S):
+                    self.report["caches"].append(str(entry))
 
     def check_memory(self):
         """Check each project's memory folder for broken links and index drift."""
@@ -197,16 +278,51 @@ class Inventory:
                 total = sum(f.stat().st_size for f in child.rglob("*") if f.is_file() and not f.is_symlink())
                 self.report["sizes"][child.name] = total
 
+    def record(self, path):
+        """Append one line to cleanup-log.md for each item of the report at `path` that is gone.
+
+        It reads all input before it opens the log, so a bad report writes nothing.
+        """
+        try:
+            lines = self.gone_lines(json.loads(path.read_text()))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            sys.exit(f"inventory: --record wrote nothing: {type(error).__name__}: {error}")
+        log = self.root / "cleanup-log.md"
+        with open(log, "a", encoding="utf-8") as out:
+            out.writelines(line + "\n" for line in lines)
+        print(f"{log}: {len(lines)} lines appended")
+
+    def gone_lines(self, report):
+        """Give a dated log line with an undo note for each item of `report` that is no longer there."""
+        today = time.strftime("%Y-%m-%d")
+        lines = []
+        for path in [item["path"] for item in report["delete"]] + report["caches"]:
+            if not os.path.lexists(path):
+                lines.append(f"- {today} deleted `{path}`. Undo: none, the file is gone.")
+        projects = json.loads(self.args.config.read_text()).get("projects", {}) if self.args.config.is_file() else {}
+        for path in report["config"]:
+            if path not in projects:
+                lines.append(f"- {today} removed the config entry `{path}`. Undo: none, Claude Code makes"
+                             " a new entry when the folder opens again.")
+        for name, kind, rule in dict.fromkeys((item["file"], item["list"], item["rule"]) for item in report["perms"]):
+            settings = self.root / name
+            held = json.loads(settings.read_text()).get("permissions", {}).get(kind, []) if settings.is_file() else []
+            if rule not in held:
+                lines.append(f"- {today} removed `{rule}` from `permissions.{kind}` of `{settings}`."
+                             f" Undo: add `{rule}` to `permissions.{kind}` of `{settings}` again.")
+        return lines
+
     def print_report(self):
         report = self.report
         print(f"# Claude Code cleanup inventory: {self.root}\n")
         print("## Files to delete (run the command below; this script deletes nothing)")
         for item in report["delete"]:
             print(f"- {item['path']} ({item['why']})")
-        if report["delete"]:
-            print("\n```\n! rm -rf " + " ".join(shlex.quote(i["path"]) for i in report["delete"]) + "\n```")
-        else:
-            print("- none")
+        self.print_command([item["path"] for item in report["delete"]])
+        print("\n## Large cache entries older than 30 days (candidates: leave out this command to keep them)")
+        for path in report["caches"]:
+            print(f"- {path}")
+        self.print_command(report["caches"])
         print(f"\n## Config entries for missing folders ({self.args.config})")
         for path in report["config"] or ["none"]:
             print(f"- {path}")
@@ -214,11 +330,14 @@ class Inventory:
             print("- pruned")
         elif report["config"]:
             print("- prune with: inventory.py --prune-projects")
-        print("\n## One-off permission rules")
+        print("\n## Permission rules: one-off, duplicate, or covered (a covered rule is a candidate)")
         for item in report["perms"]:
-            print(f"- {item['file']}: {item['rule']} ({item['why']})")
+            print(f"- {item['file']} {item['list']}: {item['rule']} ({item['why']})")
         if not report["perms"]:
             print("- none")
+        print("\n## Hook scripts that no setting names (another script can import one)")
+        for path in report["hooks"] or ["none"]:
+            print(f"- {path}")
         print("\n## Default model")
         for item in report["model"] or [{"file": "", "model": "not set", "one_m_context": False}]:
             flag = "  <- 1M context: compare with CLAUDE.md cost rules" if item["one_m_context"] else ""
@@ -240,6 +359,13 @@ class Inventory:
         for name, size in sorted(report["sizes"].items(), key=lambda kv: -kv[1]):
             if size >= 50_000:
                     print(f"- {name}: {size / 1e6:.1f} MB")
+
+    def print_command(self, paths):
+        """Print one `!` command that removes `paths`, or "none" when the list is empty."""
+        if paths:
+            print("\n```\n! rm -rf " + " ".join(shlex.quote(path) for path in paths) + "\n```")
+        else:
+            print("- none")
 
 
 if __name__ == "__main__":
