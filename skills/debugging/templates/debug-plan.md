@@ -31,19 +31,26 @@ Example:
 ## Reproduction
 
 <!--
-Job: let anyone make the failure happen again.
+Job: give a feedback loop that fails on this bug, so anyone can make the
+failure happen again.
 
-- Command: the exact command or steps.
+- Command: the one command that checks the exact symptom.
 - Failure rate: how many failures in how many runs, such as 7 of 20.
+- Time of one run: such as 2 s.
 - Environment: the machine, the versions, the configuration, and the data.
+- Smallest case: the reproduction after you cut each part that the
+  failure does not need. It becomes the regression test.
 
-Reproduce before you change anything. A fix for a bug that you cannot
-reproduce has no check.
+Build the loop before you change anything, and before the first
+hypothesis. The skill's `references/feedback-loop.md` tells how.
 
 Example:
 - Command: `npm test -- totals.spec.ts -t "hotel nights"`
 - Failure rate: 20 of 20 with TZ=America/Toronto, 0 of 20 with TZ=UTC.
+- Time of one run: 1.5 s.
 - Environment: Node 22, the seed data in `test/fixtures/trip-dst.json`.
+- Smallest case: one stay from 2026-10-31 to 2026-11-02, with no other
+  trip data.
 -->
 
 ## Evidence log
@@ -67,9 +74,14 @@ Example:
 <!--
 Job: list each possible cause, and how an experiment can rule it in or out.
 
+Write 3 to 5 hypotheses before the first experiment, in rank order, with
+the most likely first. Show the list to the user, and continue without
+an answer.
+
 Each hypothesis has:
 - the cause
-- the prediction: what you see if it is true
+- the prediction: what you see if it is true. An experiment must be
+  able to prove it false
 - the test: the experiment that checks the prediction
 - the status: open, supported, or ruled out, with the evidence lines
 
@@ -84,14 +96,17 @@ Example:
 <!--
 Job: record each experiment, one variable at a time.
 
+First, write the tag of this investigation, such as `[DEBUG-a4f2]`.
 Each experiment names the hypothesis it tests, the one variable it
 changes, the command, and the result. Instrument before you change code:
-add logs or probes first, and delete them before the fix handoff. When a
-known-good version exists, bisect. When a result disproves a hypothesis,
-revert what it changed. After two failed fixes, test the premise that both
-shared.
+add logs or probes first, and put the tag in each debug log. Before the
+fix handoff, delete the probes, and check that a search for the tag
+finds nothing. When a known-good version exists, bisect. When a result
+disproves a hypothesis, revert what it changed. After two failed fixes,
+test the premise that both shared.
 
 Example:
+- Debug log tag: `[DEBUG-a4f2]`
 - E1 (H1): run the reproduction with TZ=UTC. Result: 0 of 20 fail.
   Evidence line 4.
 -->
