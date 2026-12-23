@@ -171,6 +171,24 @@
             "templates/plan.md"
           ],
           "local_changes": "Paraphrased: an extension point names its future uses, each with a source."
+        },
+        {
+          "name": "mattpocock-skills",
+          "kind": "git",
+          "mode": "derived",
+          "repo": "https://github.com/mattpocock/skills",
+          "ref": "main",
+          "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+          "synced": "2026-12-22",
+          "license": "MIT",
+          "paths": [
+            "skills/engineering/to-tickets/SKILL.md"
+          ],
+          "local_files": [
+            "references/conventions.md",
+            "templates/plan.md"
+          ],
+          "local_changes": "Ideas, in other words: expand-contract for a wide refactor, the prefactor first, and a dependency only for a blocking edge. No text copied."
         }
       ]
     },
@@ -199,6 +217,25 @@
             "templates/debug-plan.md"
           ],
           "local_changes": "Paraphrased rules: revert what a disproved hypothesis changed, a guard handles only a valid state, and test the premise after two failed fixes."
+        },
+        {
+          "name": "mattpocock-skills",
+          "kind": "git",
+          "mode": "derived",
+          "repo": "https://github.com/mattpocock/skills",
+          "ref": "main",
+          "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+          "synced": "2026-12-22",
+          "license": "MIT",
+          "paths": [
+            "skills/engineering/diagnosing-bugs/SKILL.md"
+          ],
+          "local_files": [
+            "SKILL.md",
+            "references/feedback-loop.md",
+            "templates/debug-plan.md"
+          ],
+          "local_changes": "Ideas, in other words: a feedback loop that fails before the first hypothesis, a smaller reproduction, 3 to 5 ranked hypotheses before the first experiment, and a tag on each debug log. No text copied."
         }
       ]
     },
@@ -259,6 +296,24 @@
             "skills/hr/scripts/hr.py"
           ],
           "local_changes": "Paraphrased ideas: the wrong-build question and the defect sweep in QA, an audit of the whole plan after its last stage, and partial work that a firing keeps for the replacement."
+        },
+        {
+          "name": "gstack",
+          "kind": "git",
+          "mode": "derived",
+          "repo": "https://github.com/garrytan/gstack",
+          "ref": "main",
+          "commit": "7a96b7f1c4ceb4474318f07cd7f5f41dbb9e4f33",
+          "synced": "2026-12-22",
+          "license": "MIT",
+          "paths": [
+            "docs/test-value-bar.md"
+          ],
+          "local_files": [
+            "skills/qc/workflow.js",
+            "skills/qc/SKILL.md"
+          ],
+          "local_changes": "Ideas, in other words: the value card of each new test, with what the test protects and one wrong build that makes it fail, in the questions of the validation crew. No text copied."
         }
       ]
     },
@@ -287,6 +342,24 @@
             "scripts/inventory.py"
           ],
           "local_changes": "Checks for rules a setting could enforce, CLAUDE.md over 200 lines, rule files without paths:, and the /skill-doctor suggestion."
+        },
+        {
+          "name": "ecc",
+          "kind": "git",
+          "mode": "derived",
+          "repo": "https://github.com/affaan-m/ecc",
+          "ref": "main",
+          "commit": "40de59afeb0e345d880c9847ee7e4abaf77a918e",
+          "synced": "2026-12-22",
+          "license": "MIT",
+          "paths": [
+            "skills/config-gc/SKILL.md"
+          ],
+          "local_files": [
+            "scripts/inventory.py",
+            "SKILL.md"
+          ],
+          "local_changes": "Ideas, in other words: reports of hook scripts that no setting names, permission rules that are duplicates or that a wildcard covers, and large old cache entries, and a cleanup log with an undo note. Left out: the question for each item, and the move to a trash folder. No text copied."
         }
       ]
     },
@@ -338,6 +411,42 @@
             "SKILL.md"
           ],
           "local_changes": "Skill-authoring checklist in mode 2 (description as trigger, gotchas, metadata front matter, keep local state)."
+        },
+        {
+          "name": "mattpocock-skills",
+          "kind": "git",
+          "mode": "derived",
+          "repo": "https://github.com/mattpocock/skills",
+          "ref": "main",
+          "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+          "synced": "2026-12-22",
+          "license": "MIT",
+          "paths": [
+            "skills/productivity/writing-for-agents/SKILL.md",
+            "skills/productivity/writing-for-agents/SKILL-MECHANICS.md"
+          ],
+          "local_files": [
+            "references/writing-skills.md"
+          ],
+          "local_changes": "Ideas, in other words: progressive disclosure, the wording of a pointer, the words that decide first, pruning of each sentence that changes no run, and rules that state what to do. No text copied."
+        },
+        {
+          "name": "gstack",
+          "kind": "git",
+          "mode": "derived",
+          "repo": "https://github.com/garrytan/gstack",
+          "ref": "main",
+          "commit": "7a96b7f1c4ceb4474318f07cd7f5f41dbb9e4f33",
+          "synced": "2026-12-22",
+          "license": "MIT",
+          "paths": [
+            "write-skill/SKILL.md",
+            "ETHOS.md"
+          ],
+          "local_files": [
+            "references/writing-skills.md"
+          ],
+          "local_changes": "Ideas, in other words: the ladder of 'Before you add a line', the size of each level, and the rule that a new part earns its place (ETHOS.md principle 9). No text copied."
         }
       ]
     },

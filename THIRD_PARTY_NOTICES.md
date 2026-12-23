@@ -62,6 +62,43 @@ each one was taken from.
   wrong-build question in QA, the audit after a plan's last stage, and the
   partial work that a firing keeps.
 
+## mattpocock-skills
+
+- Source: https://github.com/mattpocock/skills
+- Copyright (c) 2026 Matt Pocock
+- Licence: MIT.
+- Used in: ideas, in other words. No text is copied.
+  - `skills/debugging`: a feedback loop that fails, a smaller
+    reproduction, ranked hypotheses, and tagged debug logs, from
+    `diagnosing-bugs`
+  - `skills/staged-plan`: expand-contract, "prefactor first", and
+    blocking edges, from `to-tickets`
+  - `.claude/skills/update-skills`: the guide for writing skills, from
+    `writing-for-agents`
+
+## gstack
+
+- Source: https://github.com/garrytan/gstack
+- Copyright (c) 2026 Garry Tan
+- Licence: MIT.
+- Used in: ideas, in other words. No text is copied.
+  - `.claude/skills/update-skills`: the guide for writing skills, from
+    `write-skill`
+  - `plugins/binc`: the test value card of QC, from
+    `docs/test-value-bar.md`. That file names the `openclaw/openclaw`
+    repository as the source of the card.
+  - `.claude/rules/earn-its-place.md` and `TRIALS.md`: a new part earns
+    its place, from principle 9 of `ETHOS.md`
+
+## ecc
+
+- Source: https://github.com/affaan-m/ecc
+- Copyright (c) 2026 Affaan Mustafa
+- Licence: MIT.
+- Used in: ideas, in other words. No text is copied.
+  - `skills/config-cleanup`: the reports of hook scripts, permission
+    rules, and cache entries, and the cleanup log, from `config-gc`
+
 ## dictionary-of-colour-combinations
 
 - Source: https://github.com/mattdesl/dictionary-of-colour-combinations

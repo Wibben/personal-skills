@@ -44,7 +44,10 @@ it.
 1. Read [`references/writing-skills.md`](references/writing-skills.md)
    first. It says where each fact goes, how to word a pointer, and what to
    cut.
-2. Follow "Adding a skill" in the `README.md` of the repository.
+2. Add a row for the skill to the skills table of the `README.md` of the
+   repository, and to the table of `plugins/setup-session/rules/skills.md`.
+3. Add the skill to `manifest.json`, with a source for each part that
+   it takes from elsewhere, as Mode 3 describes.
 
 ## Mode 1: sync
 
