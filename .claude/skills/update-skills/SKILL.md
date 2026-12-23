@@ -1,7 +1,7 @@
 ---
 name: update-skills
-description: "Maintain the personal skills repository: pull changes from the GitHub projects and local files that skills were derived from, record where a skill came from, and review skills for a newer Claude model or changed skill-authoring practice. Use when the user asks to update, sync, or refresh skills, check skills for upstream changes, add a source for a skill, or revise skills for a new model."
-argument-hint: "[sync | review | add-source] [skill]"
+description: "Maintain the personal skills repository: pull changes from the GitHub projects and local files that skills were derived from, record where a skill came from, and review skills for a newer Claude model or changed skill-authoring practice. Use when the user asks to update, sync, or refresh skills, check skills for upstream changes, add a source for a skill, or revise skills for a new model. Also use when the user asks to write, add, or change a skill."
+argument-hint: "[sync | review | add-source | write] [skill]"
 ---
 
 # Update skills
@@ -39,28 +39,38 @@ it.
   skills changed. Projects that copied a skill need `install.sh --force` to
   get the update. Symlinked installs update on their own.
 
+## Write or change a skill
+
+1. Read [`references/writing-skills.md`](references/writing-skills.md)
+   first. It says where each fact goes, how to word a pointer, and what to
+   cut.
+2. Follow "Adding a skill" in the `README.md` of the repository.
+
 ## Mode 1: sync
 
 1. Run `python3 -I <skill-dir>/scripts/upstream.py status`. Each source is
    `up to date`, `BEHIND` (git), `CHANGED` (local file), `re-read by hand`
    (web), or `static reference`.
-2. For each source that is `BEHIND` or `CHANGED`, run
+2. Read `TRIALS.md` at the root of the repository. Report each row whose
+   "Decide by" date passed and whose "Result" is empty.
+   `.claude/rules/earn-its-place.md` says what to do with that row.
+3. For each source that is `BEHIND` or `CHANGED`, run
    `upstream.py diff SKILL --source NAME`. For a large diff, start from the
    commit list at the top and the files that the skill maps.
-3. **Vendored git source:** run `upstream.py merge SKILL --source NAME`. It
+4. **Vendored git source:** run `upstream.py merge SKILL --source NAME`. It
    merges three ways: the local file, the upstream file at the recorded
    commit, and the upstream file now. A file without local edits takes the
    upstream version. A conflict leaves markers in the file. Resolve each
    conflict in favour of `local_changes`, and keep the upstream fix.
-4. **Derived source (git or local):** fold the relevant changes into the
+5. **Derived source (git or local):** fold the relevant changes into the
    `local_files` by hand. Apply the house style of the skill, not the style
    of the source.
-5. **Web source:** re-read the URLs only when the user asks, or when the last
+6. **Web source:** re-read the URLs only when the user asks, or when the last
    sync is more than six months old. Update the summary in `local_files`.
-6. Run each changed skill's own checks, for example
+7. Run each changed skill's own checks, for example
    `scripts/ste-lint.py --selftest`. Show the user `git diff` and the
    security flags from the rules.
-7. After the user approves, run `upstream.py record SKILL --source NAME`.
+8. After the user approves, run `upstream.py record SKILL --source NAME`.
 
 ## Mode 2: review for a model or for current practice
 
@@ -72,31 +82,10 @@ how skills work, or when `model_review` is older than the current model.
    front-matter fields, description limits, and loading behaviour. For
    model-specific prompting changes, use `/claude-api prompt-audit` on the
    skill folder. It finds text written for older models.
-2. **Check each skill** against this list. Treat the list as a starting
-   point dated 2026-10, and let the guidance from step 1 win:
-   - **Description.** It says when to fire, for the model, not what the
-     skill is. It names the trigger phrases. It stays short, because all
-     skill descriptions share a fixed context budget.
-   - **Body size.** The body loads in full when the skill fires. Move detail
-     that is needed only sometimes into `references/`, and name each file in
-     the body so Claude can find it.
-   - **Nothing obvious.** Remove instructions that the current model follows
-     by default. Keep what pushes it away from its defaults.
-   - **Goals over railroading.** Newer models do better with goals and
-     constraints than with rigid step lists. Keep the steps that a run must
-     not skip.
-   - **No shouting.** Remove emphasis written for older models ("CRITICAL",
-     "ALWAYS", "YOU MUST") unless a rule is safety-critical.
-   - **Gotchas.** A short section of real failures is the highest-value
-     content in a skill. Keep it, and add to it.
-   - **Deterministic work goes in scripts.** A check that a script can make
-     belongs in `scripts/`, not in prose.
-   - **Front matter.** Custom keys go under `metadata:`. Consider these
-     fields:
-     - `disable-model-invocation: true` for a skill with destructive effects
-     - `context: fork` for a skill that reads a lot and returns a short
-       result
-     - `paths:` to limit where a skill fires
+2. **Check each skill** against the guide in
+   [`references/writing-skills.md`](references/writing-skills.md). Treat
+   the guide as a starting point dated 2026-12, and let the guidance from
+   step 1 win.
 3. **Change form, not policy.** The user wrote the rules in these skills.
    Restructure, shorten, and move text freely. Ask before you remove or
    reverse a rule.
