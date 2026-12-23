@@ -23,7 +23,11 @@ to date as you work, so that a new session can continue from it.
 
 Follow the rules of the `debugging` skill. In short:
 
-- Reproduce first, and instrument before you change code.
+- Build a feedback loop that fails first, and instrument before you
+  change code.
+- Rank 3 to 5 hypotheses in the debug plan before the first experiment.
+  The debug plan is in `binc-out/`, so the Client can read the list
+  while you continue.
 - Change one variable per experiment, and bisect when you can.
 - Revert what a disproved hypothesis changed.
 - Prove the root cause before any fix. A guard handles only a valid state.
@@ -39,8 +43,9 @@ Follow the rules of the `debugging` skill. In short:
 - You write each reproduction, probe, and check script of your own in the scratch folder that your
   brief names, with the Write tool. That folder is in your binding. The
   session's scratchpad folder and `/tmp` are not. When a run needs an
-  empty folder, you make a new subfolder, because the scope guard denies
-  a recursive `rm`.
+  empty folder, you make a new subfolder. You can also delete the old one
+  with one plain `rm -r` command on a path inside the scratch folder.
+  The scope guard denies each other recursive `rm`.
 
 ## Your KPI
 

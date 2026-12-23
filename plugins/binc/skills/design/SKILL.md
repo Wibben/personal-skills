@@ -119,9 +119,11 @@ Read the template and the conventions again after a compaction.
    - The Architect writes the `**Depends on:**` line of each stage. A tiger
      team stage does not list an earlier stage of its own tiger team.
    - Two sets of stages can be tiger teams when they do not depend on each
-     other and change no common file. The Architect makes groups of 2
-     tiger teams, and adds the sync stage. A change that two tiger teams
+     other and change no common file. The Architect makes groups of 2 or
+     3 tiger teams, and adds the sync stage. A change that two tiger teams
      need in one file goes to a main-line stage.
+     The limit is 3, because each more tiger team needs one more
+     Toolmaker and one more Machinist, and adds a rebase that can conflict.
    - When the plan has a tiger team, the Architect writes the line
      `**Execution tree:**` and an empty `text` fence in "Staging", before
      the first stage. Then it runs

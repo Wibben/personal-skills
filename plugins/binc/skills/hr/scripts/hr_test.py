@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -79,7 +80,7 @@ def selftest() -> None:
                 person = Personnel.load(second)
                 assert person.tokens == {"input": 10, "cache_write": 2, "cache_read": 4, "output": 6}, person.tokens
                 assert person.log[0]["period"] == "plan-1"
-                assert f"- **Policy:** {PLUGIN_DIR / 'policy.md'}" in second.read_text(), \
+                assert f"- **Policy:** {policy_path(PLUGIN_DIR)}" in second.read_text(), \
                     "the file does not name the policy"
                 lines = hr.review("machinist", None)
                 assert any(line.startswith(f"NOT JUDGED {second} green_first_try: 2 of 3") for line in lines), lines
@@ -126,7 +127,7 @@ def selftest() -> None:
         for case in (lessons_test, fire_test, escaped_test, wall_time_test, time_test, agent_id_test,
                      restart_test, restart_cli_test,
                      numeral_test, name_bank_test, both_lists_test, draw_order_test, architect_draw_test,
-                     chief_name_test, theme_names_test, theme_cli_test,
+                     chief_name_test, theme_names_test, theme_cli_test, special_rate_test,
                      roster_test, fire_reason_test, review_all_test, zero_total_test, restaff_test,
                      restaff_refusal_test, running_test,
                      directives_test, directive_command_test, correction_test, state_folder_cli_test,
@@ -138,8 +139,8 @@ def selftest() -> None:
                      reset_unbound_tree_test, report_whole_test, report_fault_test, report_type_test,
                      log_file_test, report_chars_test, past_plan_test, bad_past_plan_test,
                      other_role_past_plan_test, fact_past_plan_test, missing_worker_past_plan_test,
-                     item_text_past_plan_test, drop_lesson_test, no_lessons_drop_test,
-                     compact_period_end_test, compact_logs_test, compact_no_period_test,
+                     item_text_past_plan_test, report_metric_type_test, drop_lesson_test, no_lessons_drop_test,
+                     compact_period_end_test, compact_logs_test, compact_no_period_test, compact_bad_metric_test,
                      transcript_runs_test, session_usage_test, period_usage_test, ledger_partial_test,
                      period_next_test, transcript_partial_test):
             run_case(case, Path(temp))
@@ -147,7 +148,7 @@ def selftest() -> None:
                      stall_newest_case, special_data_case, architect_stall_case, architect_glob_case,
                      message_table_case, message_format_case, message_round_trip_case, message_parse_case,
                      delivered_watch_case, test_of_test_case, strike_limit_case, unsafe_data_case,
-                     forgive_zero_case, reset_idle_case, period_fail_case):
+                     forgive_zero_case, reset_idle_case, period_fail_case, marker_method_test):
             run_case(case)
     if failed:
         sys.exit(f"hr: selftest failed: {', '.join(failed)}")
@@ -691,6 +692,39 @@ def item_text_past_plan_test(base: Path) -> None:
     assert Personnel.load(worker).log == [], "a refused Machinist report records a task"
 
 
+# A metric that is text. Report refuses it, and compaction fails on it.
+BAD_METRIC_VALUE = "8f78ea507"
+
+
+def report_metric_type_test(base: Path) -> None:
+    """T1: a report with a bad metric, or with metrics that are not an object, records nothing.
+
+    A bad metric is not a number or a [hits, total] pair of numbers. A number and a pair are recorded.
+    """
+    project, hr = cli_project(base, "report-metric-type-project")
+    worker = hr.hire("machinist")
+    for value, what in ((BAD_METRIC_VALUE, "a text"), ([1, 2, 3], "a list of three numbers"), (True, "a bool"),
+                        ([1, "2"], "a list of a number and a text")):
+        middle = {"green_first_try": [1, 1], "commit": value, "escaped": 0}
+        end = {"green_first_try": [1, 1], "commit": value}
+        for metrics, where in ((middle, "metric 2 of 3"), (end, "metric 2 of 2")):
+            refused_past_plan(project, hr, worker, plan_report(past_plan=[], metrics=metrics),
+                              f"a {where}, commit, that is {what}", "metric commit was refused")
+    for metrics, what in (([["green_first_try", 1]], "a list"), ("green_first_try", "a text"), (None, "null")):
+        refused_past_plan(project, hr, worker, plan_report(past_plan=[], metrics=metrics),
+                          f"metrics that are {what}, not an object", "metrics")
+    assert Personnel.load(worker).log == [], "a refused report with a bad metric records a task"
+    for metrics in ({"escaped": 1}, {"green_first_try": [2, 3]}, {"ratio": 0.5, "edit_taken": [1, 2]}):
+        count = len(Personnel.load(worker).log)
+        out = run_binc(project, "report", str(worker), plan_report(past_plan=[], metrics=metrics),
+                       timeout_s=CLI_TIMEOUT_S)
+        assert out.returncode == 0, f"a report with the metrics {metrics} exits {out.returncode}: " \
+                                    f"{out.stderr.strip()[-300:]!r}"
+        log = Personnel.load(worker).log
+        assert len(log) == count + 1 and log[-1].get("metrics") == metrics, \
+            f"a report with the metrics {metrics} does not add one record with those metrics: {log[-1:]}"
+
+
 def state_files(state: Path) -> dict[str, bytes]:
     """Return the bytes of each file of a state folder, by its path in the folder."""
     return {str(path.relative_to(state)): path.read_bytes() for path in sorted(state.rglob("*")) if path.is_file()}
@@ -1015,6 +1049,50 @@ def compact_no_period_test(base: Path) -> None:
         f"{out.returncode} {out.stdout!r} {out.stderr.strip()[-300:]!r}"
     changed = changed_files(files, state_files(hr.state))
     assert not changed, f"binc hr compact-logs with no period.json created or changed the files {changed}"
+
+
+def compact_bad_metric_test(base: Path) -> None:
+    """T2: a bad old record makes the compaction fail with the worker file and the record, and with no traceback.
+
+    A bad record has a text metric, metrics that are null, or metrics that are a list. The error for a text
+    metric also names the metric.
+    """
+    text_metric = {"edit_taken": [1, 2], "commit": BAD_METRIC_VALUE, "escaped": [0, 1]}
+    for number, (metrics, what, words) in enumerate(((text_metric, "a text metric", ("commit",)),
+                                                     (None, "metrics that are null", ()),
+                                                     ([1, 2], "metrics that are a list", ()))):
+        refused_compaction(base, f"compact-bad-metric-project-{number}", metrics, what, words)
+
+
+def refused_compaction(base: Path, name: str, metrics: object, what: str, words: tuple[str, ...]) -> None:
+    """Check that period end and compact-logs fail on an old record with metrics, and change no log of the worker.
+
+    The bad record is in the middle of the inspector's records of OLD_PERIOD. The worker files of the
+    machinists come before it. The error must name the worker file, the recorded_timestamp, and words.
+    """
+    project, hr, logs = compaction_project(base, name, "p5")
+    inspector = next(path for path in logs if Personnel.load(path).role == "inspector")
+    bad = {**task_record(14, OLD_PERIOD, "sonnet"), "metrics": metrics}
+    records = logs[inspector]
+    records.insert(1, bad)
+    Personnel.log_path(inspector).write_text("".join(json.dumps(entry) + "\n" for entry in records))
+    before = Personnel.log_path(inspector).read_text()
+    for args in (("period", "end"), ("compact-logs",), ("compact-logs", "--dry-run")):
+        run = f"binc hr {' '.join(args)}"
+        out = run_binc(project, *args, timeout_s=CLI_TIMEOUT_S)
+        message = out.stderr.strip()
+        assert out.returncode == 1 and not re.search(r"Traceback|TypeError|AttributeError", message), \
+            f"{run} with {what} in an old record exits {out.returncode}, not 1 with no traceback, no TypeError, " \
+            f"and no AttributeError: {message[-300:]!r}"
+        missing = [text for text in (str(inspector), *words, bad["recorded_timestamp"]) if text not in message]
+        assert not missing, f"the error of {run} with {what} does not name {missing}: {message[-300:]!r}"
+        if words:
+            assert "compact-logs" in message, \
+                f"the error of {run} with {what} does not tell to run compact-logs: {message[-300:]!r}"
+        others = [path.name for path in logs if path != inspector and str(path) in message]
+        assert not others, f"the error of {run} with {what} names the worker files {others}, which hold no bad record"
+        assert Personnel.log_path(inspector).read_text() == before, \
+            f"{run} with {what} in an old record changed the log of {inspector.name}"
 
 
 def bind_space_test(base: Path) -> None:
@@ -1748,23 +1826,61 @@ def both_lists_test(base: Path) -> None:
     assert not any("James" in group for group in architect), "an architect can get James, an intern name"
 
 
+class FixedDraw(random.Random):
+    """A random source whose random() always returns number. Stage 2: it sets the special or the generic draw."""
+
+    def __init__(self, number: float) -> None:
+        super().__init__(0)
+        self.number = number
+
+    def random(self) -> float:
+        return self.number
+
+
+def hr_drawing(base: Path, folder: str, number: float) -> Hr:
+    """Return an Hr on base/folder whose random source always draws number."""
+    return Hr(HrParams(state=base / folder, rng=FixedDraw(number)))
+
+
 def draw_order_test(base: Path) -> None:
-    """Step 4a: a role draws its home label, then its next label, then the generic names, then a numeral."""
+    """Step 4a: a special draw takes the home label, the next label, the generic names, then a numeral.
+
+    Stage 2: a generic draw takes the generic names first, and then the special labels in their order.
+    """
     special = special_names()
     with swapped(NAMES=("Zed", "Yan")):
-        names = [worker_name(path) for path in hire_all(hr_for(base, "draw-000000"), "inspector", 20)]
+        names = [worker_name(path) for path in hire_all(hr_drawing(base, "draw-000000", 0.0), "inspector", 20)]
+        generic = [worker_name(path)
+                   for path in hire_all(hr_drawing(base, "draw-generic-000000", 0.99), "inspector", 20)]
     assert sorted(names[:4]) == sorted(special["intern"]), \
         f"hires 1 to 4 of inspector are not the intern names: {names[:4]}"
     assert sorted(names[4:17]) == sorted(special["engineer"]), \
         f"hires 5 to 17 of inspector are not the engineer names: {names[4:17]}"
     assert sorted(names[17:19]) == ["Yan", "Zed"] and names[19] in ("Yan II", "Zed II"), \
         f"hires 18 to 20 of inspector are not Zed, Yan, and a name with II: {names[17:]}"
+    assert sorted(generic[:2]) == ["Yan", "Zed"], \
+        f"with the number 0.99, hires 1 and 2 of inspector are not Zed and Yan: {generic[:2]}"
+    assert sorted(generic[2:6]) == sorted(special["intern"]), \
+        f"with the number 0.99, hires 3 to 6 of inspector are not the intern names: {generic[2:6]}"
+    assert sorted(generic[6:19]) == sorted(special["engineer"]) and generic[19] in ("Yan II", "Zed II"), \
+        f"with the number 0.99, hires 7 to 20 of inspector are not the engineer names and a name with II: {generic[6:]}"
+
+
+def special_rate_test(base: Path) -> None:
+    """Stage 2: the number 0.2499 gives a name of the home label, and 0.25 gives a generic name, also to the Chief."""
+    special = special_names()
+    below = worker_name(hire_all(hr_drawing(base, "rate-below-000000", 0.2499), "machinist", 1)[0])
+    assert below in special["engineer"], f"with the number 0.2499, the machinist is {below!r}, not an engineer name"
+    at = worker_name(hire_all(hr_drawing(base, "rate-at-000000", 0.25), "machinist", 1)[0])
+    assert at in NAMES, f"with the number 0.25, the machinist is {at!r}, not a generic name"
+    chief = worker_name(hr_drawing(base, "rate-chief-000000", 0.25).chief_engineer())
+    assert chief in NAMES, f"with the number 0.25, the Chief Engineer is {chief!r}, not a generic name"
 
 
 def architect_draw_test(base: Path) -> None:
     """Step 4a: a fired special name stays taken, and only a generic name gets a numeral."""
     special = special_names()
-    hr = hr_for(base, "architect-000000")
+    hr = hr_drawing(base, "architect-000000", 0.0)
     with swapped(NAMES=("Zed",)):
         paths = hire_all(hr, "architect", 11)
         names = [worker_name(path) for path in paths]
@@ -1779,10 +1895,10 @@ def architect_draw_test(base: Path) -> None:
 def chief_name_test(base: Path) -> None:
     """Step 4a: the first Chief Engineer of a project gets an engineer_2 name, and Bing is one of them."""
     special = special_names()
-    name = worker_name(hr_for(base, "chief-000000").chief_engineer())
+    name = worker_name(hr_drawing(base, "chief-000000", 0.0).chief_engineer())
     assert name in special["engineer_2"], f"the first Chief Engineer is {name!r}, not an engineer_2 name"
     with swapped(SPECIAL_NAMES={**special, "engineer_2": ("Bing",)}):
-        name = worker_name(hr_for(base, "chief-bing-000000").chief_engineer())
+        name = worker_name(hr_drawing(base, "chief-bing-000000", 0.0).chief_engineer())
     assert name == "Bing", f"with engineer_2 set to Bing, the Chief Engineer is {name!r}"
 
 
@@ -1797,7 +1913,7 @@ def theme_names_test(base: Path) -> None:
         assert not set(names) & (set(NAMES) | every), \
             f"{key}.json repeats a name of NAMES or SPECIAL_NAMES: {sorted(set(names) & (set(NAMES) | every))}"
     kingdom = lists["kingdom"]
-    hr = hr_for(base, "theme-000000")
+    hr = hr_drawing(base, "theme-000000", 0.0)
     hr.state.mkdir(parents=True)
     (hr.state / "theme").write_text("kingdom\n")
     bank = hr.name_bank("project-manager")
@@ -1816,15 +1932,19 @@ def theme_names_test(base: Path) -> None:
 
 
 def theme_cli_test(base: Path) -> None:
-    """Step 4b: binc hr chief-engineer --theme <key> stores the key in <state>/theme."""
+    """Step 4b: binc hr chief-engineer --theme <key> stores the key in <state>/theme.
+
+    Stage 2: the command line sets no random source, so the name is a special or a generic name.
+    """
     project, hr = cli_project(base, "theme-project")
     out = run_binc(project, "chief-engineer", "--theme", "kingdom")
     assert out.returncode == 0, f"binc hr chief-engineer --theme kingdom exits {out.returncode}: {out.stderr.strip()}"
     stored = hr.state / "theme"
     assert stored.is_file() and stored.read_text().strip() == "kingdom", "<state>/theme does not hold kingdom"
     name = worker_name(Path(out.stdout.strip()))
-    assert name in special_names()["engineer_2"], \
-        f"the Chief Engineer under kingdom is {name!r}, not an engineer_2 name"
+    kingdom = json.loads((PLUGIN_DIR / "themes" / "kingdom.json").read_text())["names"]
+    assert name in special_names()["engineer_2"] or name in kingdom, \
+        f"the Chief Engineer under kingdom is {name!r}, not an engineer_2 name or a name of kingdom.json"
 
 
 def roster_test(base: Path) -> None:
@@ -2542,6 +2662,20 @@ def test_of_test_case() -> None:
     tests = ("a/x_test.py", "scripts/freeze_tests_test.py", "scripts/qc_workflow_selftest.js", "src/contest_test.py")
     wrong = [path for path in tests if is_test_of_test(path)]
     assert not wrong, f"is_test_of_test is true for these tests of a script: {wrong}"
+
+
+def marker_method_test() -> None:
+    # Stage 1: `.test(` is a marker only when a quote starts its argument, so `/id-[0-9]+/.test(line)` is no marker.
+    texts = {
+        r"return new RegExp(`\\b${id}\\b`).test(text)": 0,
+        "if (/id-[0-9]+/.test(line)) return": 0,
+        'test("adds", () => {})': 1,
+        'QUnit.test("adds", f)': 1,
+        "Deno.test('adds', f)": 1,
+        "def test_a():\n    assert x\n    assert y\n": 3,
+    }
+    wrong = {text: test_markers(text) for text, want in texts.items() if test_markers(text) != want}
+    assert not wrong, f"test_markers counts these markers, and the table expects others: {wrong}"
 
 
 def stage_function(name: str):  # noqa: ANN201

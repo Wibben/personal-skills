@@ -54,8 +54,8 @@ start, so a new session can continue the investigation.
    describes.
 4. **Investigate.** The Technician copies the `debugging` template to
    `<id>_<topic>_debug_plan.md` in `<out folder>`, and keeps it up to
-   date. It reproduces the symptom, logs the evidence, and tests one
-   hypothesis at a time.
+   date. It builds a feedback loop that fails on the symptom, ranks 3 to
+   5 hypotheses, logs the evidence, and tests one hypothesis at a time.
    - When the Technician needs a question answered from the code or the
      docs, it ends its turn with `RESEARCH: <question>`. The Chief Engineer
      starts one Researcher, as the Design skill describes in "Research

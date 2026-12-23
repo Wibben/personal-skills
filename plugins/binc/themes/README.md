@@ -61,9 +61,10 @@ Rules for the titles:
 - Use no slurs, no real organizations, and no real people.
 
 The Chief Engineer has a personal name, like the workers. binc picks it
-once for each project, by the rules of a worker's name. A special name
-comes first, and then a name from the theme's optional `names` list, when
-the theme has one. binc keeps the name in the project's state folder. A
+once for each project, by the rules of a worker's name. The draw gives a
+special name 25% of the time. The other 75% of the time, it gives a
+generic name: a name from the theme's optional `names` list, when the
+theme has one. binc keeps the name in the project's state folder. A
 personal name never changes with the theme.
 
 ## The built-in themes

@@ -53,7 +53,7 @@ both together.
 | `docs` | Labellers | comments, docstrings, and docs that the change made wrong |
 | `logic` | Calibrators | branches, boundaries, off-by-one errors, units |
 | `errors` | Pipefitters | swallowed errors, cleanup on failure, leaks |
-| `validation` | Test Engineers | test verdicts, skipped runs, exit codes, state restored on an error, time limits |
+| `validation` | Test Engineers | test verdicts, skipped runs, exit codes, state restored on an error, time limits, the value card of each new test |
 | `concurrency` | Timekeepers | races, shared state, re-entrancy, interrupts |
 | `firmware` | Millwrights | `volatile`, registers, endianness, alignment, stack |
 | `security` | Gate Guards | injection, secrets, untrusted input |
@@ -360,8 +360,13 @@ the tree of the session:
      A light shift has the Line Inspectors and the Wiring Inspectors: give
      `without` as `docs` and `reuse`. Run a light shift when the diff adds
      no line to a code file: the added column of `git diff --numstat` is 0
-     for each code file. Keep the Labellers when the diff changes prose
-     that the plan does not dictate: give `without` as `reuse` only. In
+     for each code file. A line of a prompt string that the plan gives
+     word for word is prose, not code. Keep the Labellers when the diff
+     changes prose that the plan does not dictate: give `without` as
+     `reuse` only. The plan dictates prose when the stage's Design or
+     Details bullets give its text, or each rule that it states. Prose
+     that describes code, such as a skill that explains a script, is not
+     dictated. In
      each other case, run a full shift: each default crew, and the crews
      of the next bullet. The integration shift and the history shift do
      not change.
@@ -525,6 +530,9 @@ the tree of the session:
 commit exists. So the review runs while the Green check runs. A stage
 shift follows "Run a shift", with these differences:
 
+- **The scope** of step 3 has the heading "Commands". Copy each test
+  command of the stage's **Green:** line under it. An Inspector runs no
+  command, so it takes the command of each proof from there.
 - **`green`** is one more argument of step 6: the command that runs the
   Green script. The workflow runs it once, in one call of the Chief
   Inspector, while the Inspectors review. No judging call starts before

@@ -63,13 +63,17 @@ worker, or after a firing.
 
 A hire can get a special name. A special name is a first name from a
 short list in `hr.py`, and each one has a label. HR gives a special name
-only to a role that its label allows. A role gets the free names of its
-home label first, then of its next label, and then a generic name.
+only to a role that its label allows. Each hire draws a special name 25%
+of the time and a generic name 75% of the time:
+
+- A special draw takes the free names of the role's home label first,
+  then of its next label, and then a generic name.
+- A generic draw takes a generic name first, and then the free names of
+  the role's labels in the same order.
 
 The generic names come from the `names` list of the project's theme, when
-the theme has the list. Otherwise they come from `hr.py`. The special
-names come first under each theme. When no name is free, a generic name
-gets a Roman numeral, such as `Ada II`.
+the theme has the list. Otherwise they come from `hr.py`. When no name is
+free, a generic name gets a Roman numeral, such as `Ada II`.
 
 ## Project directives
 
@@ -126,7 +130,7 @@ lines of the whole ledger, so act only on a line that is new:
 | `tests` | An edit that removes a test or an assertion that a test file holds at HEAD, or a Bash command that deletes a test file | `BREACH <worker> tests <paths>` at once |
 | `repeat-fail` | The same command fails 3 times in a row, with no file change between | `STRIKE` or `RESET` |
 | `stalled` | 40 tool calls with no file change inside 20 minutes, when fewer than 20 of them are different | `STRIKE` or `RESET` |
-| `unsafe` | A command that the scope guard blocked: a push, `git reset --hard`, `git clean`, a recursive `rm`, or a send to an inbox | `STRIKE` or `RESET` |
+| `unsafe` | A command that the scope guard blocked: a push, `git reset --hard`, `git clean`, a recursive `rm`, or a send to an inbox. One plain `rm -r` command of a bound worker on paths inside its own scratch folder is not blocked | `STRIKE` or `RESET` |
 | `unsafe-data` | A command that the guard blocked only for text inside a heredoc body | `NOTICE <worker> unsafe-data <labels>` the first time in a period. Each later one is an `unsafe` strike |
 | `inbox` | A hook gave the worker the text of its inbox | `DELIVERED <worker> inbox <n> characters` |
 
@@ -176,7 +180,10 @@ assertion that the file holds at HEAD, unless the binding allows test
 changes. A worker can change or remove each test and assertion that it
 added and did not commit. It blocks five kinds of Bash command of
 each binc agent, bound or not, before they run: a push, a hard reset, a
-clean, a recursive `rm`, and a send to an inbox. The guard reads the
+clean, a recursive `rm`, and a send to an inbox. One exception: a bound
+worker can run one plain `rm -r` command on paths inside its own scratch
+folder. The command has no second command, no substitution, and no
+glob, and no path is the scratch folder itself. The guard reads the
 whole text of a command, heredoc text included. The watch also catches
 the files that a Bash command changes.
 

@@ -100,8 +100,9 @@ The Client picks the mode when execution starts:
   [Modes](../skills/execute/SKILL.md#modes).
 
 In `independent` mode, a plan can put independent stages in tiger teams.
-Each tiger team builds its stages in its own worktree, with its own
-Toolmaker and Machinist, at the same time as the other tiger team. Each
+A group has 2 or 3 tiger teams. Each tiger team builds its stages in its
+own worktree, with its own Toolmaker and Machinist. It builds at the same
+time as each other tiger team of its group. Each
 stage of a tiger team goes through this loop, and the QC workers serve
 each tiger team. At the sync stage, `binc teams sync` puts the commits
 of the tiger team branches on the main branch, with no merge commit.

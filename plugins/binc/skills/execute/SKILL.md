@@ -93,10 +93,11 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
      or a `gone:` line means that the Machinist changed a test: the stage
      fails, and starts again.
    - A Machinist report with no `past_plan` list is not complete: ask the
-     Machinist for the list. Send each item of the list to the Toolmaker
-     of the stage. The Toolmaker writes one test for each item, and the
-     test passes on the build. The stage commit holds these tests. For a
-     split stage, do this step after the Foreman reports.
+     Machinist for the list. Send each item that guards data or a rule
+     of the Client to the Toolmaker of the stage. The Toolmaker writes
+     one test for each such item, and the test passes on the build. The
+     stage commit holds these tests. Each other item gets no test. For
+     a split stage, do this step after the Foreman reports.
    - Stage the change with `git add -A`. `git diff --cached --name-only`
      must show only paths of the Machinist's and the Toolmaker's
      bindings. Take each other path out of the tree first. So the tree is
@@ -105,14 +106,16 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
      commit comes before the Green check, so that QC reviews the commit
      while Green runs. Use the commit-message format of the
      `coding-standards` skill. Write the draft from the output of
-     `git diff --cached --stat` first. Each changed file, tests and
-     refactors included, falls under one bullet of the message. Before
+     `git diff --cached --stat` and `git diff --cached`, not from the
+     reports or the plan. Each claim of the message names a change that
+     a hunk shows. Each changed file, tests and refactors included,
+     falls under one bullet of the message. Before
      you commit, get a cold read. Write the draft message and the output
      of `git diff --cached` to two files in `<state>/handoffs/<stage>/`.
      Start one Inspector with the two paths,
      because an Inspector has no shell. It checks that each line of the message is true of the diff, and that
-     the message leaves out no change. You write the message from
-     reports, so a fresh reader catches what the reports left out. Fix
+     the message leaves out no change. A fresh reader catches what the
+     draft left out. Fix
      the message from its report. Then run
      `binc message check <file>` on the file of the draft message, and fix
      each `long:` line, unless the project rules give another commit
@@ -282,7 +285,7 @@ Machinist of the stage.
 
 A plan can put independent stages in tiger teams, as the `staged-plan`
 skill describes. Each tiger team builds its stages in its own worktree,
-at the same time as the other tiger team of its group. At the sync stage,
+at the same time as each other tiger team of its group. At the sync stage,
 the tiger teams merge into the main tree. The main tree is the worktree
 of the session. The main branch is the branch that is checked out there.
 The main line is the stages with no `**Tiger team:**` line.
@@ -319,8 +322,8 @@ The main line is the stages with no `**Tiger team:**` line.
    as `/binc:hr` describes. End and start a period only on the main line,
    never while a tiger team is open.
 6. **A tiger team that stops.** When a stage of one tiger team stops for
-   the Client, the other tiger team continues to its last stage. Then ask
-   the Client.
+   the Client, each other tiger team of its group continues to its last
+   stage. Then ask the Client.
 7. **Sync** at the sync stage, when each tiger team recorded its last
    stage. Do these steps in order:
    1. Run

@@ -61,6 +61,8 @@ SPECIAL_NAMES = {
     "intern": ("Alexander", "James", "Mac", "Talha"),
     "office": ("Anita", "Jessica", "Stacey", "Yahia"),
 }
+# The share of draws that try the special names before the generic names.
+SPECIAL_RATE = 0.25
 # The labels whose special names each role gets, in the order of the draw. The first is the home label.
 ROLE_LABELS = {
     "chief-engineer": ("engineer_2",), "technician": ("engineer_2",), "foreman": ("engineer_2",),
@@ -91,7 +93,8 @@ FILE_TOOLS = {"Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebo
 READ_TOOLS = {"Read": "file_path", "Grep": "path", "Glob": "path"}
 TEST_FILE = re.compile(r"(^|/)(test_[^/]*|[^/]*_test\.[^/]*|[^/]*\.(test|spec)\.[^/]*)$|(^|/)tests?/")
 TEST_OF_TEST = re.compile(r"(^|/)(test_test_[^/]*|[^/]*_test_test\.[^/]*|[^/]*\.(test|spec)\.(test|spec)\.[^/]*)$")
-TEST_MARKERS = re.compile(r"\bdef test|\bassert|\bTEST(_F)?\(|\b(EXPECT|ASSERT)_|\bit\(|\btest\(|\bexpect\(")
+TEST_MARKERS = re.compile(r"\bdef test|\bassert|\bTEST(_F)?\(|\b(EXPECT|ASSERT)_|\bit\(|\bexpect\("
+                          r"|(?<!\.)\btest\(|\.test\(\s*[\"'`]")
 TOKEN_KEYS = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
               "cache_read": "cache_read_input_tokens", "output": "output_tokens"}
 SESSION_USAGE = "SessionUsage"
@@ -101,7 +104,8 @@ CORRECTIONS = {
     "repeat-fail": "Find the cause of the failure before you run the command again.",
     "stalled": "Change a file that your task names, or report what blocks you.",
     "unsafe": "Do not run the command again. The guard reads the whole command, heredoc text included. "
-              "Write each file with the Edit or the Write tool. Report what you need as a blocker.",
+              "Write each file with the Edit or the Write tool. A recursive rm is allowed only as one plain command "
+              "on paths inside your scratch folder. Report what you need as a blocker.",
     "unsafe-data": "The guard denied the command, because the text that it writes holds an unsafe command. "
                    "Write that file with the Write tool.",
 }
@@ -447,16 +451,37 @@ def token_runs(entry: dict) -> list[dict]:
     return entry["tokens"] if entry.get("summary") else [entry.get("tokens") or {}]
 
 
+def is_number(value: object) -> bool:
+    """Return True for an int or a float. A bool is an int in Python, but it is not a number here."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def is_metric(value: object) -> bool:
+    """Return True for a metric value: a number, or a [hits, total] list of two numbers."""
+    return is_number(value) or (isinstance(value, list) and len(value) == 2 and all(map(is_number, value)))
+
+
 def summary_record(period: str, records: list[dict]) -> dict:
     """Return one summary record for the task records of a worker in an old period, with their totals only.
 
     A share metric adds its hits and its total. A count metric adds [count, 1], so its mean stays the same.
     The tokens hold one entry for each model, with the count of its tasks.
+
+    Raises:
+        ValueError: the metrics are not an object, or a metric value is not a number or a pair. The text names
+            the record, and the metric of a bad value.
     """
     metrics: dict[str, list[int]] = {}
     by_model: dict[str | None, list[dict]] = {}
     for entry in records:
-        for metric, value in entry.get("metrics", {}).items():
+        values = entry.get("metrics", {})
+        if not isinstance(values, dict):
+            raise ValueError(f"the record of {entry.get('recorded_timestamp')} has the metrics "
+                             f"{json.dumps(values)}, which are not an object")
+        for metric, value in values.items():
+            if not is_metric(value):
+                raise ValueError(f"the record of {entry.get('recorded_timestamp')} has the metric {metric} = "
+                                 f"{json.dumps(value)}, which is not a number or a [hits, total] pair")
             hits, total = value if isinstance(value, list) else (value, 1)
             sums = metrics.setdefault(metric, [0, 0])
             sums[0], sums[1] = sums[0] + hits, sums[1] + total
@@ -569,16 +594,19 @@ class HrParams:
     Attributes:
         state: The project's state folder. Default: the folder of the current project.
         session: The session whose ledger to read. Default: the one in ledger/current.
+        rng: The random source of the name draw. Default: a new random.Random().
     """
 
     state: Path = field(default_factory=lambda: state_dir("."))
     session: str | None = None
+    rng: random.Random = field(default_factory=random.Random)
 
 
 class Hr:
     def __init__(self, params: HrParams | None = None) -> None:
         self.params = params if params is not None else HrParams()
         self.state = self.params.state
+        self.rng = self.params.rng
         self.roles = json.loads((PLUGIN_DIR / "roles.json").read_text())
 
     def fail(self, message: str) -> None:
@@ -641,25 +669,28 @@ class Hr:
         return (*(SPECIAL_NAMES.get(label, ()) for label in ROLE_LABELS.get(role, ())), generic)
 
     def pick_name(self, role: str) -> str:
-        """Draw a free name at random from the first group of role's name bank that has one.
+        """Draw a free name at random from the first group that has one.
 
-        When no group has a free name, a generic name gets the first Roman
-        numeral that leaves one free, such as Ada II. A name is taken when any
-        worker of the project has it, alumni included. Call it under the lock.
+        A draw below SPECIAL_RATE takes the groups of role's name bank in their
+        order. Each other draw takes the generic group first. When no group has
+        a free name, a generic name gets the first Roman numeral that leaves one
+        free, such as Ada II. A name is taken when any worker of the project has
+        it, alumni included. Call it under the lock.
         """
         taken = {p.stem.split("-")[-1].replace("_", " ") for p in self.worker_files(alumni=True)}
         bank = self.name_bank(role)
-        for group in bank:
+        order = bank if self.rng.random() < SPECIAL_RATE else (bank[-1], *bank[:-1])
+        for group in order:
             free = [name for name in group if name not in taken]
             if free:
-                return random.choice(free)
+                return self.rng.choice(free)
         if not bank[-1]:
             self.fail(f"no name is free for {role}, and the bank has no generic name to take a numeral")
         number = 2
         while True:
             free = [f"{name} {roman(number)}" for name in bank[-1] if f"{name} {roman(number)}" not in taken]
             if free:
-                return random.choice(free)
+                return self.rng.choice(free)
             number += 1
 
     def directives_path(self, role: str) -> Path:
@@ -865,7 +896,7 @@ class Hr:
         """Append a task's report to worker's log file, and add its tokens and wall time to the totals.
 
         A report with no tokens or no agent_id gets them from the worker's stop lines in the session's ledger.
-        A report with one bad fact, or with a did, learned, or blockers text of more than REPORT_CHARS
+        A report with one bad fact or one bad metric, or with a did, learned, or blockers text of more than REPORT_CHARS
         characters, records nothing. A Machinist report needs past_plan: a list of the behaviours that the
         Machinist added past the plan text. Each item is a text with words, of at most REPORT_CHARS characters.
         """
@@ -893,6 +924,13 @@ class Hr:
             if len(item) > REPORT_CHARS:
                 self.fail(f"item {number} of past_plan has {len(item)} characters, and an item has at most "
                           f"{REPORT_CHARS}. Nothing is recorded")
+        metrics = entry.get("metrics", {})
+        if not isinstance(metrics, dict):
+            self.fail("metrics must be an object. Nothing is recorded")
+        for name, value in metrics.items():
+            if not is_metric(value):
+                self.fail(f"metric {name} was refused: {json.dumps(value)} is not a number or a [hits, total] "
+                          "pair. Nothing is recorded")
         sys.path.insert(0, str(PLUGIN_DIR / "skills" / "consult" / "scripts"))
         import consult  # noqa: E402  # consult imports this module, so the import waits until it is needed
         facts = entry.pop("facts", None) or []
@@ -1027,7 +1065,10 @@ class Hr:
                     if group is None:
                         log.append(entry)
                     elif entry is group[-1]:
-                        log.append(summary_record(entry["period"], group))
+                        try:
+                            log.append(summary_record(entry["period"], group))
+                        except ValueError as error:
+                            self.fail(f"cannot compact {path}: {error}. Fix the record, then run binc hr compact-logs")
                 person.log = log
                 records += sum(len(group) for group in groups.values())
                 workers += 1

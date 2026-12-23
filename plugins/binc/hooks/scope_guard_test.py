@@ -11,9 +11,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scope_guard import ScopeGuardParams, ScopeGuard  # noqa: E402
+from scope_guard import ScopeGuardParams, ScopeGuard, main  # noqa: E402
 import hr  # noqa: E402
 from binc_state import state_dir  # noqa: E402
 
@@ -562,6 +563,203 @@ def message_guard_case(base: Path) -> None:
     assert send(to=None) is None, "a SendMessage with no to was denied"
 
 
+def scratch_rm_case(base: Path) -> list[str]:
+    """binc-next Stage 3: a bound worker can remove a folder in its own scratch folder. Return the failed cases.
+
+    The worker r1 is bound to src/** and to the glob of its scratch folder mine. The worker r2 is bound to the
+    scratch folder other. The guard allows one plain rm -r command of r1 on paths inside mine, with no ledger line.
+    It denies each other recursive rm with one ScopeDenied line. Each case checks an allowed command
+    first, so a guard that denies each recursive rm fails each case.
+    """
+    repo = base / "scratch-rm"
+    (repo / "src" / "keep").mkdir(parents=True)
+    state = state_dir(repo)
+    mine, other = state / "scratch" / "mine", state / "scratch" / "other"
+    sibling, third = state / "scratch" / "mine2", state / "scratch" / "third"
+    for folder in (mine / "a", mine / "b", other / "c", sibling / "x", third / "x"):
+        folder.mkdir(parents=True)
+    (mine / "link").symlink_to(repo / "src", target_is_directory=True)
+    (repo / "src" / "inlink").symlink_to(mine / "a", target_is_directory=True)
+    ledger = state / "ledger" / "s1.jsonl"
+    boss = hr.Hr(hr.HrParams(state=state, session="s1"))
+    worker = str(boss.hire("machinist"))
+    boss.bind(worker, "binc:machinist", ["src/**", f"{mine}/**"])
+    hr.claim_binding(state, "r1", "binc:machinist")
+    neighbour = str(boss.hire("machinist"))
+    boss.bind(neighbour, "binc:machinist", ["src/**", f"{other}/**"])
+    hr.claim_binding(state, "r2", "binc:machinist")
+    # r3 has an absolute glob outside scratch/, and r4 has the glob of scratch/ itself, which is no scratch folder.
+    absolute = str(boss.hire("machinist"))
+    boss.bind(absolute, "binc:machinist", [f"{repo}/src/**", f"{third}/**"])
+    hr.claim_binding(state, "r3", "binc:machinist")
+    whole = str(boss.hire("machinist"))
+    boss.bind(whole, "binc:machinist", [f"{state}/scratch/**"])
+    hr.claim_binding(state, "r4", "binc:machinist")
+    failed: list[str] = []
+
+    def run(command: str, agent_id: str, cwd: Path) -> tuple[dict | None, list[dict]]:
+        count = len(ledger.read_text().splitlines()) if ledger.is_file() else 0
+        event = {"session_id": "s1", "cwd": str(cwd), "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                 "tool_input": {"command": command}, "agent_id": agent_id, "agent_type": "binc:machinist"}
+        result = ScopeGuard(ScopeGuardParams(event=event)).decide()
+        added = ledger.read_text().splitlines()[count:] if ledger.is_file() else []
+        return result, [json.loads(line) for line in added]
+
+    def allowed(command: str, why: str, cwd: Path = repo, agent_id: str = "r1") -> None:
+        result, added = run(command, agent_id, cwd)
+        assert result is None and not added, \
+            f"{why}: the guard must allow {command!r} of {agent_id}, with the cwd {cwd}, and write no ledger line, " \
+            f"and it gives {result} and the ledger lines {added}"
+
+    def denied(command: str, why: str, agent_id: str = "r1", owner: str | None = worker, cwd: Path = repo) -> None:
+        result, added = run(command, agent_id, cwd)
+        output = (result or {}).get("hookSpecificOutput", {})
+        reason = " ".join(output.get("permissionDecisionReason", "").split())
+        assert output.get("permissionDecision") == "deny" and "holds `rm -r`" in reason, \
+            f"{why}: the guard must deny {command!r} of {agent_id}, with the cwd {cwd}, for `rm -r`, and it gives " \
+            f"{result}"
+        expected = {"event": "ScopeDenied", "agent_id": agent_id, "worker": owner, "tool": "Bash",
+                    "unsafe": ["rm -r"], "command": command[:200]}
+        assert len(added) == 1 and {key: added[0].get(key) for key in expected} == expected, \
+            f"{why}: the denial of {command!r} must add one ledger line {expected}, and it adds {added}"
+
+    def first_allowed() -> None:
+        allowed(f"rm -r {mine / 'a'}", "rm -r on one folder in the scratch folder")
+
+    def allowed_case() -> None:
+        first_allowed()
+        allowed(f"rm -rf {mine / 'a'}", "rm -rf on one folder in the scratch folder")
+        allowed(f"rm -rf {mine / 'a'} {mine / 'b'}", "rm -rf on two folders in the scratch folder")
+        allowed("rm -r a", "rm -r on a relative path, with the cwd in the scratch folder", cwd=mine)
+        allowed(f"rm -r -- {mine / 'a'}", "rm -r -- on one folder in the scratch folder: -- ends the options")
+        allowed(f"rm -f -r {mine / 'a'}", "rm -f -r on one folder in the scratch folder")
+        allowed(f"rm {mine / 'a'} -r", "rm with -r after the path, on one folder in the scratch folder")
+
+    def source_case() -> None:
+        first_allowed()
+        denied(f"rm -r {repo / 'src' / 'keep'}", "a path under src/, which is in the binding and not in the scratch "
+               "folder")
+        denied(f"rm -r -- {repo / 'src' / 'keep'}", "rm -r -- on a path under src/")
+        denied(f"rm {repo / 'src' / 'keep'} -r", "rm with -r after a path under src/")
+        for command in ("rm -r", "rm -r --"):
+            denied(command, "rm -r with no path")
+        allowed(f"rm -r {third / 'x'}", "rm -r on one folder in the scratch folder of r3", agent_id="r3")
+        denied(f"rm -r {repo / 'src' / 'keep'}", "a path under the absolute glob src/** of r3, outside scratch/",
+               agent_id="r3", owner=absolute)
+
+    def folder_itself_case() -> None:
+        first_allowed()
+        for path in (str(mine), f"{mine}/", f"{mine}/a/.."):
+            denied(f"rm -r {path}", "the scratch folder itself")
+        denied(f"rm -r {mine}/a/../..", "a path with .. that leaves the scratch folder")
+
+    def link_case() -> None:
+        first_allowed()
+        for path in (mine / "link", mine / "link" / "keep"):
+            denied(f"rm -r {path}", "a link in the scratch folder that points to src/, outside it")
+        denied(f"rm -r {repo / 'src' / 'inlink'}", "a link outside the scratch folder that points into it")
+
+    def mixed_case() -> None:
+        first_allowed()
+        inside, outside = mine / "a", repo / "src" / "keep"
+        denied(f"rm -r {inside} {outside}", "one path inside the scratch folder, then one path outside")
+        denied(f"rm -r {outside} {inside}", "one path outside the scratch folder, then one path inside")
+        denied("rm -r -", "a bare - is a path, outside the scratch folder")
+        denied(f"rm -r - {inside}", "a bare - is a path outside the scratch folder, then one path inside")
+
+    def other_worker_case() -> None:
+        first_allowed()
+        denied(f"rm -r {other / 'c'}", "a folder in the scratch folder of another worker")
+        denied(f"rm -r {sibling / 'x'}", "a folder in mine2, whose name starts with the name of the scratch folder")
+        denied(f"rm -r {other / 'c'}", "a folder in scratch/ of r4, bound to scratch/** and so to no scratch folder",
+               agent_id="r4", owner=whole)
+
+    def compound_case() -> None:
+        allowed("rm -r a", "rm -r on a relative path, with the cwd in the scratch folder", cwd=mine)
+        denied(f"cd {mine} && rm -r a", "a compound command: cd, and then rm -r")
+        for command in ("rm -r a && rm -r b", "rm -r a; rm -r b", "rm -r a\nrm -r b", "rm -r a\rrm -r b"):
+            denied(command, "a compound command of two rm -r on folders in the scratch folder", cwd=mine)
+
+    def pattern_case() -> None:
+        first_allowed()
+        denied(f"rm -r {mine}/*", "a path with *")
+        denied(f"rm -r {mine}/$NAME", "a path with a variable")
+        denied(f"rm -r '{mine / 'a'}", "a text that shlex cannot split: an unbalanced quote")
+        denied(f"rm -r {mine / 'a'}\0", "a path with a NUL byte, which Path.resolve cannot take")
+        # Each word of these commands resolves inside mine, so only the character itself gives the deny.
+        for char in "|<>`(){}?[]~\\":
+            denied(f"rm -r a {char} b", f"a command with {char!r}, which the shell reads as no plain word", cwd=mine)
+
+    def unbound_case() -> None:
+        first_allowed()
+        denied(f"rm -r {mine / 'a'}", "the allowed command of a binc agent with no binding", agent_id="f9",
+               owner=None)
+
+    for case in (allowed_case, source_case, folder_itself_case, link_case, mixed_case, other_worker_case,
+                 compound_case, pattern_case, unbound_case):
+        try:
+            case()
+        except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
+            failed.append(f"{scratch_rm_case.__name__}.{case.__name__}")
+            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
+            print(f"scope_guard: FAIL {scratch_rm_case.__name__}.{case.__name__}: {detail}", file=sys.stderr)
+    return failed
+
+
+def fail_closed_case(base: Path) -> None:
+    """binc-next Stage 7: when the guard itself fails, main() denies the call of an agent.
+
+    ScopeGuard.decide raises an error, and main() reads one event on stdin. With an agent_id, main() prints a
+    denial whose reason holds the type and the text of the error, and tells the worker to report a blocker. With no
+    agent_id, main() prints nothing on stdout and the error on stderr. A text on stdin that is no JSON gives a denial.
+    """
+    text = "the guard broke on purpose"
+
+    def run_main(stdin: str, raised: BaseException | None = None) -> tuple[str, str]:
+        def broken(self: ScopeGuard) -> dict | None:  # noqa: ARG001
+            raise raised if raised is not None else RuntimeError(text)
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(ScopeGuard, "decide", broken), mock.patch.object(sys, "argv", ["scope_guard.py"]), \
+                mock.patch.object(sys, "stdin", io.StringIO(stdin)), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            try:
+                main()
+            except BaseException as error:  # noqa: BLE001  # an error that leaves main() is the failure under test
+                raise AssertionError(f"main() lets {type(error).__name__}: {error} escape, and it must catch it "
+                                     f"for the stdin {stdin!r}") from error
+        return out.getvalue(), err.getvalue()
+
+    def denial_reason(stdin: str, why: str, raised: BaseException | None = None) -> str:
+        out, _ = run_main(stdin, raised)
+        try:
+            output = json.loads(out)["hookSpecificOutput"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise AssertionError(f"{why}: main() must print a denial, and it prints {out!r}") from error
+        reason = " ".join(output.get("permissionDecisionReason", "").split())
+        assert output.get("permissionDecision") == "deny" and "blocker" in reason, \
+            f"{why}: main() must print a denial that tells the worker to report a blocker, and it prints {output}"
+        return reason
+
+    event = {"session_id": "s1", "cwd": str(base), "hook_event_name": "PreToolUse", "tool_name": "Bash",
+             "tool_input": {"command": "ls"}}
+    agent_event = json.dumps({**event, "agent_id": "z1", "agent_type": "binc:machinist"})
+    reason = denial_reason(agent_event, "decide() raises for an agent")
+    assert "RuntimeError" in reason and text in reason, \
+        f"the denial of a call after decide() raises must name RuntimeError and {text!r}, and it reads {reason!r}"
+    # Hr.fail calls sys.exit(1), and a hook that exits 1 lets the call through.
+    reason = denial_reason(agent_event, "decide() exits 1 for an agent, as Hr.fail does", SystemExit(1))
+    assert "SystemExit" in reason, \
+        f"the denial of a call after decide() exits 1 must name SystemExit, and it reads {reason!r}"
+    out, err = run_main(json.dumps(event))
+    assert out == "" and text in err, \
+        f"decide() raises for the main session: main() must print nothing on stdout and the error on stderr, and " \
+        f"it prints {out!r} on stdout and {err!r} on stderr"
+    reason = denial_reason("{not json", "the event on stdin is no JSON")
+    assert "JSONDecodeError" in reason, \
+        f"the denial of an event that is no JSON must name JSONDecodeError, and it reads {reason!r}"
+
+
 def selftest() -> None:
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp).resolve()
@@ -633,10 +831,13 @@ def selftest() -> None:
 
         unsafe_commands = ("git push origin main", "git push --force", "git reset --hard HEAD~1",
                            "git clean -fdx", "rm -rf build", "cd x && rm -r y",
-                           "binc hr send w.md note.txt", "python3 plugins/binc/tools/binc hr send w.md -")
+                           "binc hr send w.md note.txt", "python3 plugins/binc/tools/binc hr send w.md -",
+                           "rm -f -r build", "rm build -r", "rm -f --recursive build", "rm build --rec",
+                           "rm build 2>&1 -r", "rm build &>/dev/null -r", "rm>/dev/null -r build")
         for command in unsafe_commands:
             assert bash(command), f"{command} was allowed"
-        for command in ("ls -la", "git status", "rm notes.txt", "python3 -m unittest", "git reset HEAD file"):
+        for command in ("ls -la", "git status", "rm notes.txt", "rm -f notes.txt", "rm a & ls -r", "ls rm.txt -R",
+                        "python3 -m unittest", "git reset HEAD file"):
             assert bash(command) is None, f"{command} was denied"
         assert bash("git push", agent_id=None) is None, "the main session was denied"
         # Step 8e: an agent that no binding claims is denied an unsafe command when its type starts with binc:.
@@ -768,6 +969,18 @@ def selftest() -> None:
             failed.append(message_guard_case.__name__)
             detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
             print(f"scope_guard: FAIL {message_guard_case.__name__}: {detail}", file=sys.stderr)
+        try:
+            failed += scratch_rm_case(base)
+        except (Exception, SystemExit) as error:  # noqa: BLE001  # a failed fixture: report it with the cases above
+            failed.append(scratch_rm_case.__name__)
+            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
+            print(f"scope_guard: FAIL {scratch_rm_case.__name__}: {detail}", file=sys.stderr)
+        try:
+            fail_closed_case(base)
+        except (Exception, SystemExit) as error:  # noqa: BLE001  # report the failing case with the cases above
+            failed.append(fail_closed_case.__name__)
+            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
+            print(f"scope_guard: FAIL {fail_closed_case.__name__}: {detail}", file=sys.stderr)
     if failed:
         sys.exit(f"scope_guard: selftest failed: {', '.join(failed)}")
     print("scope_guard: selftest passed")

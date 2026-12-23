@@ -3,11 +3,11 @@
 
 Runs as a PreToolUse hook on Edit, Write, NotebookEdit, SendMessage, and Bash. It denies a SendMessage of the main
 session to a bound worker that runs. It denies a push, a hard reset, a clean, a recursive rm, and binc hr send by each
-binc agent, bound or not. It denies an edit by a bound worker outside its paths, and an edit that removes a test or an
-assertion that a test file holds at HEAD, unless the binding allows test changes. A worker can change or remove each
-test and assertion that it added and did not commit. The record of the event's session gives the state folder and the
-tree. When a secondary instance shares the main worktree, its agents edit there only binc-out/<name>/ and the git
-folder, bound or not. A denied call never reaches PostToolUse, so the guard writes its own ledger line.
+binc agent, bound or not, except one plain rm -r of a bound worker on paths in its own scratch folder. It denies an
+edit by a bound worker outside its paths, and an edit that removes a test or an assertion that a test file holds at
+HEAD, unless the binding allows test changes. A worker can change or remove each test and assertion that it added and
+did not commit. When a secondary instance shares the main worktree, its agents edit there only binc-out/<name>/ and the
+git folder, bound or not. A denied call never reaches PostToolUse, so the guard writes its own ledger line.
 Usage: scope_guard.py < hook input | scope_guard.py --selftest
 """
 
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import subprocess
 import sys
 from collections import Counter
@@ -34,15 +35,21 @@ from hr_ledger import binding_root  # noqa: E402
 
 # Commands that no binc agent runs, bound or not. The Chief Engineer pushes and resets, with the Client's permission.
 # Only the Chief Engineer sends to an inbox. A send is binc hr or hr.py, an optional --session and its value, and send.
+# In rm -r, an & ends the command only when it is no part of the redirection >&, <&, or &>. Each character of the text
+# between rm and the option matches one alternative only, so a long run of >&> cannot make the search slow. The word
+# rm ends at white space or at a redirection, so a file name such as rm.txt is no match.
 UNSAFE = [(re.compile(pattern), label) for pattern, label in (
     (r"\bgit\s+push\b", "git push"),
     (r"\bgit\s+reset\b[^;&|]*--hard\b", "git reset --hard"),
     (r"\bgit\s+clean\b", "git clean"),
-    (r"\brm\s+(?:-\w*[rR]\w*|--recursive)\b", "rm -r"),
+    (r"(?<![\w-])rm(?=[\s<>&])(?:[^;&|\n]|(?<=[<>])&|(?<![<>])&(?=>))*?\s(?:-\w*[rR]\w*|--r[a-z]*)\b", "rm -r"),
     (r"\b(?:binc\s+hr|hr\.py)\s+(?:--ses\w*(?:\s+|=)\S+\s+)?send\b", "binc hr send"),
 )]
 # The opener of a heredoc: <<WORD, <<-WORD, <<'WORD', or <<"WORD". A here-string <<< is not one.
 HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"]?)(\w+)\1")
+# The characters that a plain rm -r in a scratch folder never holds: a line break, a second command, a redirection,
+# a substitution, a glob, and an escape.
+NOT_PLAIN = set("\n\r\0;&|<>$`(){}*?[]~\\")
 
 
 @dataclass
@@ -103,7 +110,8 @@ class ScopeGuard:
         A send is binc hr send, which puts a message in the inbox of a worker.
         The guard reads the whole text of the command, heredoc text included.
         When each unsafe text is in a heredoc body, the ledger line has the key
-        unsafe_data in place of unsafe.
+        unsafe_data in place of unsafe. A bound worker can run one plain rm -r
+        on paths inside its own scratch folder, with no ledger line.
         """
         command = (self.event.get("tool_input") or {}).get("command", "")
         found = [label for pattern, label in UNSAFE if pattern.search(command)]
@@ -116,12 +124,51 @@ class ScopeGuard:
         binding = hr.binding_for_agent(state, agent_id)
         if binding is None and not (self.event.get("agent_type") or "").startswith("binc:"):
             return None
+        if binding is not None and found == ["rm -r"] and self.in_own_scratch(command, state, binding, cwd):
+            return None
         labels = "`, `".join(found)
         reason = (f"binc HR: the text of this command holds `{labels}`, and a worker never runs that. The guard reads "
                   "the whole command, heredoc text included. Write a file with the Edit or the Write tool, never with "
                   "a script inside a Bash command. Only the Chief Engineer runs such a command. Report what you need "
                   "as a blocker.")
         return self.deny(state, binding, "Bash", command[:200], reason, **{key: found})
+
+    def in_own_scratch(self, command: str, state: Path, binding: dict, cwd: Path) -> bool:
+        """Return True when command is one plain rm with one path or more, each inside a scratch folder of binding.
+
+        A scratch folder is the folder of an absolute glob of binding that ends
+        with /** and is directly in scratch/ of state. A path is never that
+        folder itself. A word before -- that starts with -, other than a bare -,
+        is an option at each place. Each other word after rm is a path.
+        The path and the link at its end, each resolved from cwd, are inside.
+        A text that shlex cannot split is not plain.
+        """
+        if NOT_PLAIN & set(command):
+            return False
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            return False
+        if not words or words[0] != "rm":
+            return False
+        paths, options = [], True
+        for word in words[1:]:
+            if options and word == "--":
+                options = False
+            elif not (options and word.startswith("-") and word != "-"):
+                paths.append(word)
+        if not paths:
+            return False
+        root = (state / "scratch").resolve()
+        folders = [folder for folder in (Path(glob).parent.resolve() for glob in binding["paths"]
+                                         if glob.endswith("/**") and Path(glob).is_absolute())
+                   if folder.parent == root]
+        try:
+            targets = [target for path in (cwd / word for word in paths)
+                       for target in (path.resolve(), path.parent.resolve() / path.name)]
+        except (OSError, RuntimeError):  # a symlink loop in a path: the guard keeps its deny
+            return False
+        return all(any(target != folder and target.is_relative_to(folder) for folder in folders) for target in targets)
 
     def check_message(self) -> dict | None:
         """Deny a SendMessage of the main session to a bound worker that runs, and write no ledger line.
@@ -246,6 +293,12 @@ def denial(reason: str) -> dict:
                                    "permissionDecisionReason": reason}}
 
 
+def fault_denial(error: BaseException) -> dict:
+    """Return the denial of a call after the guard itself fails with error, which names its type and text."""
+    return denial(f"binc: the scope guard failed with {type(error).__name__}: {error}. When it fails, it denies "
+                  "the call of each agent. Report this error as a blocker.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--selftest", action="store_true", help="Run the self-test and exit.")
@@ -254,7 +307,19 @@ def main() -> None:
         import scope_guard_test
         scope_guard_test.selftest()
         return
-    decision = ScopeGuard(ScopeGuardParams(event=json.load(sys.stdin))).decide()
+    try:
+        event = json.load(sys.stdin)
+    except Exception as error:  # noqa: BLE001  # an event that the guard cannot read can come from an agent
+        print(json.dumps(fault_denial(error)))
+        return
+    try:
+        decision = ScopeGuard(ScopeGuardParams(event=event)).decide()
+    # Hr.fail exits 1. Assumed: Claude Code lets a call through when its hook exits 1.
+    except (Exception, SystemExit) as error:  # noqa: BLE001
+        if not (isinstance(event, dict) and event.get("agent_id")):
+            print(f"scope_guard: {type(error).__name__}: {error}", file=sys.stderr)
+            return
+        decision = fault_denial(error)
     if decision:
         print(json.dumps(decision))
 

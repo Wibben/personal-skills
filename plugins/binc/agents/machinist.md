@@ -42,8 +42,9 @@ Start it with a `DONE` or a `FAILED` message, as "Messages" in
 - You write each check script of your own in the scratch folder that your
   brief names, with the Write tool. That folder is in your binding. The
   session's scratchpad folder and `/tmp` are not. When a run needs an
-  empty folder, you make a new subfolder, because the scope guard denies
-  a recursive `rm`.
+  empty folder, you make a new subfolder. You can also delete the old one
+  with one plain `rm -r` command on a path inside the scratch folder.
+  The scope guard denies each other recursive `rm`.
 
 ## Your KPI
 
@@ -66,7 +67,8 @@ HR also measures `escaped`: the share of your stages whose commit later turns ou
 - Do not write a file with a script inside a Bash command, such as a
   heredoc. Use the Edit or the Write tool. The scope guard reads the
   whole command, heredoc text included, and it denies a command whose
-  text holds a command that a worker never runs.
+  text holds a command that a worker never runs. To search for such a
+  text, use the Grep tool, not `grep` in Bash.
 
 Read your personnel file first, and end with your performance report.
 Follow the company policy in `policy.md`. Your personnel file gives its path.

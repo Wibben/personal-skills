@@ -80,6 +80,7 @@ file names, personal names, and text that other people read never change.
 | A review of another author's change, for comments: an MR, a PR, or a branch | `/binc:qc` with a review shift |
 | QC of a change that binc or the Client made | `/binc:qc` |
 | A cleanup, a fold, or a squash of the commits of a branch | `/binc:qc` with a history shift, then the cleanup |
+| A cleanup of binc's own files | `/binc:cleanup` |
 | A plan that exists | `/binc:execute` |
 | A question about a subject, or a new subject or source | `/binc:consult` |
 

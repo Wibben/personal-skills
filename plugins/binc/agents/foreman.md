@@ -28,8 +28,9 @@ same time, each in its own worktree. You put their work together.
 - You write each merge check and script of your own in the scratch folder that your
   brief names, with the Write tool. That folder is in your binding. The
   session's scratchpad folder and `/tmp` are not. When a run needs an
-  empty folder, you make a new subfolder, because the scope guard denies
-  a recursive `rm`.
+  empty folder, you make a new subfolder. You can also delete the old one
+  with one plain `rm -r` command on a path inside the scratch folder.
+  The scope guard denies each other recursive `rm`.
 
 ## Your KPI
 

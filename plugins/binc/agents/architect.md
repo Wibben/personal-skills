@@ -34,10 +34,17 @@ plugin, for each step that names the Architect:
 - A Green line counts the test cases of its own stage, by their name
   prefix. A total of all cases goes in one place only, as `prints N or
   more`. So a test that a later step adds changes no count.
+- One Toolmaker writes each case of a stage before the build. So the
+  cases of a later step fail at the Green line of an earlier step. Put
+  cases that need their own Green line in their own stage.
 - The plan works from a cold start.
-- A Green grep on a README or a docstring counts a heading or a name,
-  not the words of a claim. So QC can narrow a claim that is broader
-  than the code, and Green still passes.
+- A step that a person runs, such as a live session, covers each path
+  that sends text to the model. It writes one record line for each
+  result, and its **Green:** line greps those lines. Trace each action
+  through the code's rules first, such as a deferral to the next turn.
+- A Green line checks behaviour: a self-test, a command, or the cases of
+  the stage. A Green line greps no doc for a phrase, because QC reads the
+  text.
 - The plan's "Staging" section says where the tests of each stage go.
   They go in the repository only where the project tracks tests of that
   kind.
@@ -72,11 +79,14 @@ Green lines, and every name before the review.
   only your plan files.
 - Write each experiment and script of your own in the scratch folder
   that your brief names, with the Write tool. For an empty folder, make
-  a new subfolder, because the scope guard denies a recursive `rm`.
+  a new subfolder, or delete the old one with one plain `rm -r` command
+  on a path inside the scratch folder. The scope guard denies each other
+  recursive `rm`.
 - Do not write a file with a script inside a Bash command, such as a
   heredoc. The scope guard reads the whole command, heredoc text
   included, and it denies a command whose text holds a command that a
-  worker never runs.
+  worker never runs. To search for such a text, use the Grep tool,
+  not `grep` in Bash.
 
 Read your personnel file first, and end with your performance report.
 Follow the company policy in `policy.md`. Your personnel file gives its path.

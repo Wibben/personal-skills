@@ -34,7 +34,7 @@ const LENSES = [
   },
   {
     name: 'the Pruner',
-    lens: `scope and simplicity. Ask of every stage, step, and design point: does the goal need it? Look for:
+    lens: `scope, simplicity, and test economy. Ask of every stage, step, and design point: does the goal need it? Look for:
 - a stage, step, option, or abstraction that the work items do not ask for
 - new code where the plan's "What to build on" or the repository already has a helper
 - a design that is more complex than the goal needs
@@ -42,7 +42,13 @@ const LENSES = [
 - a reason given more than once, or a "do not" with no real temptation behind it
 - an Extension point bullet with a future use that names no source: a ticket, the Client's words, or code that already repeats the shape
 - a requirement to keep an incidental property of the old code, such as option order or exact output text, with no consumer named for it
-A structure that an Extension point bullet names, with a source for each use, is not over-engineering. Do not report it as one.`,
+- a test case that pins text, wording, a constant, or a word count of a doc
+- two cases, or a case and a Green clause, that check one behaviour
+- a new test file or a new helper, where a case that exists can take the check
+- a Green clause that greps a doc for a phrase, where QC reads the diff
+- a check that runs a tool on files that the stage does not change
+A structure that an Extension point bullet names, with a source for each use, is not over-engineering. Do not report it as one.
+Keep each test that protects real behaviour, and each rule of the Client. Do not report them.`,
   },
   {
     name: 'the New Hire',

@@ -372,13 +372,17 @@ class QcCleanup:
         write_whole(made, json.dumps({"worktrees": entries}, indent=2) + "\n")
         print(f"qc_cleanup: recorded {len(found)} worktrees")
 
-    def sweep(self, old_head: str | None) -> None:
+    def sweep(self, old_head: str | None, only: set[str] | None = None) -> list[tuple[str, str]]:
         """Remove the worktrees, the branches, and the scratch folders that binc made, and print a line for each.
 
         The candidates are each linked worktree under the shift root, and each recorded worktree, but never the
         tree of the repository. A candidate with changes goes only when the tree of the repository holds the same
         bytes for each changed path. The branch of a recorded worktree goes when no worktree uses it and HEAD,
-        old_head, or a remote holds each of its commits. A dry run changes nothing.
+        old_head, or a remote holds each of its commits. With only, an item goes only when only holds its path or
+        its ref. A dry run changes nothing.
+
+        Returns:
+            The kind and the path or the ref of each item that went, or that a dry run would remove.
         """
         dry_run = self.params.dry_run
         removed, kept = ("would remove", "would keep") if dry_run else ("removed", "kept")
@@ -393,9 +397,11 @@ class QcCleanup:
         # A dry run does not prune, so it skips the entries that the prune removes.
         listed = [entry for entry in self.worktrees() if "prunable" not in entry]
         gone: set[Path] = set()
+        items: list[tuple[str, str]] = []
         for entry in listed[1:]:
             path = Path(entry["worktree"]).resolve()
-            if path == top or not (path.is_relative_to(root) or path in recorded):
+            if path == top or not (path.is_relative_to(root) or path in recorded) \
+                    or (only is not None and entry["worktree"] not in only):
                 continue
             try:
                 status = self.names("-C", entry["worktree"], "status", "--porcelain=v1", "-z", "-uall")
@@ -417,11 +423,13 @@ class QcCleanup:
                 continue
             print(f"qc_cleanup: {removed} worktree {entry['worktree']}")
             gone.add(path)
+            items.append(("worktree", entry["worktree"]))
         used = {entry.get("branch") for entry in listed if Path(entry["worktree"]).resolve() not in gone}
         branches = 0
         for entry in entries:
             ref = entry.get("branch")
-            if not isinstance(ref, str) or self.probe("rev-parse", "-q", "--verify", ref) is None:
+            if not isinstance(ref, str) or self.probe("rev-parse", "-q", "--verify", ref) is None \
+                    or (only is not None and ref not in only):
                 continue
             name = ref.removeprefix("refs/heads/")
             if ref in used:
@@ -433,6 +441,7 @@ class QcCleanup:
                     self.git("branch", "-D", name)
                 print(f"qc_cleanup: {removed} branch {name}")
                 branches += 1
+                items.append(("recorded branch", ref))
         if not dry_run and entries:
             alive = {Path(entry["worktree"]).resolve() for entry in listed} - gone
             entries = [entry for entry in entries if Path(entry["path"]).resolve() in alive
@@ -445,14 +454,17 @@ class QcCleanup:
         scratch = state / "scratch"
         # The sweep follows no link, neither the scratch folder nor an entry in it, so it removes nothing outside
         # the state folder.
-        folders = sorted(path for path in scratch.iterdir() if path.is_dir() and not path.is_symlink()) \
+        folders = sorted(path for path in scratch.iterdir() if path.is_dir() and not path.is_symlink()
+                         and (only is None or str(path) in only)) \
             if scratch.is_dir() and not scratch.is_symlink() else []
         for path in folders:
             if not dry_run:
                 shutil.rmtree(path)
             print(f"qc_cleanup: {removed} scratch folder {path}")
+            items.append(("scratch folder", str(path)))
         counts = f"{len(gone)} worktrees, {branches} branches, {len(folders)} scratch folders"
         print(f"qc_cleanup: dry run, would sweep {counts}" if dry_run else f"qc_cleanup: swept {counts}")
+        return items
 
     def merged(self, candidate: Path, tree: Path) -> bool:
         """Return True when both paths hold the same bytes, or when neither exists."""

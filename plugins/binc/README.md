@@ -19,7 +19,7 @@ moves through the company.
 
 ## Status
 
-Version 0.3.0.
+Version 0.4.0.
 
 ## Install
 
@@ -78,6 +78,7 @@ Skills and workers run every script through `binc`, never by path.
 
 | Command | Does |
 |---|---|
+| `binc cleanup` | Reports each item that binc left behind and that is old. An item is a worktree, a branch, a scratch folder, a shift folder, a handoff, a binding, and a file of `binc-out`. It writes the list to the state folder, and removes nothing. `--days N` sets the age of an old item, and the default is 7. `--ledgers` also reports the old ledger files. `--apply` removes each item of the last report that a new report still holds. `--selftest` runs its self-test. `--help` lists the options |
 | `binc commit amend` | Amends HEAD, and links each HR task record of the old commit to the new commit. `--all` stages each change of the worktree first, and `--message FILE` gives the new message. `--selftest` runs its self-test. `--help` lists the options |
 | `binc consult <command>` | Keeps each subject's knowledge store: subjects, sources, facts, and the digest that workers read. `binc consult --help` lists the commands |
 | `binc finance <command>` | Prints each role's tier and effort under a profile, checks a model assignment, and reports the tokens and the cost of each role for a period. `binc finance payroll` prints the tokens and the cost of each department, role, and model. `binc finance --help` lists the commands |
@@ -104,6 +105,7 @@ Chief Engineer's part.
 
 | Skill | First output |
 |---|---|
+| `/binc:cleanup [days]` | A table with the count of the old items of each kind, and one question: remove each listed item, or remove nothing |
 | `/binc:execute <plan> [stage N]` | The stage's **Result:** line and the Machinist that builds it |
 | `/binc:finance` | A table of each role with its model, effort, and reason |
 | `/binc:consult <subject> <question>` | The Consultant's answer, with the fact or source of each claim |
