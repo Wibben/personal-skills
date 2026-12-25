@@ -82,6 +82,8 @@ flowchart LR
     tools --> build[Build<br/>HR watches]
     build --> commit([Cold read, then<br/>commit by mode])
     commit --> shift[QC shift<br/>with Green]
+    commit -.-> ahead[Toolmaker of the<br/>next stage: tests in<br/>its ahead worktree]
+    ahead -. lands .-> tools
     shift --> green[Green again]
     green --> amend([Commit QC edits:<br/>by mode])
     amend --> ticket[Ticket update]
@@ -98,6 +100,12 @@ The Client picks the mode when execution starts:
   next stage. It never pushes.
   It pauses for the Client in the six cases of
   [Modes](../skills/execute/SKILL.md#modes).
+
+In `independent` mode, the commit of a stage also starts the Toolmaker of
+the next stage in its ahead worktree. Its tests land in the main tree at
+the Tools step of that stage.
+[The Toolmaker one stage ahead](../skills/execute/SKILL.md#the-toolmaker-one-stage-ahead)
+has the conditions.
 
 In `independent` mode, a plan can put independent stages in tiger teams.
 A group has 2 or 3 tiger teams. Each tiger team builds its stages in its
@@ -216,6 +224,10 @@ ranks above its crew: a more capable model, or the
 same model at a higher effort. The Chief Inspector ranks above the
 Inspectors, and the Principal above the Tech Leads. With one model, every
 role uses it.
+
+Under `lean` and `standard`, the pick of the
+[role probes](../skills/finance/SKILL.md#role-probes) replaces the model
+of a role's tier, and only the Client starts the probes.
 
 After each plan, Finance prints the payroll report: the tokens and the
 cost of each department, role, and model. A `Stop` hook and

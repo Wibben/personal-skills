@@ -254,7 +254,12 @@ binc hr report <worker> '{"did": "...", "learned": "...", "blockers": "...", "pa
     worker in the session's ledger that comes after the worker's last
     recorded task. A resumed agent writes one line for each run, so each
     run counts once. Record each task before the worker starts its next
-    task. The ledger line of a worker with no binding does not name the
+    task. The one exception is the Toolmaker in an ahead worktree, as
+    "The Toolmaker one stage ahead" in `/binc:execute` describes. It
+    starts the tests of stage N+1 before the record of stage N. When its
+    run ends before that record, the record of stage N holds the tokens
+    of the run. Each run still counts once in the totals of the worker.
+    The ledger line of a worker with no binding does not name the
     worker. For such a worker, give `agent_id` from the result of the
     Agent tool.
   - **A worker in a workflow:** run `binc hr tokens <run folder>` after the

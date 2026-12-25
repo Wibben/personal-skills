@@ -39,8 +39,9 @@ When the file exists, run the command of step 6 on it:
 
 - **No `finance.json` in the project:** if `$BINC_HOME/finance.json` has
   the same models and profile, copy it. `BINC_HOME` defaults to
-  `~/.claude/binc`. Otherwise, run the steps in the next section. After a
-  copy, run the command of step 6 on the copy.
+  `~/.claude/binc`. A `$BINC_HOME/finance.json` with no `models` is no
+  assignment to copy. Otherwise, run the steps in the next section. After
+  a copy, run the command of step 6 on the copy.
 - **The available models differ from its `models` list:** run the steps.
 - **`roles.json` has a role that its `roles` lacks:** run the steps.
 - **The profile differs from its `profile`:** run the steps.
@@ -48,6 +49,16 @@ When the file exists, run the command of step 6 on it:
   has no `prices`, or `prices.as_of` is more than 30 days old or is
   after today. Do only step 3, and then step 6.
 - **Otherwise:** use it as it is.
+
+The role probes are due in each of these cases:
+
+- `$BINC_HOME/finance.json` has no `probes`.
+- The available models differ from `probes.models`.
+- A model of `probes.models` has a release after `probes.as_of`.
+
+When they are due, tell the Client one time in the task, with the
+estimate of [Role probes](#role-probes). Then continue with the case of
+the first list.
 
 The profile is the `budget_profile` option, `${user_config.budget_profile}`.
 A profile that the Client gives for one task overrides the option for that
@@ -93,12 +104,16 @@ task.
    ```
 
    It prints one line for each role: the role, its tier, and its effort.
-   `standard` uses each role's needs as given. `lean` moves each role down
+   Under `lean` and `standard`, a role with a pick of the role probes gets
+   a fourth word: the model of the pick. `standard` uses each role's needs as given. `lean` moves each role down
    one tier and one effort level, and `max` moves it up one level. Neither
    goes past the end of a scale.
 5. **Write `finance.json`.** Give each role the model of its tier, the
    effort from step 4, and a reason of one line. List `models` from the
    most capable to the least.
+   - A role with a fourth word in step 4 gets that model, not the model
+     of its tier. Its reason names the role probes and their
+     `probes.as_of`, such as `pick of the role probes of 2026-12-24`.
    - A judge ranks above its crew: a more capable model, or the
      same model at a higher effort. The Chief Inspector ranks above the
      inspectors, and the Principal above the Tech Leads. A judge on its
@@ -126,6 +141,121 @@ for a model that has no alias.
 
 Write `$BINC_HOME/finance.json` only when the Client asks for it. That file
 holds the defaults for every project.
+
+## Role probes
+
+A role probe measures how well a model does the work of a role. Each
+probe is one agent on one fixed task, and a script gives its score from 0
+to 1, with no judge. Five roles get a probe: `machinist`, `toolmaker`,
+`inspector`, `chief-inspector`, and `technician`. The other roles keep
+the model of their tier.
+
+`binc finance probe pick` picks the cheapest model of each role whose
+mean score is at most 0.10 less than the best mean. A role whose best
+mean is less than 0.5 gets no pick. The picks go to `probes` in
+`$BINC_HOME/finance.json`, and step 4 of "The steps" prints them.
+
+Finance never starts the probes by itself. Only the Client starts them.
+The Chief Engineer does these steps. `<date>` is the date of today, as
+`YYYY-MM-DD`.
+
+1. Tell the Client the count of runs and the estimate: 60 agents, and
+   about $30 to $100. Start only when the Client says so.
+2. Start a period, and make the run folders:
+
+   ```sh
+   binc hr period start probes-<date>
+   binc finance probe prepare --out "$BINC_HOME/probes/<date>"
+   ```
+
+3. Run `workflows/probes.js` one time for each role. As `args.runs`, give
+   the entries of `runs` in `$BINC_HOME/probes/<date>/runs.json` that
+   have that role. One run of the workflow has 12 agents. The Client can
+   stop after the first role. Keep the output file of each run.
+4. Score the runs, and pick the models:
+
+   ```sh
+   binc finance probe score "$BINC_HOME/probes/<date>" <output>...
+   binc finance probe pick "$BINC_HOME/probes/<date>"
+   ```
+
+   Give the output files of all the workflow runs to one `score` call. A
+   run that no output file holds scores 0. Show the lines to the Client.
+5. End the period, and get the cost:
+
+   ```sh
+   binc hr period end
+   binc finance payroll --period probes-<date>
+   ```
+
+   The block UNRECORDED shows the cost of the probe agents.
+6. Offer the team check to the Client before you write the picks: see
+   "Team check". Write the picks only when the Client approves them.
+
+   ```sh
+   binc finance probe pick "$BINC_HOME/probes/<date>" --write
+   ```
+
+   Then do steps 4 to 6 of "The steps" for the project.
+
+The workflow has these limits:
+
+- It has no time limit for an agent, because the Workflow tool gives
+  none. An agent that never returns keeps its run of the workflow from
+  ending.
+- A run whose agent fails or returns nothing gets the answer `null`, and
+  scores 0. The workflow does not start it again as another agent type.
+- A reply of a wrong form goes to `score` as the answer. `score` gives it
+  0, and names the cause in `detail`.
+
+## Team check
+
+The team check builds the sample task of the probes with three teams, and
+compares their results. Each team is a new git repository with
+`SPEC.md` and the plan `binc-out/pebble_plan.md`. Each team has a
+`finance.json` of its own, with the profile `standard`:
+
+- `top` puts each role on the first model of the probes.
+- `pick` puts each probed role on its pick, and each other role on the
+  model of the project's `finance.json`.
+- `cheap` puts each role on the last model of the probes.
+
+Finance never starts the team check by itself. binc starts no session of
+a team. The Chief Engineer does these steps. `<date>` is the date of
+today, as `YYYY-MM-DD`.
+
+1. Tell the Client the estimate: three teams of three stages, and about
+   $100 to $200. Start only when the Client says so.
+2. Make the three teams:
+
+   ```sh
+   binc finance probe teams prepare --out "$BINC_HOME/teams/<date>" \
+     --picks "$BINC_HOME/probes/<date>"
+   ```
+
+   The project's `finance.json` must have prices of the last 30 days.
+   Show the Client the three folders that the last three lines name. In
+   each folder, the Client starts one Claude Code session, and runs
+   `/binc:execute binc-out/pebble_plan.md` in `independent` mode. Then
+   wait for the Client.
+3. When the Client says that the three teams finished their plans,
+   compare the teams:
+
+   ```sh
+   binc finance probe teams compare "$BINC_HOME/teams/<date>"
+   ```
+
+   Each team gets one line: the hidden checks that pass, the
+   `green_first_try` share of its Machinists, its cost, and its count of
+   stages. A line `<team> failed: <checks>` follows when a hidden check
+   fails. The failed hidden checks of a team are its escaped defects.
+   `hidden unknown` means that the hidden checks gave no count. A cost of
+   `unknown` means that a record of the team has no price.
+4. Tell the Client to run `binc finance payroll` in each team folder.
+   That report adds the cost of each Chief Engineer.
+
+If a team session builds its `finance.json` again, stop and ask the
+Client: the result of that team does not count.
 
 ## How callers use the assignment
 

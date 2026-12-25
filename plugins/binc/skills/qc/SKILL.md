@@ -283,8 +283,9 @@ the tree of the session:
    tell the Client that QC needs them committed, and stop. The tree stays
    clean for the whole shift. For a stage shift, no Toolmaker and no
    Machinist of the next stage in the same tree starts before the QC
-   edits are in the stage commit. The rule is for one tree: a tiger team
-   in another worktree continues.
+   edits are in the stage commit. The rule is for one tree. A tiger team
+   in another worktree continues, and so does the Toolmaker of the next
+   stage in its ahead worktree.
 2. **Find the base.**
    - A plan stage: the commit before the stage commit.
    - An MR or PR: `git merge-base <target branch> <branch>`. The target

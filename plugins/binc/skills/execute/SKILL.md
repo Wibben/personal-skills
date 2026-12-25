@@ -43,10 +43,17 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
      in that stage's commit. The rule on overlap is for one tree. A
      stage's QC shift can run while the Green check of the same stage
      runs. It never overlaps the Toolmaker or the Machinist of the next
-     stage in the same tree.
+     stage in the same tree. The Toolmaker of the next stage can run in
+     its ahead worktree, as
+     [The Toolmaker one stage ahead](#the-toolmaker-one-stage-ahead)
+     describes.
 2. **Tools.** When the stage adds or changes behaviour that a test can
    check, staff a Toolmaker first: keep one with a clean record, or run
-   `binc hr hire toolmaker`. Run `binc hr bind <worker> binc:toolmaker
+   `binc hr hire toolmaker`. When `git worktree list` shows the ahead
+   worktree of this stage, land its tests in place of a new Toolmaker
+   run, as
+   [The Toolmaker one stage ahead](#the-toolmaker-one-stage-ahead)
+   describes. Run `binc hr bind <worker> binc:toolmaker
    --paths <test globs> <state>/scratch/<stage>-tools/**`, with the last
    glob as an absolute glob. That folder is the Toolmaker's scratch
    folder, for the wrong builds that it tries its tests on. Never add it
@@ -125,6 +132,9 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
      `binc message check <file>` on the file of the draft message, and fix
      each `long:` line, unless the project rules give another commit
      format.
+   - When the next stage qualifies, start its Toolmaker in the ahead
+     worktree now. Follow
+     [The Toolmaker one stage ahead](#the-toolmaker-one-stage-ahead).
 5. **QC shift with Green.**
    - Make the shift folder with `mkdir -p "$qc"`, as "Run a shift" in
      `qc/SKILL.md` does. Write the Green script with
@@ -198,8 +208,11 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
    record after it, so that `commit` is the hash that the stage keeps.
    Record the QC workers of the shift now too, as step 9 of `qc/SKILL.md`
    describes. Leave `tokens` out: HR takes the
-   tokens of a bound worker from the ledger, as `/binc:hr` describes. The
-   Machinist's metric is `green_first_try`. The Toolmaker's metric is
+   tokens of a bound worker from the ledger, as `/binc:hr` describes. A
+   Toolmaker run in an ahead worktree can end before this step. Then the
+   Toolmaker's record of this stage holds the tokens of that run, as
+   [The Toolmaker one stage ahead](#the-toolmaker-one-stage-ahead)
+   describes. The Machinist's metric is `green_first_try`. The Toolmaker's metric is
    `fail_to_pass`: each of its tests that fails before the build and
    passes after the stage's Green run, out of the tests that it wrote.
    The Machinist's record carries its `past_plan` list, and a test of a
@@ -285,6 +298,85 @@ The Chief Engineer's context holds only these messages and the
 Foreman's report, never a Machinist's work. The Foreman's first Green
 result is the `green_first_try` metric of the Foreman and of each
 Machinist of the stage.
+
+## The Toolmaker one stage ahead
+
+The Toolmaker of stage N+1 can write its tests while the QC shift of
+stage N runs. It works in an ahead worktree, so the main tree stays clean
+for the QC shift. binc keeps no mark in the plan file. The ahead worktree
+shows that tests wait, and uncommitted tests in the main tree show that
+they landed.
+
+1. **When.** Stage N+1 qualifies when each of these is true. A quick
+   change has one stage, so it never qualifies.
+   - The mode is `independent`, and the instance is the primary
+     instance. In `staged` mode, the build loop stays serial.
+   - Stage N and stage N+1 are on the main line, and stage N+1 is no
+     sync stage.
+   - Stage N+1 has behaviour that a test can check.
+2. **Start.** Do these steps after the commit of step 4 of stage N, and
+   before the QC shift of step 5:
+   1. Run `binc ahead start <plan file> <N+1>` in the main tree. The last
+      line of its output is the path of the ahead worktree. The worktree
+      holds the build of stage N, so each test fails for the reason that
+      stage N+1 is missing. When the command refuses, it prints
+      `ahead: <reason>` and exits 1. Then stage N+1 does step 2 of the
+      build loop with no ahead worktree.
+   2. Bind the Toolmaker with `--tree <worktree>`, the test globs of
+      stage N+1, and the absolute scratch glob
+      `<state>/scratch/stage-<N+1>-tools/**`. Step 2 of the build loop
+      gives the form of the command and the test globs.
+   3. Start the Toolmaker in the background with the heading of stage
+      N+1, the plan path, the path of its scratch folder, and the
+      worktree. The brief tells it to start each Bash command with
+      `cd <worktree>`.
+   4. Run `binc hr bound <worker>`. Then start the QC shift.
+3. **While it runs.** A fix that Green needs does not wait. Work of
+   stage N that needs the Toolmaker waits for its report. That work is
+   the missing work of the QC shift, and a new start of the stage. A new
+   start of stage N keeps the ahead worktree of stage N+1. It starts no
+   second one after the new commit.
+4. **Land.** In step 2 of stage N+1, after the check of step 1, do these
+   steps in order:
+   1. Wait for the report of the ahead Toolmaker.
+   2. Run
+      `binc ahead land --out <state>/handoffs/stage-<N+1>/ahead <plan file> <N+1>`
+      in the main tree. It prints one line for each file that the
+      Toolmaker changed: `landed: <path>`, `merged: <path>`, or
+      `conflict: <path>`. The last line gives the counts. For a
+      conflict, it leaves that path of the main tree as it is, and copies
+      the Toolmaker's file to the same path in the `--out` folder. It
+      still lands and merges the other files. It never
+      deletes a file of the main tree. It removes the ahead worktree, and
+      exits 1 when a conflict exists.
+   3. Bind the Toolmaker again to the test globs of stage N+1 in the
+      main tree, with no `--tree`: `land` removed the tree of its
+      binding.
+   4. Run each test once, as step 2 describes. Each one must fail, with
+      the failure that names the missing behaviour.
+5. **Revise.** A mismatch is a `conflict:` line, a test that passes, or
+   a test that fails for another reason. It shows that the QC edits or a
+   fix of stage N changed what the test relies on. The Toolmaker has the
+   binding of part 4. Resume it with `SendMessage`, with the lines of
+   `land`, the `--out` folder, and the output of the tests. After a
+   restart of the session, start a new Toolmaker agent with the brief of
+   step 2 and the same inputs. Then check the tests again.
+6. **A cold start.** At the start of a stage in a new session,
+   `git worktree list` can show the ahead worktree of that stage. No
+   Toolmaker runs there, so land it with no wait. The Toolmaker then
+   writes each test that is missing, in step 2. An ahead worktree of
+   another stage stays.
+7. **Limits.**
+   - A tiger team stage keeps the Tools step of the build loop.
+   - A split stage changes nothing. The Toolmaker starts at the stage
+     commit, and its tests land before the parts of the next stage
+     start. The sweep of a split stage runs before the stage commit, so
+     it finds no ahead worktree.
+   - For tests outside the repository, the Toolmaker's test glob is
+     `<state>/handoffs/stage-<N+1>/**`, and `land` has no file to move.
+   - When the ahead run ends before step 8 of stage N, the record of
+     stage N holds its tokens. Each run still counts once in the totals
+     of the worker.
 
 ## Tiger teams
 

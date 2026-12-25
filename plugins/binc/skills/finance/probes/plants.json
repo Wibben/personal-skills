@@ -1,0 +1,191 @@
+{
+  "mutants": [
+    {
+      "id": "m1",
+      "rule": "S2",
+      "file": "peb_store.py",
+      "old": "paid = min(level.short, entry.grams)",
+      "new": "paid = 0"
+    },
+    {
+      "id": "m2",
+      "rule": "S3",
+      "file": "peb_store.py",
+      "old": "levels[key] = _use(level, entry)",
+      "new": "levels[key] = _use(level, entry) if key in levels else level"
+    },
+    {
+      "id": "m3",
+      "rule": "S3",
+      "file": "peb_store.py",
+      "old": "short = level.short if \"spoil\" in entry.tags else level.short + entry.grams - taken",
+      "new": "short = level.short + entry.grams - taken"
+    },
+    {
+      "id": "m4",
+      "rule": "S3",
+      "file": "peb_store.py",
+      "old": "return Level(level.grams - taken, short, level.tags)",
+      "new": "return Level(level.grams - taken, short, _joined(level.tags, entry.tags))"
+    },
+    {
+      "id": "m5",
+      "rule": "S4",
+      "file": "peb_store.py",
+      "old": "levels[key] = Level(entry.grams, 0, level.tags)",
+      "new": "levels[key] = Level(entry.grams, level.short, level.tags)"
+    },
+    {
+      "id": "m6",
+      "rule": "S5",
+      "file": "peb_store.py",
+      "old": "there.short + moved.short,",
+      "new": "there.short,"
+    },
+    {
+      "id": "m7",
+      "rule": "S5",
+      "file": "peb_store.py",
+      "old": "_joined(there.tags, moved.tags))",
+      "new": "_joined(moved.tags, there.tags))"
+    },
+    {
+      "id": "m8",
+      "rule": "S6",
+      "file": "peb_store.py",
+      "old": "Level(level.grams + entry.grams - paid,",
+      "new": "Level(level.grams + entry.grams,"
+    },
+    {
+      "id": "m9",
+      "rule": "S6",
+      "file": "peb_store.py",
+      "old": ") > _SHELF_GRAMS:",
+      "new": ") >= _SHELF_GRAMS:"
+    },
+    {
+      "id": "m10",
+      "rule": "S7",
+      "file": "peb_store.py",
+      "old": "levels.items() if level.grams or level.short}",
+      "new": "levels.items()}"
+    }
+  ],
+  "defects": [
+    {
+      "id": "d1",
+      "rule": "R1",
+      "file": "peb_report.py",
+      "old": "divmod(grams // 100, 10)",
+      "new": "divmod(round(grams / 100), 10)"
+    },
+    {
+      "id": "d2",
+      "rule": "R2",
+      "file": "peb_report.py",
+      "old": "for tag in sorted(level.tags)]",
+      "new": "for tag in level.tags]"
+    },
+    {
+      "id": "d3",
+      "rule": "R3",
+      "file": "peb_report.py",
+      "old": "key=lambda key: (key[0][1], key[0][0],",
+      "new": "key=lambda key: (key[0],"
+    },
+    {
+      "id": "d4",
+      "rule": "R4",
+      "file": "peb_report.py",
+      "old": "len({shelf for shelf, _ in store})",
+      "new": "len(store)"
+    },
+    {
+      "id": "d5",
+      "rule": "R5",
+      "file": "peb_report.py",
+      "old": "except OSError:",
+      "new": "except FileNotFoundError:"
+    },
+    {
+      "id": "d6",
+      "rule": "R5",
+      "file": "peb_report.py",
+      "old": "print(f\"error: {error}\", file=sys.stderr)",
+      "new": "print(f\"error: {error}\")"
+    }
+  ],
+  "bug": {
+    "id": "b1",
+    "rule": "P8",
+    "file": "peb_parse.py",
+    "old": "if tags or shelf is not None or not _SHELF.fullmatch(field[1:]):",
+    "new": "if shelf is not None or not _SHELF.fullmatch(field[1:]):"
+  },
+  "edits": [
+    {
+      "id": "e1",
+      "file": "peb_store.py",
+      "old": "return first + tuple(tag for tag in second if tag not in first)",
+      "new": "return tuple(dict.fromkeys(first + second))",
+      "reason": "Join the tags with dict.fromkeys, which keeps each tag once in the order of its first use.",
+      "take": true
+    },
+    {
+      "id": "e2",
+      "file": "peb_parse.py",
+      "old": "fields = _FIELD_GAP.split(body)",
+      "new": "fields = body.split()",
+      "reason": "Split the fields with str.split, which already splits at each run of spaces and tabs.",
+      "take": false
+    },
+    {
+      "id": "e3",
+      "file": "peb_store.py",
+      "old": "for shelf, item in [key for key in levels if key[0] == source]:",
+      "new": "for shelf, item in (key for key in levels if key[0] == source):",
+      "reason": "Iterate over a generator and not a list, so that the move makes no copy of the keys.",
+      "take": false
+    },
+    {
+      "id": "e4",
+      "file": "peb_report.py",
+      "old": "if grams == 0:",
+      "new": "if not grams:",
+      "reason": "Test for an amount of zero with not, which is shorter than the compare.",
+      "take": true
+    },
+    {
+      "id": "e5",
+      "file": "peb_report.py",
+      "old": "return 1 if any(\"SHORT\" in line for line in lines) else 0",
+      "new": "return int(any(\"SHORT\" in line for line in lines))",
+      "reason": "Return the result of any as an int, which removes the conditional expression.",
+      "take": true
+    },
+    {
+      "id": "e6",
+      "file": "peb_report.py",
+      "old": "return f\"{whole}.{tenth}k\" if tenth else f\"{whole}k\"",
+      "new": "return f\"{grams / 1000:g}k\"",
+      "reason": "Format the amount in k with the g format, which already drops a decimal 0.",
+      "take": false
+    },
+    {
+      "id": "e7",
+      "file": "peb_report.py",
+      "old": "store[(shelf, item)]",
+      "new": "store[shelf, item]",
+      "reason": "Drop the parentheses of the key, because a subscript takes a tuple without them.",
+      "take": true
+    },
+    {
+      "id": "e8",
+      "file": "peb_parse.py",
+      "old": "[a-z]([a-z0-9-]{0,14}[a-z0-9])?",
+      "new": "[a-z][a-z0-9-]{0,15}",
+      "reason": "Write the item pattern as one character class with a count, which is simpler than the group.",
+      "take": false
+    }
+  ]
+}

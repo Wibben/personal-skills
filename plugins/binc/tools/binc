@@ -14,6 +14,7 @@ from pathlib import Path
 PLUGIN_DIR = Path(__file__).resolve().parent.parent
 # Each later stage adds its department's commands here.
 COMMANDS = {
+    ("ahead",): "scripts/ahead.py",
     ("cleanup",): "scripts/binc_cleanup.py",
     ("commit", "amend"): "scripts/commit_amend.py",
     ("consult",): "skills/consult/scripts/consult.py",

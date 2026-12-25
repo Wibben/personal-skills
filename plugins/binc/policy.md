@@ -125,6 +125,11 @@ binc removes what it makes. `binc qc cleanup` does that, as "Clean up" in
   and its worktree.** The worktree is in the shift folder of the branch,
   so the rule for worktrees holds. The Chief Engineer records it with
   `binc qc cleanup --made <path>`.
+- **For the Toolmaker of the next stage, binc makes an ahead worktree.**
+  `binc ahead start` makes it in the folder of the shift folders, with no
+  branch, and with the stage number in its name:
+  `binc-<plan stem>-ahead-<N>/worktree`. `binc ahead land` removes it,
+  and the sweep removes one that has no change of its own.
 
 ## Instances
 

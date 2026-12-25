@@ -365,8 +365,7 @@ def selftest() -> None:
                                    f"problem: {no_prices}"]), \
                 f"binc finance validate with a wrong effort and no prices: not the two problems in order: {got}"
             got = run_validate({"profile": "standard", "models": models})
-            assert got[:2] == (1, ["problem: the assignment must have the keys profile, models, and roles, "
-                                   "and can have prices"]), \
+            assert got[:2] == (1, [f"problem: {KEYS_PROBLEM_TEXT}"]), \
                 f"binc finance validate with no roles key: not the one problem of the keys: {got}"
 
     def no_source_case() -> None:
@@ -468,12 +467,144 @@ def selftest() -> None:
             assert found.get("machinist", ())[2:4] == expected, \
                 f"cost for the review instance reads its own finance.json, not the primary one: {found}"
 
+    probes_value = {"as_of": "2026-12-23", "models": models, "margin": 0.1, "runs": 3,
+                    "roles": {"machinist": {"pick": "haiku", "effort": "high",
+                                            "means": {"fable": 0.9, "opus": 0.9, "sonnet": 0.85, "haiku": 0.85}},
+                              "inspector": {"pick": "sonnet", "effort": "medium",
+                                            "means": {"fable": 0.8, "opus": 0.8, "sonnet": 0.75, "haiku": 0.4}}}}
+    probe_picks = {"machinist": "haiku", "inspector": "sonnet"}
+
+    def probes_key_case() -> None:
+        # Stage 6: validate allows the key probes when its value is an object, and the keys problem names it.
+        for name, value in (("the value that pick writes", probes_value), ("an empty object", {})):
+            problems = finance.validate({**assignment("standard"), "probes": value})
+            assert problems == [], f"an assignment with probes as {name} gives {problems}"
+        both = {**priced("standard", {"fable": dict(fable_price)}), "probes": probes_value}
+        assert finance.validate(both) == [], f"an assignment with prices and probes gives {finance.validate(both)}"
+        for name, value in (("a text", "haiku"), ("a list", [probes_value]), ("null", None), ("a number", 3)):
+            problems = finance.validate({**assignment("standard"), "probes": value})
+            assert any("probes" in problem for problem in problems), \
+                f"an assignment with probes as {name}: want a problem that names probes, got {problems}"
+        extra = {**assignment("standard"), "probes": probes_value, "budget": 10}
+        assert finance.validate(extra) == [KEYS_PROBLEM_TEXT], \
+            f"an assignment with probes and the unknown key budget: want [{KEYS_PROBLEM_TEXT!r}], " \
+            f"got {finance.validate(extra)}"
+        only = {"probes": probes_value}
+        assert finance.validate(only) == [KEYS_PROBLEM_TEXT], \
+            f"a file with only probes is no assignment: want [{KEYS_PROBLEM_TEXT!r}], got {finance.validate(only)}"
+
+        # load_assignment, which each cost report calls, accepts a project finance.json with probes.
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp).resolve()
+            (state / "finance.json").write_text(json.dumps({**assignment("standard"), "probes": probes_value}))
+            try:
+                loaded = Finance(FinanceParams(state=state)).load_assignment()
+            except SystemExit as error:
+                raise AssertionError(f"load_assignment fails on a finance.json with probes: {error}") from None
+            assert loaded is not None and loaded.get("probes") == probes_value, \
+                f"load_assignment of a finance.json with probes gives {loaded}"
+
+    def probes_of(reader: Finance) -> object:
+        """Return the value of Finance.probes."""
+        return reader.probes()
+
+    def probes_read_case() -> None:
+        # Stage 6: Finance.probes reads only $BINC_HOME/finance.json, and returns its probes or None.
+        with payroll_base() as base:
+            home, project = base / "home", base / "project"
+            project.mkdir()
+            state = project_state(home, project)
+            state.mkdir(parents=True)
+            reader = Finance(FinanceParams(state=state))
+            assert probes_of(reader) is None, f"no $BINC_HOME/finance.json: Finance.probes gives {probes_of(reader)}"
+            (state / "finance.json").write_text(json.dumps({**assignment("standard"), "probes": probes_value}))
+            got = probes_of(Finance(FinanceParams(state=state)))
+            assert got is None, f"only the project finance.json has probes: Finance.probes gives {got}, not None"
+            files = {"an assignment with no probes": assignment("standard"),
+                     "only the key probes": {"probes": probes_value},
+                     "an assignment with prices and probes":
+                         {**priced("standard", {"fable": dict(fable_price)}), "probes": probes_value}}
+            for name, content in files.items():
+                (home / "finance.json").write_text(json.dumps(content))
+                want = content.get("probes")
+                got = probes_of(Finance(FinanceParams(state=state)))
+                assert got == want, f"$BINC_HOME/finance.json with {name}: Finance.probes gives {got}, not {want}"
+
+    def run_targets(home: Path, project: Path, profile: str) -> dict[str, list[str]]:
+        """Return the words of each line of `binc finance targets profile`, by role, with the BINC_HOME home."""
+        result = subprocess.run([sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "finance", "targets", profile],
+                                cwd=project, env=case_env(BINC_HOME=str(home)), capture_output=True, text=True,
+                                timeout=CASE_TIMEOUT)
+        assert result.returncode == 0 and "Traceback" not in result.stderr, \
+            f"binc finance targets {profile}: exit {result.returncode}, stderr {result.stderr.strip()!r}"
+        lines = {line.split()[0]: line.split() for line in result.stdout.splitlines() if line.strip()}
+        assert set(lines) == set(finance.roles), \
+            f"binc finance targets {profile}: want one line for each role of roles.json, got {result.stdout!r}"
+        return lines
+
+    def expect_targets(home: Path, project: Path, picks: dict[str, str], what: str) -> None:
+        """Assert the lines of targets under each profile, with the pick of picks as a fourth word under lean and
+        standard."""
+        for profile in PROFILES:
+            lines = run_targets(home, project, profile)
+            for role, words in lines.items():
+                pick = picks.get(role) if profile != "max" else None
+                want = [role, *finance.target(role, profile), *([pick] if pick else [])]
+                assert words == want, f"{what}: binc finance targets {profile}: want the line {' '.join(want)!r}, " \
+                                      f"got {' '.join(words)!r}"
+
+    def targets_pick_case() -> None:
+        # Stage 6: targets prints the pick of $BINC_HOME/finance.json as a fourth word, under lean and standard only.
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            home, project = base / "home", base / "project"
+            home.mkdir()
+            project.mkdir()
+            expect_targets(home, project, {}, "no $BINC_HOME/finance.json")
+            state = project_state(home, project)
+            state.mkdir(parents=True)
+            (state / "finance.json").write_text(json.dumps({**assignment("standard"), "probes": probes_value}))
+            expect_targets(home, project, {}, "only the project finance.json has probes")
+            (home / "finance.json").write_text(json.dumps({"probes": probes_value}))
+            expect_targets(home, project, probe_picks, "a $BINC_HOME/finance.json with only probes")
+            (home / "finance.json").write_text(json.dumps({**assignment("lean"), "probes": probes_value}))
+            expect_targets(home, project, probe_picks, "a $BINC_HOME/finance.json of lean with probes")
+            (home / "finance.json").write_text(json.dumps(assignment("standard")))
+            expect_targets(home, project, {}, "a $BINC_HOME/finance.json with no probes")
+
+    def probes_past_case() -> None:
+        # The problem of a probes that is not an object, and a $BINC_HOME/finance.json or a probes of a wrong form.
+        problems = finance.validate({**assignment("standard"), "probes": "haiku"})
+        assert problems == ["probes must be an object"], \
+            f"probes as a text: want ['probes must be an object'], got {problems}"
+        with payroll_base() as base:
+            home, project = base / "home", base / "project"
+            home.mkdir()
+            project.mkdir()
+            state = project_state(home, project)
+            for name, text in (("not JSON", "{"), ("a list", json.dumps([probes_value])), ("a number", "3")):
+                (home / "finance.json").write_text(text)
+                got = probes_of(Finance(FinanceParams(state=state)))
+                assert got is None, f"a $BINC_HOME/finance.json that is {name}: Finance.probes gives {got}, not None"
+            wrong = {"not JSON": "{", "probes a list": {"probes": [probes_value]},
+                     "probes.roles a list": {"probes": {**probes_value, "roles": [probe_picks]}},
+                     "a role entry that is a text": {"probes": {**probes_value, "roles": probe_picks}},
+                     **{f"a pick of {value!r}": {"probes": {**probes_value, "roles": {
+                         role: {**probes_value["roles"][role], "pick": value} for role in probe_picks}}}
+                        for value in ("", 5, None)}}
+            for name, content in wrong.items():
+                (home / "finance.json").write_text(content if isinstance(content, str) else json.dumps(content))
+                lines = run_targets(home, project, "standard")
+                long = [" ".join(words) for words in lines.values() if len(words) != 3]
+                assert not long, f"binc finance targets standard with {name}: want no pick, got the lines {long}"
+
     failed = []
     for case in (targets_case, profiles_case, judge_case, judge_tiers_case, prices_case, cost_case,
                  prices_due_case, no_source_case, instance_cost_case, model_label_case, payroll_layout_case,
                  payroll_ledger_case, payroll_price_case, payroll_colour_case, payroll_split_case,
                  payroll_no_agent_type_case, payroll_zero_case, payroll_order_case, payroll_window_case,
-                 payroll_transcript_case):
+                 payroll_transcript_case, probes_key_case, probes_read_case, targets_pick_case,
+                 probes_past_case):
         try:
             case()
         except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
@@ -545,6 +676,8 @@ LAYOUT_UNRECORDED = (535532, 1400, 862780, 288)
 COLOUR_CODES = {"Fable": 35, "Opus": 33, "Sonnet": 34, "Haiku": 32}
 SGR = re.compile(r"\033\[([0-9;]*)m")
 NO_PRICES_LINE = "Prices: none: do step 3 of /binc:finance"
+# The one problem of an assignment with a missing or an unknown key.
+KEYS_PROBLEM_TEXT = "the assignment must have the keys profile, models, and roles, and can have prices and probes"
 
 
 @contextlib.contextmanager

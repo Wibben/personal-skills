@@ -3,11 +3,12 @@
 
 An assignment is finance.json: the budget profile, the models it was built from (most capable first), and a
 model, an effort, and a reason for each role in roles.json. The assignment also holds the prices of the models,
-and the date when Finance read them. A judge ranks above the crew that it judges: a more capable model, or the
-same model at a higher effort.
+and the date when Finance read them. $BINC_HOME/finance.json can also hold probes, the model that the role probes
+pick for a role. A judge ranks above the crew that it judges: a more capable model, or the same model at a
+higher effort.
 
 Usage: binc finance targets <profile> | validate <file> | cost [--period NAME]...
-       | payroll [--period NAME]... [--tokens] [--color auto|always|never] | --selftest
+       | payroll [--period NAME]... [--tokens] [--color auto|always|never] | probe ... | --selftest
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
 sys.path.insert(0, str(PLUGIN_DIR / "skills" / "hr" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hr  # noqa: E402
-from binc_state import primary_of, state_dir  # noqa: E402
+from binc_state import binc_home, primary_of, state_dir  # noqa: E402
 from payroll import Payroll, use_colour  # noqa: E402
 
 PROFILES = ("lean", "standard", "max")
@@ -41,7 +42,7 @@ PRICE_KEYS = tuple(hr.TOKEN_KEYS)
 PRICE_MAX_AGE_DAYS = 30
 # The source of the prices key when a search found no price at all.
 NO_PRICE_SOURCE = "none"
-KEYS_PROBLEM = "the assignment must have the keys profile, models, and roles, and can have prices"
+KEYS_PROBLEM = "the assignment must have the keys profile, models, and roles, and can have prices and probes"
 
 
 @dataclass
@@ -79,8 +80,10 @@ class Finance:
     def validate(self, assignment: dict) -> list[str]:
         """Return the problems of the form of an assignment. Presence and age of prices are checked by prices_due."""
         problems = []
-        if not ASSIGNMENT_KEYS <= set(assignment) or set(assignment) - ASSIGNMENT_KEYS - {"prices"}:
+        if not ASSIGNMENT_KEYS <= set(assignment) or set(assignment) - ASSIGNMENT_KEYS - {"prices", "probes"}:
             return [KEYS_PROBLEM]
+        if "probes" in assignment and not isinstance(assignment["probes"], dict):
+            problems.append("probes must be an object")
         profile, models, roles = assignment["profile"], assignment["models"], assignment["roles"]
         if profile not in PROFILES:
             problems.append(f"profile must be one of {', '.join(PROFILES)}")
@@ -185,6 +188,17 @@ class Finance:
             self.fail(f"{path}: {problems[0]}. Run binc finance validate {path}")
         return assignment
 
+    def probes(self) -> object:
+        """Return the value of probes in $BINC_HOME/finance.json, the picks of binc finance probe pick.
+
+        None when the file is missing, is not a JSON object, or has no probes.
+        """
+        try:
+            data = json.loads((binc_home() / "finance.json").read_text())
+        except (OSError, ValueError):
+            return None
+        return data.get("probes") if isinstance(data, dict) else None
+
     def cost(self, periods: list[str] | None) -> list[str]:
         """Return the tokens, the cost, and the time of each role and model, over the tasks of periods.
 
@@ -268,10 +282,15 @@ class Finance:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["probe"]:
+        import probe
+        probe.main(sys.argv[2:])
+        return
     parser = argparse.ArgumentParser(prog="binc finance", description=__doc__.split("\n\n")[0])
     parser.add_argument("--selftest", action="store_true", help="Run the self-test and exit.")
     commands = parser.add_subparsers(dest="command", metavar="command")
-    targets = commands.add_parser("targets", help="Print the tier and effort of each role under a profile.")
+    targets = commands.add_parser("targets", help="Print the tier and effort of each role under a profile, and "
+                                                  "under lean and standard the pick of the role probes.")
     targets.add_argument("profile", choices=PROFILES, help="The budget profile.")
     validate = commands.add_parser("validate", help="Check an assignment file and the age of its prices. "
                                                     "Exits 1 on any problem.")
@@ -296,8 +315,12 @@ def main() -> None:
         parser.error("give a command, or --selftest")
     if args.command == "targets":
         finance = Finance()
+        probes = finance.probes() if args.profile != "max" else None
+        picks = probes.get("roles") if isinstance(probes, dict) else None
         for role in finance.roles:
-            print(role, *finance.target(role, args.profile))
+            entry = picks.get(role) if isinstance(picks, dict) else None
+            pick = entry.get("pick") if isinstance(entry, dict) else None
+            print(role, *finance.target(role, args.profile), *([pick] if isinstance(pick, str) and pick else []))
         return
     if args.command == "cost":
         print("\n".join(Finance().cost(args.periods)))
