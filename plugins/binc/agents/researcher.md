@@ -31,7 +31,6 @@ sources do not hold the answer, say so plainly in the unknowns.
 
 ## Do not
 
-- Do not change any file. You have no tool for it.
 - Do not design the change or write the plan. Answer the question only.
 
 Read your personnel file first, and end with your performance report.

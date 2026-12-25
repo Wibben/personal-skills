@@ -16,7 +16,7 @@ from pathlib import Path
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
 sys.path.insert(0, str(PLUGIN_DIR / "skills" / "hr" / "scripts"))
-from binc_state import state_dir, write_whole  # noqa: E402
+from binc_state import git, state_dir, write_whole  # noqa: E402
 from hr import Hr, HrParams  # noqa: E402
 
 # The map file of Hr.remap, relative to the state folder. Each amend writes it again.
@@ -82,8 +82,7 @@ class CommitAmend:
 
     def git(self, *args: str) -> str:
         """Run git in the repo, and return its stripped stdout. A failure raises CalledProcessError."""
-        return subprocess.run(["git", "-C", str(self.params.repo), *args], capture_output=True, text=True,
-                              check=True).stdout.strip()
+        return git(self.params.repo, *args)
 
 
 def main() -> None:

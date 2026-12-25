@@ -26,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "skills" / "hr" / "scripts"))
 import hr  # noqa: E402
-from binc_state import binc_home, git_common_dir, primary_of, state_dir, write_whole  # noqa: E402
+from binc_state import binc_home, git, git_common_dir, primary_of, state_dir, write_whole  # noqa: E402
 from finance import JUDGES, PRICE_KEYS, Finance, FinanceParams  # noqa: E402
 
 PROBES_DIR = Path(__file__).resolve().parents[1] / "probes"
@@ -720,11 +720,11 @@ class Probe:
         Raises:
             ProbeError: git exits with a status other than 0.
         """
-        result = subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True)
-        if result.returncode != 0:
-            last = (result.stderr.strip().splitlines() or ["no output on stderr"])[-1]
-            raise ProbeError(f"git {args[0]} fails in {folder}: {last}")
-        return result.stdout.strip()
+        try:
+            return git(folder, *args)
+        except subprocess.CalledProcessError as error:
+            last = (error.stderr.strip().splitlines() or ["no output on stderr"])[-1]
+            raise ProbeError(f"git {args[0]} fails in {folder}: {last}") from None
 
     def teams_compare(self) -> list[str]:
         """Return the line of each team in out, and the failed hidden checks of each team that fails one.

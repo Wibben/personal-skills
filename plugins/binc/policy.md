@@ -4,7 +4,8 @@ Every department skill and every role card in binc follows this policy.
 
 ## The company
 
-binc is an engineering subcontractor with three places:
+binc is an engineering subcontractor with three places, and one
+department outside them:
 
 - **The office:** the Chief Engineer, Design, Project Management, HR, and
   Finance.
@@ -17,11 +18,11 @@ The user is the **Client**. The main session is the **Chief Engineer**.
 
 ## Writing
 
-- Every reply to the Client, and every text that a person reads, uses the
-  `i-have-adhd` skill for structure and the `asd-ste100` skill for
-  wording. Ticket comments are text that people read.
-- Text only for another agent, such as a report or a handoff, uses
-  `asd-ste100`.
+- Each reply to the Client uses the `i-have-adhd` skill for structure
+  and the `asd-ste100` skill for wording. A ticket comment uses the two
+  skills too.
+- Each other text, such as a plan, a report, or a handoff, uses
+  `asd-ste100` only.
 - A role card that does not preload these skills applies at least these
   rules:
   - put the result first
@@ -66,7 +67,10 @@ with these binc rules.
 1. **Read your personnel file first.** Its path is in your brief. It holds
    what earlier tasks taught you on this project, and the path of this
    policy.
-2. **Stay in scope.** Edit only the paths that your brief gives you.
+2. **Stay in scope.** Edit only the paths that your brief gives you. The
+   scope guard denies each other edit, and HR counts it as a strike. On
+   your third strike, HR resets you. Report the edit that you need as a
+   blocker.
 3. **End with a performance report:** `{did, learned, blockers, facts}`.
    - `did`: what you changed or found, in one or two lines
    - `learned`: a lesson about the job, for the next worker in your role.
@@ -87,6 +91,18 @@ with these binc rules.
 7. **Do not guess about a subject that has a Consultant.** Your brief names
    those subjects. End your turn with a `CONSULT` message, as "Messages"
    describes. The Chief Engineer sends you the answer.
+8. **Write each script and each temporary file of your own in the
+   scratch folder that your brief names,** with the Write tool. That
+   folder is in your binding. The session's scratchpad folder and `/tmp`
+   are not. To use a folder there again, delete it with one `rm -r`
+   command alone, on literal absolute paths inside the scratch folder:
+   no `$`, `~`, or glob, and no `;`, `&&`, `|`, or line break. The scope
+   guard denies each other recursive `rm`.
+9. **Do not write a file with a script inside a Bash command,** such as
+   a heredoc. Use the Edit or the Write tool. The scope guard reads the
+   whole command, heredoc text included, and it denies a command whose
+   text holds a command that a worker never runs. To search for such a
+   text, use the Grep tool, not `grep` in Bash.
 
 ## Files for the Client
 
@@ -125,11 +141,9 @@ binc removes what it makes. `binc qc cleanup` does that, as "Clean up" in
   and its worktree.** The worktree is in the shift folder of the branch,
   so the rule for worktrees holds. The Chief Engineer records it with
   `binc qc cleanup --made <path>`.
-- **For the Toolmaker of the next stage, binc makes an ahead worktree.**
-  `binc ahead start` makes it in the folder of the shift folders, with no
-  branch, and with the stage number in its name:
-  `binc-<plan stem>-ahead-<N>/worktree`. `binc ahead land` removes it,
-  and the sweep removes one that has no change of its own.
+- **For the Toolmaker of the next stage, binc makes an ahead worktree** in
+  the folder of the shift folders, as "The Toolmaker one stage ahead" in
+  `/binc:execute` describes.
 
 ## Instances
 
@@ -148,8 +162,8 @@ instance.
   subjects:** those of the primary instance. So a fact that a worker
   reports reaches each instance.
 - **One session runs one instance, and one instance has one session at a
-  time.** Before any other `binc` command, the main session runs
-  `binc state --use <name>`. It runs the command again after each resume
+  time.** Before any other `binc` command, the main session does "Your
+  instance" of `/binc:chief-engineer`. It does it again after each resume
   of the session.
 - **A secondary instance writes each file for the Client in
   `binc-out/<name>/`.**
@@ -200,8 +214,5 @@ work needs later is always in a file.
   lose.** When a message is lost, write it again from the file.
 - **A `NOTE` is never the only place of a rule.** A rule that a later
   task needs goes in the plan, or in a project directive of `/binc:hr`.
-- **The inbox reaches a bound worker that runs.** `binc hr send` puts a
-  message in the inbox file of the worker, and the worker gets it at its
-  next tool call. A worker that ended its turn gets nothing from its
-  inbox, so use `SendMessage` for it. Only the Chief Engineer sends. The
-  scope guard denies the command for a worker.
+- **Only the Chief Engineer sends to an inbox.** "The inbox" in `/binc:hr`
+  gives the rules. The scope guard denies `binc hr send` for a worker.

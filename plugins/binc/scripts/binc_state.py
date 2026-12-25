@@ -23,6 +23,7 @@ Usage: binc_state.py [PATH] [--session ID] [--use NAME | --primary] | --selftest
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -34,8 +35,6 @@ from pathlib import Path
 
 INSTANCE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,23}$")
 PRIMARY = "primary"  # This name selects the primary instance. It is not the name of a secondary instance.
-NO_SESSION = ("binc state: no session ID. Start a new session, so that the SessionStart hook sets "
-              "BINC_SESSION")
 
 
 def binc_home() -> Path:
@@ -64,6 +63,67 @@ def find_skill(name: str, repo_skills: Path | None = None) -> Path | None:
     return next((c for c in candidates if (c / "SKILL.md").is_file()), None)
 
 
+def git(tree: Path, *args: str, env: dict[str, str] | None = None, stdin: str | None = None) -> str:
+    """Run git in tree, and return its stripped stdout. A failure raises CalledProcessError."""
+    return subprocess.run(["git", "-C", str(tree), *args], env=env, input=stdin, capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def git_probe(tree: Path, *args: str) -> str | None:
+    """Run git in tree, and return its stripped stdout, or None when git fails."""
+    try:
+        return git(tree, *args)
+    except subprocess.CalledProcessError:
+        return None
+
+
+def git_names(tree: Path, *args: str) -> list[str]:
+    """Run git in tree, and return each entry of its stdout, which -z separates with NUL.
+
+    A failure raises CalledProcessError.
+    """
+    stdout = subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=True).stdout
+    return [name for name in stdout.split("\0") if name]
+
+
+def changed_paths(tree: Path) -> list[str]:
+    """Return each changed or untracked path of tree one time, in the order of git status, relative to its root.
+
+    A rename or a copy, in the index or in the worktree, gives its new path and its old path. A failure raises
+    CalledProcessError, with the text of stderr.
+    """
+    result = subprocess.run(["git", "-C", str(tree), "status", "--porcelain=v1", "-z", "-uall"], capture_output=True)
+    if result.returncode != 0:
+        raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout,
+                                            result.stderr.decode(errors="replace"))
+    fields, paths = result.stdout.split(b"\0"), []
+    index = 0
+    while index < len(fields) and fields[index]:
+        entry = fields[index]
+        paths.append(os.fsdecode(entry[3:]))
+        index += 1
+        # With -z, the old path of a rename or a copy is the next field.
+        if b"R" in entry[:2] or b"C" in entry[:2]:
+            paths.append(os.fsdecode(fields[index]))
+            index += 1
+    # The old path of a rename can also be an entry of its own, such as a new untracked file at that path.
+    # The source of a copy is also an entry of its own when it changed.
+    return list(dict.fromkeys(paths))
+
+
+def worktree_entries(repo: Path) -> list[dict[str, str]]:
+    """Return each entry of git worktree list --porcelain, the main worktree first, with each line as a key and its
+    value. A failure raises CalledProcessError."""
+    return [dict((line.split(" ", 1) + [""])[:2] for line in block.splitlines())
+            for block in git(repo, "worktree", "list", "--porcelain").split("\n\n")]
+
+
+def worktree_top(path: Path) -> Path | None:
+    """Return the root folder of the worktree that holds path, as git gives it, or None outside git."""
+    top = git_probe(path, "rev-parse", "--show-toplevel")
+    return Path(top) if top else None
+
+
 def git_common_dir(path: Path) -> Path | None:
     """Return the absolute common git folder of the repository that holds path, or None outside git."""
     result = subprocess.run(
@@ -86,10 +146,10 @@ def main_worktree(path: Path) -> Path:
 
 def tree_of(path: Path) -> str:
     """Return "own" for a path in a linked worktree, and "shared" for the main worktree or outside git."""
-    result = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    if result.returncode != 0:
+    top = worktree_top(path)
+    if top is None:
         return "shared"
-    return "own" if Path(result.stdout.strip()).resolve() != main_worktree(path) else "shared"
+    return "own" if top.resolve() != main_worktree(path) else "shared"
 
 
 def instance_info(state: Path) -> dict | None:
@@ -116,7 +176,7 @@ def project_dir(path: Path | str) -> Path:
 
 
 def folder_in_home(path: Path | str) -> Path | None:
-    """Return the state folder that holds path, for a path inside BINC_HOME (the rule of Step 8c), or None.
+    """Return the state folder that holds path, for a path inside BINC_HOME, or None.
 
     The result starts with BINC_HOME as set, also when BINC_HOME is a link.
     """
@@ -186,7 +246,7 @@ def state_dir(path: Path | str = ".", session: str | None = None) -> Path:
 
     A path inside a state folder gives that state folder, so a command that
     runs there makes no second one, and the session does not count. For each
-    other path, the session (the argument, or else BINC_SESSION) selects the
+    other path, the session, as `read_record` reads it, selects the
     instance that its record in the primary folder names. With no record,
     the result is the primary folder. The result starts with BINC_HOME as set.
     """
@@ -204,18 +264,26 @@ def state_dir(path: Path | str = ".", session: str | None = None) -> Path:
 def session_tree(path: Path | str = ".", session: str | None = None) -> str:
     """Return the tree of a session, "own" or "shared", from its record in the primary folder of path.
 
-    The session is the argument, or else BINC_SESSION. A session with no
-    record gives "shared", as tree_of does outside git.
+    The session is as `read_record` reads it. A session with no record gives
+    "shared", as tree_of does outside git.
     """
     found = read_record(primary_dir(path), session)
     return found[1] if found is not None else "shared"
 
 
 def write_whole(path: Path, text: str) -> None:
-    """Write a file in one write_text call, and rename it into place, so that a reader never sees a part."""
+    """Write a file in one write_text call, and rename it into place, so that a reader never sees a part.
+
+    When the write or the rename fails, the temporary file goes, and the error goes to the caller.
+    """
     part = path.with_name(f".{path.name}.{os.getpid()}")
-    part.write_text(text)
-    os.replace(part, path)
+    try:
+        part.write_text(text)
+        os.replace(part, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            part.unlink()
+        raise
 
 
 def use_instance(path: Path | str, session: str, name: str) -> tuple[Path, str]:
@@ -276,7 +344,7 @@ def main() -> None:
         print(primary_dir(args.path))
     elif args.use is not None:
         if not session:
-            sys.exit(NO_SESSION)
+            sys.exit("binc state: no session ID. Start a new session, so that the SessionStart hook sets BINC_SESSION")
         try:
             folder, tree = use_instance(args.path, session, args.use)
         except ValueError as error:

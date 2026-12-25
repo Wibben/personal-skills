@@ -2,6 +2,8 @@
 name: staged-plan
 description: "Write, refine, and execute a staged plan for a software change: firmware, drivers, host tools, libraries, services, web front ends, or scripts. Each stage ends on a check that a reader can run, and the plan works from a cold start. Use when the user asks for a plan, a staged plan, an implementation plan, a spec, or a breakdown. Also use to execute a plan stage by stage. Trigger words: plan, staged plan, implementation plan, design doc, breakdown, roadmap, execute stage, phase."
 argument-hint: "<goal> [ticket IDs] [files to read first]"
+metadata:
+  version: "1.0.0"
 ---
 
 # Staged plan
@@ -63,12 +65,10 @@ Steps 2 to 7 are discussion. Commit nothing during them.
 
 1. **Build each stage in order** to its **Green:** check. A tool with
    support for tiger teams can build the tiger teams at the same time.
-   "Execute stage N" allows one commit for that stage, after its green run.
-   Follow-up fixes stay uncommitted until the user asks. A `[default`
-   marker is a note for the user: build the text before it.
+   Commit a stage only with the user's permission. A `[default` marker is
+   a note for the user: build the text before it.
 2. **Review each stage commit** in a fresh context, with the review
-   procedure of the `coding-standards` skill if it is installed. Its edits
-   stay uncommitted until the user asks.
+   procedure of the `coding-standards` skill if it is installed.
 3. **Stop and ask** when a stage relies on an assumption that turns out
    false. Do not redesign the stage.
 4. **Keep the context clean.** After a failed attempt, start again from the

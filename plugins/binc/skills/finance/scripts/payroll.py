@@ -1,4 +1,5 @@
-"""binc Finance payroll: the report of the tokens and the cost of a period, by department, role, and model.
+"""binc Finance payroll: the report of the tokens, the cost, and the wall time of a period, by department, role, and
+model.
 
 Finance.payroll in finance.py gives the report, and binc finance payroll prints it.
 """
@@ -25,6 +26,8 @@ PAYROLL_LABELS = {"chief-inspector": ("Chief Insp.", "Chief Insp."), "foreman": 
 # Basic ANSI codes only, so the theme of the terminal sets each shade. The key is the first word of a model label.
 PAYROLL_COLOURS = {"Fable": 35, "Opus": 33, "Sonnet": 34, "Haiku": 32}
 BOLD, DIM = 1, 2
+# The sums of each row: the token counts and the wall time in seconds.
+RUN_KEYS = (*hr.TOKEN_KEYS, "wall_s")
 
 
 def model_label(model: str) -> str:
@@ -50,9 +53,20 @@ def paint(text: str, *codes: int) -> str:
 
 
 def add_tokens(sums: dict, run: dict) -> None:
-    """Add each count of hr.TOKEN_KEYS in run to sums."""
-    for name in hr.TOKEN_KEYS:
-        sums[name] += run.get(name, 0)
+    """Add each count of RUN_KEYS in run to sums. A missing count or a count of None adds 0."""
+    for name in RUN_KEYS:
+        sums[name] += run.get(name) or 0
+
+
+def time_text(seconds: int) -> str:
+    """Return a wall time as - for 0, 45s below one minute, 12m30s below one hour, and 2h05m from one hour up."""
+    if not seconds:
+        return "-"
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m{seconds % 60:02d}s"
+    return f"{seconds // 3600}h{seconds % 3600 // 60:02d}m"
 
 
 class Payroll:
@@ -93,11 +107,12 @@ class Payroll:
         return PAYROLL_LABELS.get(role, (singular, singular + "s"))
 
     def report(self, periods: list[str] | None, colour: bool = False, split: bool = False) -> list[str]:
-        """Return the lines of the payroll report: the tokens and the cost of each role and model, by department.
+        """Return the lines of the payroll report: the tokens, the cost, and the wall time of each role and model, by
+        department.
 
         OFFICE holds the SessionUsage lines of the windows of periods, or the transcript of a session with no such
-        line in a window, and UNRECORDED the SubagentStop tokens less the task record tokens, per agent type and
-        model. colour adds ANSI codes. split adds the four token counts.
+        line in a window, and UNRECORDED the SubagentStop tokens and time less the task record ones, per agent type
+        and model. colour adds ANSI codes. split adds the four token counts.
         """
         roles = self.finance.roles
         periods = self.finance.default_periods(periods)
@@ -113,7 +128,7 @@ class Payroll:
 
         def row_of(block: str, key: tuple[str, str], labels: tuple[str, str]) -> dict:
             return blocks.setdefault(block, {}).setdefault(key, {
-                "labels": labels, "model": key[1], "workers": set(), **dict.fromkeys(hr.TOKEN_KEYS, 0)})
+                "labels": labels, "model": key[1], "workers": set(), **dict.fromkeys(RUN_KEYS, 0)})
 
         def add_office(run: dict, chief: Path | None) -> None:
             row = row_of("OFFICE", ("chief-engineer", run.get("model") or "-"), ("Chief Engineer",) * 2)
@@ -135,7 +150,7 @@ class Payroll:
                     add_office(run, Path(line["worker"]))
             elif line.get("event") == "SubagentStop" and line.get("tokens"):
                 sums = stopped.setdefault((line.get("agent_type") or "-", line["tokens"].get("model") or "-"),
-                                          dict.fromkeys(hr.TOKEN_KEYS, 0))
+                                          dict.fromkeys(RUN_KEYS, 0))
                 add_tokens(sums, line["tokens"])
         # A window of a session with ledger lines and no SessionUsage line takes the transcript of the session.
         chief = hr.chief_engineer_file(self.state)
@@ -156,13 +171,14 @@ class Payroll:
                 runs, _ = hr.transcript_runs(transcript, start and start.isoformat(), end and end.isoformat())
                 for run in runs:
                     add_office(run, chief)
-        # UNRECORDED is the SubagentStop sum less the record sum, per agent type and model, and not below zero.
+        # UNRECORDED is the SubagentStop sum less the record sum, per agent type and model, and not below zero. The
+        # wall time follows the token counts, and a row needs a token count.
         binc_roles = {f"binc:{role}": role for role in roles}
         for (agent_type, model), sums in stopped.items():
             role = binc_roles.get(agent_type)
             records = recorded.get((role, model), {})
-            counts = {name: max(sums[name] - records.get(name, 0), 0) for name in hr.TOKEN_KEYS}
-            if any(counts.values()):
+            counts = {name: max(sums[name] - records.get(name, 0), 0) for name in RUN_KEYS}
+            if any(counts[name] for name in hr.TOKEN_KEYS):
                 plural = self.role_labels(role)[1] if role else agent_type
                 row_of("UNRECORDED", (agent_type, model), (plural, plural)).update(counts)
 
@@ -187,13 +203,16 @@ class Payroll:
         rows = [row for block in blocks.values() for row in block]
         costs = [row["cost"] for row in rows if row["cost"] is not None]
         total, highest = sum(costs), max(costs, default=0)
-        width = 110 if split else 74
+        width = 118 if split else 82
 
         def style(text: str, *codes: int) -> str:
             return paint(text, *codes) if colour and text else text
 
         def amount(cost: float | None) -> str:
             return "no price" if cost is None else f"${cost:.2f}"
+
+        def time_field(timed_rows: list[dict]) -> str:
+            return f"{time_text(sum(row['wall_s'] for row in timed_rows)):>8}"
 
         def share(cost: float) -> str:
             return f"{int(100 * cost / (total or 1) + 0.5)}%"
@@ -216,19 +235,19 @@ class Payroll:
         lines = [style("PAYROLL REPORT", BOLD) + f" · {periods_text} · {self.finance.params.today.isoformat()}",
                  style(f"Prices: {prices['source']}, as of {prices['as_of']}" if prices
                        else "Prices: none: do step 3 of /binc:finance", DIM),
-                 "", f"{'Tokens':>45}{heads}{'Cost':>10}", "─" * width]
+                 "", f"{'Tokens':>45}{heads}{'Cost':>10}{'Time':>8}", "─" * width]
         for name, block in blocks.items():
             dim = (DIM,) if name == "UNRECORDED" else ()
             block_costs = [row["cost"] for row in block if row["cost"] is not None]
             cost = sum(block_costs) if block_costs else None
-            line = f" {name:<37}{counts_text(block)}{amount(cost):>10}"
+            line = f" {name:<37}{counts_text(block)}{amount(cost):>10}{time_field(block)}"
             lines += [style(line if cost is None else f"{line}   {share(cost):>3}", *dim, BOLD),
                       style(" " + "─" * (width - 1), DIM)]
             for row in sorted(block, key=lambda row: (*rank(row), row["label"], model_label(row["model"]))):
                 model = model_label(row["model"])
                 parts = [(f"  {row['label'][:15]:<16}{row['worker'][:9]:<10}", dim),
                          (f"{model[:10]:<10}", (*dim, *model_codes(model))),
-                         (f"{counts_text([row])}{amount(row['cost']):>10}", dim)]
+                         (f"{counts_text([row])}{amount(row['cost']):>10}{time_field([row])}", dim)]
                 if row["cost"] is not None:
                     blocks_count = int(PAYROLL_BAR * row["cost"] / (highest or 1) + 0.5)
                     parts += [("   ", dim), ("█" * blocks_count or "▏", (*dim, *model_codes(model))),
@@ -236,7 +255,7 @@ class Payroll:
                 lines.append("".join(style(text, *codes) for text, codes in parts))
             lines.append("")
         total_text = amount(total if costs or not rows else None)
-        lines += ["═" * width, style(f"{'TOTAL':<38}{counts_text(rows)}{total_text:>10}", BOLD)]
+        lines += ["═" * width, style(f"{'TOTAL':<38}{counts_text(rows)}{total_text:>10}{time_field(rows)}", BOLD)]
         by_model: dict[str, dict] = {}
         for row in rows:
             entry = by_model.setdefault(model_label(row["model"]), {"cost": None, "tokens": 0})

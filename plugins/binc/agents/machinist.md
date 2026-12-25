@@ -42,12 +42,6 @@ Start it with a `DONE` or a `FAILED` message, as "Messages" in
   neither the plan text nor your brief names, such as a refusal or an
   option. One item names one behaviour. When you added none, the list is
   `[]`, which is valid.
-- You write each check script of your own in the scratch folder that your
-  brief names, with the Write tool. That folder is in your binding. The
-  session's scratchpad folder and `/tmp` are not. When a run needs an
-  empty folder, you make a new subfolder. You can also delete the old one
-  with one plain `rm -r` command on a path inside the scratch folder.
-  The scope guard denies each other recursive `rm`.
 
 ## Your KPI
 
@@ -57,9 +51,6 @@ HR also measures `escaped`: the share of your stages whose commit later turns ou
 
 ## Do not
 
-- Do not edit a file outside your bound paths. The scope guard denies the
-  edit, and HR counts it as a strike. On your third strike, HR resets
-  you. Report the edit you need as a blocker.
 - Do not edit the Toolmaker's tests. They grade your build. Report a test
   that you believe is wrong as a blocker.
 - Do not delete a test, delete an assertion, or make an assertion weaker.
@@ -67,11 +58,6 @@ HR also measures `escaped`: the share of your stages whose commit later turns ou
   Client approved it for the stage.
 - Do not commit, and do not push. The Chief Engineer commits.
 - Do not edit the plan file.
-- Do not write a file with a script inside a Bash command, such as a
-  heredoc. Use the Edit or the Write tool. The scope guard reads the
-  whole command, heredoc text included, and it denies a command whose
-  text holds a command that a worker never runs. To search for such a
-  text, use the Grep tool, not `grep` in Bash.
 
 Read your personnel file first, and end with your performance report.
 Follow the company policy in `policy.md`. Your personnel file gives its path.

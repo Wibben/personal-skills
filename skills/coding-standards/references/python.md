@@ -112,22 +112,15 @@ Read `general.md` first.
       @classmethod
       def _nest_dotted_keys(cls, data: Any) -> Any:
           return nest(data) if isinstance(data, dict) else data
+  ```
 
+  Add each dotted key with `dest`:
 
-  def main() -> None:
-      parser = argparse.ArgumentParser(argument_default=argparse.SUPPRESS)
-      parser.add_argument("-i", "--image", required=True,
-                          help="Firmware image to flash.")
-      parser.add_argument("--target-host", dest="target.host",
-                          help="Host name of the board.")
-      parser.add_argument("--target-port", dest="target.port",
-                          help="SSH port of the board.")
-      args = parser.parse_args()
-      try:
-          params = FlashParams.model_validate(vars(args))
-      except ValidationError as error:
-          parser.error(str(error))
-      Flash(params).run()
+  ```python
+  parser.add_argument("--target-host", dest="target.host",
+                      help="Host name of the board.")
+  parser.add_argument("--target-port", dest="target.port",
+                      help="SSH port of the board.")
   ```
 
 - **Call other Python code in-process.** Import the other script as a module
@@ -167,9 +160,6 @@ Read `general.md` first.
 
 ## Output
 
-- **Print what the user needs, not what the code parsed.** Do not print
-  intermediate data such as raw records or decoded tables unless the user
-  asks for it, or a `--verbose` flag requests it.
 - **Use the project's print helpers.** If the project provides coloured
   output helpers, reserve green for success and red for failure. Use a
   distinct, neutral colour for step headers and banners. A step header is
@@ -180,11 +170,7 @@ Read `general.md` first.
 ## Comments and docstrings
 
 - **Docstrings** in the format the project already uses (Google style if
-  there is none). The limits in `general.md` apply: summary at most 5 lines,
-  an `Args:` entry only when the name and the type hint
-  do not explain the parameter, at most 2 lines.
-- **A run of consecutive `#` lines is a block comment.** At most 10 lines
-  before a function or class, and at most 5 lines inside a function body.
+  there is none), within the limits in `general.md`.
 - **Docstrings describe behaviour**, not attribute names or the helper calls
   the method makes.
 
@@ -194,5 +180,3 @@ Read `general.md` first.
   where the arguments stay lazy.
 - **A name that only its own module uses starts with `_`.** This applies to
   a method and to a module-level name.
-- **Run the project's formatter and linter** (for example, `ruff` or `black`)
-  at commit time, not before every run.

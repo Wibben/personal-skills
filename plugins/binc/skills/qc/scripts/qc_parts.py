@@ -15,8 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 PLUGIN_DIR = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
 sys.path.insert(0, str(PLUGIN_DIR / "skills" / "hr" / "scripts"))
 import hr  # noqa: E402
+from binc_state import git  # noqa: E402
 
 # The limits of a part in workflow.js, which refuses a larger part. Change both files together.
 MAX_DIFF_LINES = 400
@@ -98,9 +100,8 @@ class QcParts:
         return parts
 
     def git(self, *args: str) -> str:
-        """Run git in the repository, and return its stdout. A failure raises CalledProcessError."""
-        return subprocess.run(["git", "-C", str(self.params.repo), *args], capture_output=True, text=True,
-                              check=True).stdout
+        """Run git in the repository, and return its stripped stdout. A failure raises CalledProcessError."""
+        return git(self.params.repo, *args)
 
     def split(self, lines: dict[str, int]) -> list[list[str]]:
         """Return the files of each part, from the changed lines of each file in the order of the diff.

@@ -9,12 +9,13 @@ import re
 import shlex
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from test_support import CASE_TIMEOUT, case_commit, case_env, case_git, case_refusal, case_show  # noqa: E402
+from test_support import (CASE_EMAIL, CASE_NAME, CASE_TIMEOUT, case_binc, case_commit, case_env,  # noqa: E402
+                          case_git, case_identity, case_init, case_refusal, case_show, case_tool_env, end_selftest,
+                          run_cases)
 
 SCRIPT = Path(__file__).resolve().with_name("qc_cleanup.py")
 
@@ -26,8 +27,6 @@ SCRIPT = Path(__file__).resolve().with_name("qc_cleanup.py")
 CASE_SCRIPT = SCRIPT
 CASE_PLUGIN_DIR = CASE_SCRIPT.parents[3]
 CASE_STATE_SCRIPT = CASE_PLUGIN_DIR / "scripts" / "binc_state.py"
-CASE_NAME = "Fold Tester"
-CASE_EMAIL = "fold@example.com"
 CASE_HASH = r"[0-9a-f]{7,40}"
 
 
@@ -46,16 +45,6 @@ class CaseAttempt:
     groups: list[dict]
     base: str
     spellings: dict[str, list[str]] = field(default_factory=dict)
-
-
-def case_init(repo: Path, branch: str = "main") -> Path:
-    """Make an empty repository with HEAD on branch, and the identity of the self-test."""
-    repo.mkdir(parents=True)
-    case_git(repo, "init", "-q")
-    case_git(repo, "symbolic-ref", "HEAD", f"refs/heads/{branch}")
-    case_git(repo, "config", "user.name", CASE_NAME)
-    case_git(repo, "config", "user.email", CASE_EMAIL)
-    return repo
 
 
 def case_author_env(k: int) -> dict[str, str]:
@@ -103,8 +92,7 @@ def case_clone(folder: Path) -> tuple[Path, str]:
     upstream = case_commit(origin, "Start", {"README.md": "start\n"})
     case_git(folder, "clone", "-q", str(origin), str(folder / "work"))
     repo = folder / "work"
-    case_git(repo, "config", "user.name", CASE_NAME)
-    case_git(repo, "config", "user.email", CASE_EMAIL)
+    case_identity(repo)
     return repo, upstream
 
 
@@ -590,8 +578,7 @@ def base_test(folder: Path) -> None:
     case_git(origin, "checkout", "-q", "main")
     repo = folder / "upstream" / "work"
     case_git(folder, "clone", "-q", str(origin), str(repo))
-    case_git(repo, "config", "user.name", CASE_NAME)
-    case_git(repo, "config", "user.email", CASE_EMAIL)
+    case_identity(repo)
     case_git(repo, "checkout", "-q", "-b", "topic", "--track", "origin/topic")
     case_commit(repo, "Work", {"work.txt": "work\n"})
     result = case_fold(folder, "--print-base", "--repo", str(repo))
@@ -629,9 +616,8 @@ def cli_test(folder: Path) -> None:
     repo, _ = case_clone(folder)
     old = case_commits(repo, 2)
     groups_file = case_groups(folder, [{"commits": old, "message": "Fold two"}])
-    result = case_run(folder, [sys.executable, str(CASE_PLUGIN_DIR / "tools" / "binc"), "qc", "cleanup",
-                               "--groups", str(groups_file), "--dry-run", "--base", "origin/main",
-                               "--repo", str(repo)])
+    result = case_binc(folder, "qc", "cleanup", "--groups", str(groups_file), "--dry-run", "--base", "origin/main",
+                       "--repo", str(repo), env=case_tool_env(folder))
     lines = result.stdout.splitlines()
     assert result.returncode == 0 and len(lines) == 2 and case_dry_line(lines[0], 1, old, "Fold two") \
         and lines[1] == "qc_cleanup: dry run, 2 commits into 1, no change", \
@@ -1054,27 +1040,65 @@ def made_dry_run_test(folder: Path) -> None:
             assert result.returncode == 0 and made.is_file(), f"--made of part 1 failed: {case_show(result)}"
 
 
+def case_one_refusal(result: subprocess.CompletedProcess, repo: Path, what: str) -> None:
+    """Assert that the run exits 1 with no traceback, and that stderr is one 'qc_cleanup: ' line that names repo,
+    and that does not name the folder None."""
+    lines = [line for line in result.stderr.splitlines() if line.strip()]
+    assert result.returncode == 1 and "Traceback" not in result.stderr and len(lines) == 1 \
+        and lines[0].startswith("qc_cleanup: ") and str(repo) in lines[0] and "None" not in lines[0], \
+        f"{what}: the run is not exit 1 with one stderr line 'qc_cleanup: ...' that names {repo}, no traceback, " \
+        f"and no folder None: {case_show(result)}"
+
+
+def no_toplevel_sweep_test(folder: Path) -> None:
+    """The sweep refuses a --repo that has no top level: the .git folder of a repository, whose common
+    git folder resolves."""
+    repo, _ = case_clone(folder)
+    gitdir = (repo / ".git").resolve()
+    before = case_state(repo)
+    result = case_fold(folder, "--sweep", "--repo", str(gitdir))
+    case_one_refusal(result, gitdir, "--sweep with --repo <repo>/.git")
+    assert case_state(repo) == before, "a refused sweep moved HEAD, changed a ref, or changed the status"
+
+
+def no_toplevel_fold_test(folder: Path) -> None:
+    """A fold of path groups refuses when git rev-parse --show-toplevel fails for --repo.
+
+    The fold runs with a stub git first on PATH, which fails each --show-toplevel and passes each other command to
+    git. So the check of the groups passes, and the fold reaches the tree of each group.
+    """
+    repo, _ = case_clone(folder)
+    base = case_change(repo, 9, "Base files", {"a/old.txt": "old\n"})
+    c1 = case_change(repo, 1, "Add two", {"b/two.txt": "two\n"})
+    c2 = case_change(repo, 2, "Add one", {"a/one.txt": "one\n"})
+    groups_file = case_groups(folder, [{"commits": [c2], "paths": ["a"], "message": "Add the a files"},
+                                       {"commits": [c1], "paths": ["b"], "message": "Add the b files"}])
+    stub = folder / "stub-bin"
+    stub.mkdir()
+    real = subprocess.run(["which", "git"], capture_output=True, text=True, check=True).stdout.strip()
+    (stub / "git").write_text(f"#!{sys.executable}\nimport os, sys\n"
+                              "if '--show-toplevel' in sys.argv:\n"
+                              "    sys.exit('fatal: this operation must be run in a work tree')\n"
+                              f"os.execv({real!r}, [{real!r}, *sys.argv[1:]])\n")
+    (stub / "git").chmod(0o755)
+    before, map_path = case_state(repo), folder / "map.json"
+    result = case_fold(folder, "--groups", str(groups_file), "--map", str(map_path), "--check", "true",
+                       "--base", base, "--repo", str(repo), PATH=f"{stub}{os.pathsep}{os.environ['PATH']}")
+    case_one_refusal(result, repo, "a fold of path groups where git rev-parse --show-toplevel fails")
+    assert case_state(repo) == before and not map_path.exists(), \
+        "a refused fold moved HEAD, changed a ref or the status, or wrote the map"
+
+
 def selftest() -> None:
-    failed: list[str] = []
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp).resolve()
-        for case in (groups_file_test, fold_test, keep_test, reword_test, no_change_test, dry_run_test,
-                     dry_run_long_test, refusal_test, untracked_test, base_spelling_test, other_remote_test,
-                     no_message_test, not_commit_test,
-                     cover_test, needs_base_test, base_test, cli_test, groups_shape_test, map_folder_test,
-                     unknown_base_test, reorder_test, check_test, paths_refusal_test, sweep_test, made_test,
-                     instance_sweep_test, fold_sweep_test, scratch_link_test, made_dry_run_test):
-            folder = root / case.__name__
-            folder.mkdir()
-            try:
-                case(folder)
-            except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"qc_cleanup: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"qc_cleanup: selftest failed: {', '.join(failed)}")
-    print("qc_cleanup: selftest passed")
+    failed = run_cases("qc_cleanup", (groups_file_test, fold_test, keep_test, reword_test, no_change_test, dry_run_test,
+                                      dry_run_long_test, refusal_test, untracked_test, base_spelling_test,
+                                      other_remote_test, no_message_test, not_commit_test, cover_test, needs_base_test,
+                                      base_test, cli_test, groups_shape_test, map_folder_test, unknown_base_test,
+                                      reorder_test, check_test, paths_refusal_test, sweep_test, made_test,
+                                      instance_sweep_test, fold_sweep_test, scratch_link_test, made_dry_run_test,
+                                      no_toplevel_sweep_test, no_toplevel_fold_test),
+                                      folders=True)
+    end_selftest("qc_cleanup", failed)
 
 
 if __name__ == "__main__":

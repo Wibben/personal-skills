@@ -29,10 +29,9 @@ RETRY_S = 600
 COMPACT_NOTE = (
     "Claude Code compacted the context. Compaction keeps only the start of each skill that you loaded, "
     "and it drops the reference files that a skill told you to read. Before your next reply, "
-    "load again with the Skill tool each skill in ~/.claude/rules/setup-session-skills.md whose "
-    "condition applies to the current work. Do this even if you loaded the skill before the "
-    "compaction. Then read again the reference files that each skill tells you to read for the "
-    "current work. If the user turned off i-have-adhd with \"normal mode\", keep it off."
+    "load again with the Skill tool each skill that you loaded before the compaction and that the "
+    "current work needs. Then read again the reference files that each skill tells you to read for "
+    "the current work. If the user turned off i-have-adhd with \"normal mode\", keep it off."
 )
 GIT_TIMEOUT_S = 40
 START_TIMEOUT_S = 20

@@ -54,8 +54,6 @@ adds two bullets to a stage's Additional context:
 | `workflows/research.js` | The Researchers |
 | `workflows/design-review.js` | The design crew: the Tech Leads and the Principal |
 
-Read the template and the conventions again after a compaction.
-
 ## Workflow
 
 1. **Brief.** The Client gives a goal and, optionally, ticket IDs and the
@@ -67,11 +65,10 @@ Read the template and the conventions again after a compaction.
      goal, in at most 5 lines. A person who reads only the ticket must see
      its purpose. Use the Client's text where it carries design intent.
      Without a tracker, use a task list.
-2. **Staff.** Take the models from the project's `finance.json`, as
-   `/binc:finance` describes. Keep the Architect of the last plan while its
-   record is clean. Otherwise, run `binc hr hire architect`. If no period
-   is open, run `binc hr period start <plan slug>` before the first worker
-   reports. `/binc:execute` keeps the same period. The Architect runs
+2. **Staff.** Take the models from `finance.json`, and staff the
+   Architect, as `/binc:finance` and "Hire" in `/binc:hr` describe. If no
+   period is open, run `binc hr period start <plan slug>` before the first
+   worker reports. `/binc:execute` keeps the same period. The Architect runs
    bound, as `/binc:hr` describes. Choose the plan's name first:
    `<plan stem>` is the `<id>_<topic>` of step 5. Bind the Architect to
    the plan files:
@@ -82,10 +79,10 @@ Read the template and the conventions again after a compaction.
    Add one path for each other file that the brief tells the Architect
    to write. Start the Architect with the brief, the plan path, the path of
    its scratch folder `<state>/scratch/design/`, and its personnel file
-   path. `<state>` is the output of `binc state`. Run `binc hr bound <worker>`. When the Architect
-   reports, run `binc hr watch --once`. Act on each new `STRIKE`, `NOTICE`,
-   `RESET`, and `BREACH` line as `/binc:hr` describes. On a `RESET` line,
-   reset the Architect without `--tree`: the plan file is the handoff. For a task that only
+   path. `<state>` is the output of `binc state`. Start and watch the
+   Architect, as "Bind and start a live worker" and "Watch" in `/binc:hr`
+   describe. On a `RESET` line, reset the Architect without `--tree`: the
+   plan file is the handoff. For a task that only
    folds answers or findings into the plan, start the Architect with
    `effort: medium`. For each other task, use its effort of
    `finance.json`.
@@ -113,9 +110,9 @@ Read the template and the conventions again after a compaction.
    when there is no ticket. The plan goes in `binc-out/` in the current
    working directory, as "Files for the Client" in `policy.md` describes.
    The Architect fills each section, deletes each template comment, and
-   lists the files it read in Files to reference. It marks each default
-   choice, and it puts literal text of more than about 40 lines in a side
-   file, as the `staged-plan` conventions describe.
+   lists the files it read in Files to reference. It puts literal text of
+   more than about 40 lines in a side file, as the `staged-plan`
+   conventions describe.
    - The Architect writes the `**Depends on:**` line of each stage. A tiger
      team stage does not list an earlier stage of its own tiger team.
    - Two sets of stages can be tiger teams when they do not depend on each
@@ -164,8 +161,7 @@ Read the template and the conventions again after a compaction.
 Steps 3 to 8 are discussion. Commit nothing during them. When the plan has
 no Questions left and the review is folded in, `/binc:execute` builds it.
 A `[default` marker does not stop the build: it marks a choice that the
-Client can still change. An `[approved` marker quotes a decision of the
-Client, as the `staged-plan` conventions describe. When the plan's Work
+Client can still change. When the plan's Work
 items list tickets, run
 `/binc:pm` at the plan-approved milestone.
 
@@ -204,14 +200,6 @@ For the tokens of each worker, run `binc hr tokens <run folder>`. The run
 folder is `subagents/workflows/<run ID>/` in the session's transcript
 folder.
 
-## Consultants
-
-The Architect asks a Consultant in two ways. Before the first draft, a
-research topic names the `subject`. While it folds in answers and
-findings, it ends its turn with a consult request, as `/binc:consult`
-describes. When a stage relies on a subject, the Architect names it in
-the stage's Additional context as `**Consultants.** <subject>, ...`.
-
 ## Research mid-stage
 
 When a stage of `/binc:execute` hits a question, the Chief Engineer starts
@@ -239,6 +227,3 @@ The Client can add work items to a plan one at a time.
 
 `/binc:design <goal> [ticket IDs] [files to read first]` runs steps 1 to 9.
 Its first output is the stage outline and the research topics.
-
-With `--instance <name>`, do "Your instance" of `/binc:chief-engineer`
-before any `binc` command.

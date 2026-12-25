@@ -94,18 +94,11 @@ hook script or to `hooks/hooks.json` needs a new upload of the plugin.
 
 ## Rules
 
-- `rules/skills.md` tells Claude when to load each skill. For example, load
-  `asd-ste100` and `i-have-adhd` before the first reply, `asd-ste100`
-  before any technical writing, and `coding-standards` before code changes
-  and commits. It also sets which part of a reply `asd-ste100` and
-  `i-have-adhd` each shape. When you add a skill to the repository, add it
-  to that table too.
-- `rules/git.md`: never push without explicit permission, and commit only
-  with permission. Blanket permission to commit for one session is allowed.
-- `rules/decisions.md` tells Claude to record each decision that waits for
-  you with the `decision_open` tool, when the `circle-back` plugin gives
-  the tool. It also tells Claude to mark a decision that stops the work as
-  blocking.
+- `rules/skills.md`: when to load `asd-ste100`, `i-have-adhd`, and
+  `coding-standards`, and which part of a reply the first two shape.
+- `rules/git.md`: when a push and a commit are allowed.
+- `rules/decisions.md`: how to record a decision that waits for you,
+  when the `circle-back` plugin gives the tool.
 
 Rules come from this public repository, so keep internal names and private
 details out of them.

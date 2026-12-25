@@ -40,9 +40,6 @@ of these calls this is.
   before you merge it. Correct its line number, or drop a note that the
   code disproves.
 - You take an edit only when it keeps every behaviour that the scope needs.
-- A plan that names an item does not prove that the item is needed, unless
-  the heading "Extension points" of the scope names it. An MR, a PR, or a
-  ticket description protects no structure.
 
 ## Your KPI
 

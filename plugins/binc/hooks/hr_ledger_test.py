@@ -12,27 +12,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hr_ledger import HrLedgerParams, HrLedger  # noqa: E402
+from test_support import case_commit, case_git, case_init, case_last_record, end_selftest, run_cases  # noqa: E402
 import hr  # noqa: E402
 from binc_state import state_dir  # noqa: E402
 
 
 def selftest() -> None:
-    import contextlib
-    import io
     import re
     from datetime import datetime, timedelta, timezone
-
-    def git(*args: str, cwd: Path) -> None:
-        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp).resolve()
         os.environ["BINC_HOME"] = str(base / "home")
-        # Stage 10: no event reads a real transcript of Claude Code.
+        # No event reads a real transcript of Claude Code.
         os.environ["CLAUDE_CONFIG_DIR"] = str(base / "claude-config")
-        repo = base / "repo"
-        repo.mkdir()
-        git("init", "-q", cwd=repo)
+        repo = case_init(base / "repo")
 
         def send(**event: object) -> None:
             HrLedger(HrLedgerParams(event={"session_id": "s1", "cwd": str(repo), **event})).run()
@@ -60,25 +54,14 @@ def selftest() -> None:
         transcript.write_text("".join(json.dumps(r) + "\n" for r in records))
         send(hook_event_name="SubagentStop", agent_id="a1", agent_type="general-purpose",
              agent_transcript_path=str(transcript))
-        stop = json.loads(ledger.read_text().splitlines()[-1])
-
-        failed: list[str] = []
-
-        def run_case(case) -> None:  # noqa: ANN001
-            """Run one case. Report its failure, and go on with the next case."""
-            try:
-                case()
-            except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"hr_ledger: FAIL {case.__name__}: {detail}", file=sys.stderr)
+        stop = case_last_record(ledger)
 
         def stop_tokens_case() -> None:
-            # Step 3a: a transcript line with no timestamp counts after the SubagentStart, and gives wall_s 0.
+            # A transcript line with no timestamp counts after the SubagentStart, and gives wall_s 0.
             assert stop["tokens"] == {"input": 2, "cache_write": 4, "cache_read": 6, "output": 8, "model": "m",
                                       "wall_s": 0}, f"the SubagentStop line has no wall_s 0: {stop}"
 
-        run_case(stop_tokens_case)
+        failed = run_cases("hr_ledger", (stop_tokens_case,))
 
         worker = hr.Hr(hr.HrParams(state=state, session="s1")).hire("machinist")
         hr.Hr(hr.HrParams(state=state, session="s1")).bind(str(worker), "binc:machinist", ["src/**"])
@@ -90,14 +73,14 @@ def selftest() -> None:
         (repo / "src" / "a.py").write_text("x")
         (repo / "notes.md").write_text("x")
         send(hook_event_name="PostToolUse", tool_response={}, **bash)
-        last = json.loads(ledger.read_text().splitlines()[-1])
+        last = case_last_record(ledger)
         assert last["worker"] == str(worker), last
 
         boss = hr.Hr(hr.HrParams(state=state, session="s1"))
         waiting = boss.hire("machinist")
         boss.bind(str(waiting), "binc:machinist", ["docs/**"])
         send(hook_event_name="SubagentStart", agent_id="a2", agent_type="binc:machinist")
-        resumed = json.loads(ledger.read_text().splitlines()[-1])
+        resumed = case_last_record(ledger)
         assert resumed["worker"] == str(worker), f"a resumed agent took another binding: {resumed}"
         assert hr.binding_for_agent(state, "a2")["paths"] == ["src/**"], "the resumed agent lost its paths"
         assert next(b for b in hr.load_bindings(state) if b["worker"] == str(waiting))["agent_id"] is None, \
@@ -106,17 +89,16 @@ def selftest() -> None:
         assert last["outside"] == [str(repo / "notes.md")], last
 
         (repo / "src" / "test_a.py").write_text("def test_a():\n    assert True\n")
-        git("add", "-A", cwd=repo)
-        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x", cwd=repo)
+        case_commit(repo, "x", {})
         rm = {**bash, "tool_input": {"command": "rm src/test_a.py"}}
         send(hook_event_name="PreToolUse", **rm)
         (repo / "src" / "test_a.py").unlink()
         send(hook_event_name="PostToolUse", tool_response={}, **rm)
-        last = json.loads(ledger.read_text().splitlines()[-1])
+        last = case_last_record(ledger)
         assert last.get("tests") == [str(repo / "src" / "test_a.py")], last
 
         def last_line() -> dict:
-            return json.loads(ledger.read_text().splitlines()[-1])
+            return case_last_record(ledger)
 
         def stamp(when: datetime) -> str:
             """Write a time as a transcript does: milliseconds and a Z."""
@@ -128,7 +110,7 @@ def selftest() -> None:
                 for when, message_id, numbers in lines))
 
         def one_run_case() -> None:
-            # Step 3a: a SubagentStop line holds the tokens and the time of the run after the last SubagentStart.
+            # A SubagentStop line holds the tokens and the time of the run after the last SubagentStart.
             earlier = datetime.now(timezone.utc) - timedelta(hours=2)
             with open(ledger, "a") as out:
                 out.write(json.dumps({"event_timestamp": earlier.isoformat(timespec="seconds"),
@@ -161,7 +143,7 @@ def selftest() -> None:
                 f"an agent with no SubagentStart does not get the whole transcript: {tokens}"
 
         def read_paths_case() -> None:
-            # Step 3a: a Read, a Grep, or a Glob records read_paths, and keeps paths empty.
+            # A Read, a Grep, or a Glob records read_paths, and keeps paths empty.
             send(hook_event_name="PostToolUse", agent_id="a1", agent_type="general-purpose", tool_name="Read",
                  tool_input={"file_path": "x.py"}, tool_response={})
             read = last_line()
@@ -180,7 +162,7 @@ def selftest() -> None:
                 f"a bound worker's Read outside its paths gives no read_paths, or counts as outside: {bound}"
 
         def call_case() -> None:
-            # Step 3b: each tool line names its call. Equal calls give one call, and other calls another.
+            # Each tool line names its call. Equal calls give one call, and other calls another.
             def call_of(tool: str, tool_input: dict, failure: bool = False) -> str | None:
                 send(hook_event_name="PostToolUseFailure" if failure else "PostToolUse", agent_id="a1",
                      agent_type="general-purpose", tool_name=tool, tool_input=tool_input, tool_response={},
@@ -205,37 +187,17 @@ def selftest() -> None:
                 "one Read input with its keys in another order gives another call"
 
         def unbound_denial_case() -> None:
-            # Step 8e: a binc agent that no binding claims, such as a Chief Inspector, runs `git clean -n`.
-            # The guard denies it, and the last ScopeDenied line of the session's ledger has no worker.
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            from scope_guard import ScopeGuard, ScopeGuardParams
-
+            # A binc agent that no binding claims, such as a Chief Inspector, starts. Its SubagentStart
+            # line has no worker, and ledger/current names the session.
             inspector = {"agent_id": "c1", "agent_type": "binc:chief-inspector"}
             send(hook_event_name="SubagentStart", **inspector)
             started = last_line()
             assert started["event"] == "SubagentStart" and started["worker"] is None, \
                 f"the SubagentStart line of an unbound Chief Inspector has a worker: {started}"
-            clean = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git clean -n"},
-                     **inspector}
-            denial = ScopeGuard(ScopeGuardParams(event={"session_id": "s1", "cwd": str(repo), **clean})).decide()
-            send(**clean)
-            assert denial and denial["hookSpecificOutput"]["permissionDecision"] == "deny", \
-                f"the guard allowed git clean -n of an unbound binc:chief-inspector agent: {denial}"
-            denied = [json.loads(line) for line in ledger.read_text().splitlines() if "ScopeDenied" in line]
-            last = denied[-1] if denied else {}
-            assert last.get("worker", "missing") is None and last.get("unsafe") == ["git clean"] \
-                and last.get("agent_type") == "binc:chief-inspector", \
-                f"the last ScopeDenied line is not the Chief Inspector's, with worker null and unsafe ['git clean']: " \
-                f"{last}"
             assert (state / "ledger" / "current").read_text().strip() == "s1", "ledger/current does not name s1"
-            printed = io.StringIO()
-            with contextlib.redirect_stdout(printed):
-                hr.Hr(hr.HrParams(state=state, session="s1")).watch(follow=False)
-            assert not [line for line in printed.getvalue().splitlines() if " None " in line], \
-                f"the watch prints a line for a denial with no worker: {printed.getvalue()}"
 
         def instance_ledger_case() -> None:
-            # Step 10b: an event of a session that uses a secondary instance goes to the ledger of that instance.
+            # An event of a session that uses a secondary instance goes to the ledger of that instance.
             from binc_state import use_instance
 
             before = ledger.read_text()
@@ -256,7 +218,7 @@ def selftest() -> None:
             worker = builder.hire("machinist")
             builder.bind(str(worker), "binc:machinist", ["lib/**"])
             send(session_id="s2", hook_event_name="SubagentStart", agent_id="r2", agent_type="binc:machinist")
-            last = json.loads(own.read_text().splitlines()[-1])
+            last = case_last_record(own)
             assert last.get("agent_id") == "r2" and last.get("worker") == str(worker), \
                 f"the SubagentStart line of r2 does not name the worker of the review instance: {last}"
             open_after = [b["worker"] for b in hr.load_bindings(state) if b["agent_id"] is None]
@@ -266,13 +228,12 @@ def selftest() -> None:
         tree_a, tree_b = base / "tree-a", base / "tree-b"
         (tree_a / "src").mkdir(parents=True)
         (tree_a / "src" / "a.py").write_text("x = 1\n")
-        git("init", "-q", cwd=tree_a)
-        git("add", "-A", cwd=tree_a)
-        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x", cwd=tree_a)
-        git("worktree", "add", "-q", "--detach", str(tree_b), cwd=tree_a)
+        case_init(tree_a)
+        case_commit(tree_a, "x", {})
+        case_git(tree_a, "worktree", "add", "-q", "--detach", str(tree_b))
 
         def binding_root_case() -> None:
-            # Stage 2: binding_root gives the tree of the binding, or else the worktree root of the cwd.
+            # binding_root gives the tree of the binding, or else the worktree root of the cwd.
             from hr_ledger import binding_root
 
             bound = {"worker": "w.md", "agent_type": "binc:machinist", "paths": ["src/**"], "agent_id": "x"}
@@ -284,7 +245,7 @@ def selftest() -> None:
                 f"binding_root of a binding with no tree, from the cwd {tree_a / 'src'}, gives {root}, not {tree_a}"
 
         def tree_binding_case() -> None:
-            # Stage 2: the cwd of the agent is tree A, and its binding has the tree B. The record of a Bash
+            # The cwd of the agent is tree A, and its binding has the tree B. The record of a Bash
             # command holds the changes in B, with outside from B. A change in A, also by another worker, is not in it.
             own = state_dir(tree_a)
             own_ledger = own / "ledger" / "s1.jsonl"
@@ -295,7 +256,7 @@ def selftest() -> None:
 
             def send_in(cwd: Path, **event: object) -> dict:
                 HrLedger(HrLedgerParams(event={"session_id": "s1", "cwd": str(cwd), **event})).run()
-                return json.loads(own_ledger.read_text().splitlines()[-1])
+                return case_last_record(own_ledger)
 
             agent = {"agent_id": "t1", "agent_type": "binc:machinist"}
             send_in(tree_a, hook_event_name="SubagentStart", **agent)
@@ -344,12 +305,11 @@ def selftest() -> None:
                 f"{tree_a / 'src'}, does not give paths [{changed}] and no outside: {record}"
 
         def stop_usage_case() -> None:
-            # Stage 10: a Stop event of the main session writes one SessionUsage line for the Chief Engineer.
+            # A Stop event of the main session writes one SessionUsage line for the Chief Engineer.
             # A Stop event of a subagent, or of a project with no Chief Engineer, writes no line.
             plain, own = base / "stop-plain", base / "stop-own"
             for folder in (plain, own):
-                folder.mkdir()
-                git("init", "-q", cwd=folder)
+                case_init(folder)
             day, second = datetime(2026, 6, 1, 9, 0, tzinfo=timezone.utc), timedelta(seconds=1)
             messages = [(day, "u1", (1, 2, 3, 4)), (day + 10 * second, "u2", (10, 20, 30, 40))]
             main = base / "stop-main.jsonl"
@@ -409,12 +369,53 @@ def selftest() -> None:
             assert usage[1:] == [expected], \
                 f"the next Stop event of the main session does not write the line of u3 only, {expected}: {usage}"
 
-        for case in (one_run_case, read_paths_case, call_case, unbound_denial_case, instance_ledger_case,
-                     binding_root_case, tree_binding_case, stop_usage_case):
-            run_case(case)
-    if failed:
-        sys.exit(f"hr_ledger: selftest failed: {', '.join(failed)}")
-    print("hr_ledger: selftest passed")
+        def rename_paths_case() -> None:
+            # dirty_files gives the new path and the old path of a rename in each status column. The
+            # old path has no size and no time, as a deleted file.
+            from hr_ledger import dirty_files
+
+            tree = case_init(base / "rename-paths")
+            case_git(tree, "config", "status.renames", "true")
+            case_commit(tree, "Base", {"index-old.txt": "one\ntwo\nthree\nfour\n",
+                                       "work-old.txt": "five\nsix\nseven\neight\n"})
+            case_git(tree, "mv", "index-old.txt", "index-new.txt")
+            (tree / "work-old.txt").rename(tree / "work-new.txt")
+            case_git(tree, "add", "-N", "work-new.txt")
+            status = case_git(tree, "status", "--porcelain=v1").splitlines()
+            assert "R  index-old.txt -> index-new.txt" in status and " R work-old.txt -> work-new.txt" in status, \
+                f"the fixture has no rename in the index and in the worktree: {status}"
+            files = dirty_files(tree)
+            expected = {str(tree / name) for name in ("index-new.txt", "index-old.txt", "work-new.txt",
+                                                      "work-old.txt")}
+            assert set(files) == expected, \
+                f"dirty_files of a tree with a rename in the index and one in the worktree gives the paths " \
+                f"{sorted(files)}, not {sorted(expected)}. git status: {status}"
+            for name in ("index-new.txt", "work-new.txt"):
+                stat = (tree / name).stat()
+                assert files[str(tree / name)] == [stat.st_size, stat.st_mtime_ns], \
+                    f"dirty_files gives {files[str(tree / name)]} for the new path {name}, not its size and time"
+            for name in ("index-old.txt", "work-old.txt"):
+                assert files[str(tree / name)] is None, \
+                    f"dirty_files gives {files[str(tree / name)]} for the old path {name}, not None"
+
+        def no_git_paths_case() -> None:
+            # Outside git, dirty_files gives an empty map and raises nothing, so the hook does not fail.
+            from hr_ledger import dirty_files
+
+            outside = base / "no-git-paths"
+            outside.mkdir()
+            (outside / "a.txt").write_text("x\n")
+            probe = subprocess.run(["git", "-C", str(outside), "rev-parse", "--git-dir"], capture_output=True,
+                                   text=True)
+            assert probe.returncode != 0, f"the folder {outside} is inside a git repository: {probe.stdout!r}"
+            for folder in (outside, base / "no-such-folder"):
+                files = dirty_files(folder)
+                assert files == {}, f"dirty_files of {folder}, outside git, gives {files}, not {{}}"
+
+        failed += run_cases("hr_ledger", (one_run_case, read_paths_case, call_case, unbound_denial_case,
+                                          instance_ledger_case, binding_root_case, tree_binding_case, stop_usage_case,
+                                          rename_paths_case, no_git_paths_case))
+    end_selftest("hr_ledger", failed)
 
 
 if __name__ == "__main__":

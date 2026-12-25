@@ -130,9 +130,7 @@ copy them into it.
   template comment, and a TODO. It also finds each fault of the stage
   lines, and an execution tree that is not the tree of the stages. Then
   search for what a tool cannot find.
-  Each **Green:** line needs a matching row in the verification table.
-  Nothing that an edit deleted may still appear in a later stage. No
-  template comment is left.
+  Nothing that an edit deleted may still appear in a later stage.
 
 ## Questions
 

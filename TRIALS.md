@@ -1,8 +1,7 @@
 # Trials
 
 Each row is a trial of a new part, as `.claude/rules/earn-its-place.md`
-describes. At the "Decide by" date, run the measure, write the result, and
-keep or remove the part.
+describes.
 
 | Part | Added | Reason | Measure | Decide by | Result |
 |---|---|---|---|---|---|

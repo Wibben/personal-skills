@@ -1,6 +1,8 @@
 ---
 name: config-cleanup
 description: "Audit and clean up the user's Claude Code directory (~/.claude and ~/.claude.json). Finds stale lock files, old shell snapshots, the skills trash, large old cache entries, and config entries for deleted folders. Finds hook scripts that no setting names, and permission rules that are one-off, duplicate, or covered by another rule. Checks the default model against CLAUDE.md, model names and prices in CLAUDE.md, and memory hygiene. Reports first, edits config only with approval, and never deletes files itself. Use when the user asks to clean up, tidy, audit, or review their ~/.claude, Claude Code settings, or memories."
+metadata:
+  version: "1.0.0"
 ---
 
 # Claude Code cleanup
@@ -12,8 +14,7 @@ make. Keep the run cheap: read only the files that the inventory points at.
 
 - **Report first.** Change nothing until the user approves the plan.
 - **Never delete files yourself.** Give the user one `!` command to run.
-  Auto mode blocks irreversible deletion, and the user must see the list
-  first.
+  The user must see the list first.
 - **Edit config only with approval**, with the Edit tool, one change at a
   time. Use `inventory.py --prune-projects` for `~/.claude.json`, because
   Claude Code writes that file constantly and a hand edit can collide with
@@ -34,11 +35,6 @@ make. Keep the run cheap: read only the files that the inventory points at.
    python3 -I <skill-dir>/scripts/inventory.py
    ```
 
-   It reports files to delete, large cache entries older than 30 days, and
-   config entries for missing folders. It reports permission rules that
-   are one-off, duplicate, or covered by another rule, and hook scripts
-   that no setting names. It also reports the default model, memory links
-   and indexes, and the `CLAUDE.md` lines that name a model or a price.
    A covered rule and a cache entry are candidates: the user decides.
 
    Also save the report as JSON to a file in the session's scratch

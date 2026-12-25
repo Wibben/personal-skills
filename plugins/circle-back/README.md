@@ -202,19 +202,9 @@ lines tell the model to record such a question with `decision_open`:
   `setup-session`, for each session. `setup-session` installs it as
   `~/.claude/rules/setup-session-decisions.md`.
 
-Each rule applies only when the tool is available, and names two kinds of
-decision:
-
-- **A blocking decision:** the work cannot continue before the user
-  answers, such as the approval of a plan. The model sets `blocking: true`,
-  and does not ask the decision itself, because the mod sends the request.
-- **Each other decision:** the answer can wait, such as a list of proposals
-  to review later. The model leaves `blocking` out, and does not ask the
-  decision by itself. It asks the decision when a request of the mod lists
-  it.
-
-A question that the model asks with `AskUserQuestion` and does not record
-needs no record.
+Each rule applies only when the tool is available. The description of
+`decision_open` says how to record a blocking decision and each other
+decision.
 
 ## Install
 

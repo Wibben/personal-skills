@@ -7,19 +7,17 @@ import json
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from test_support import CASE_TIMEOUT, case_commit, case_env, case_git, case_refusal, case_show  # noqa: E402
+from test_support import (CASE_TIMEOUT, case_commit, case_env, case_git, case_refusal, case_show,  # noqa: E402
+                          case_init, end_selftest, run_cases)
 
 # Each case makes its own git repository and its own BINC_HOME in a temporary folder, and runs qc_parts.py as a
 # command in a folder that is not in a repository, so the cases do not depend on how the code is split. No case
 # reads or changes the project repository or a real state folder.
 
 CASE_SCRIPT = Path(__file__).resolve().with_name("qc_parts.py")
-CASE_NAME = "QC Parts Tester"
-CASE_EMAIL = "qc-parts@example.com"
 CASE_HEAD = "# Scope of the case\n\nThe stage adds the files of the case.\n"
 
 # The files of one part, and its changed lines.
@@ -44,11 +42,7 @@ def case_text(tag: str, count: int) -> str:
 
 def case_repo(folder: Path, files: dict[str, str | bytes | None] | None = None) -> tuple[Path, str]:
     """Make the repository <folder>/repo with the commit Base of README.md and files, and return it and Base."""
-    repo = folder / "repo"
-    repo.mkdir(parents=True)
-    case_git(repo, "init", "-q")
-    case_git(repo, "config", "user.name", CASE_NAME)
-    case_git(repo, "config", "user.email", CASE_EMAIL)
+    repo = case_init(folder / "repo")
     return repo, case_commit(repo, "Base", {"README.md": "start\n", **(files or {})})
 
 
@@ -369,23 +363,10 @@ def diff_bytes_test(folder: Path) -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp).resolve()
-        for case in (one_part_test, split_test, pair_test, large_pair_test, large_file_test, scope_test,
-                     stale_parts_test, empty_diff_test, bad_base_test, odd_names_test, literal_pathspec_test,
-                     no_renames_test, diff_bytes_test):
-            folder = root / case.__name__
-            folder.mkdir()
-            try:
-                case(folder)
-            except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"qc_parts: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"qc_parts: selftest failed: {', '.join(failed)}")
-    print("qc_parts: selftest passed")
+    failed = run_cases("qc_parts", (one_part_test, split_test, pair_test, large_pair_test, large_file_test, scope_test,
+                                    stale_parts_test, empty_diff_test, bad_base_test, odd_names_test,
+                                    literal_pathspec_test, no_renames_test, diff_bytes_test), folders=True)
+    end_selftest("qc_parts", failed)
 
 
 if __name__ == "__main__":

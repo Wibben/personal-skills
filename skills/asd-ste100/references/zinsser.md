@@ -12,7 +12,7 @@ each one fits with STE.
 - Know what you think before you write. If you cannot state the point of a
   paragraph in one sentence, the problem is the thinking. Fix the thinking
   before you fix the sentence.
-- Every sentence has one reading. This is also the core goal of STE.
+- Every sentence has one reading.
 - Put the point first. A reader who stops after the first sentence of a
   section must still have the main fact.
 - Use concrete nouns and specific numbers. "The build takes 4 minutes", not
@@ -42,7 +42,6 @@ each one fits with STE.
 
 - Delete words that qualify nothing: "actually", "basically", "really",
   "very", "quite", "simply", "just", "note that", "it is important to".
-- One idea per sentence. This matches the STE rule.
 
 ## Brevity
 
@@ -52,10 +51,6 @@ each one fits with STE.
   work. Then check whether the paragraph does any work.
 - Do not say the same thing twice. State each fact once, where the reader
   needs it.
-- **Brevity stops at clarity.** This limit comes from the upstream STE skill,
-  and it wins. Do not drop an article, a subject, a qualifier, or a hedge to
-  save a word. A short sentence that a reader can misread is not brief. It is
-  broken.
 
 ## Humanity
 

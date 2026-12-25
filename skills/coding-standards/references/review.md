@@ -77,15 +77,9 @@ Flag each mismatch, with the doc location and the code location.
 ## 5. Check that each block is needed
 
 Ask of each block that the change adds or keeps: does the task need it?
-Propose to remove:
-
-- dead code, and parameters, fields, and imports that nothing uses
-- features, options, and configuration that nobody asked for
-- error handling for cases that cannot happen
-- an abstraction, a helper, or a wrapper with one use
-- a comment that repeats the code
-- a new field, parameter, flag, type, or function that
-  an existing value could replace
+Check it against "Simplicity first" and "Scope" in `general.md`, and
+propose to remove what fails. Also propose to remove dead code, and a
+comment that repeats the code.
 
 A removal that keeps the behaviour is a good finding. Dead code that the
 change did not touch is a note for the author, not a removal (see

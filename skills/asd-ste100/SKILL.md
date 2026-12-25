@@ -2,7 +2,7 @@
 name: asd-ste100
 description: "Use when writing or rewriting technical English: documentation, READMEs, design docs, plans, specs, PR descriptions, commit messages, code comments, docstrings, error messages, tool descriptions, inter-agent instructions, system prompts, and status reports. Applies ASD-STE100 Simplified Technical English, Zinsser's four principles (clarity, simplicity, brevity, humanity), the Google Developer Documentation Style Guide, and Canadian English spelling. Triggers: disambiguate, STE100 rewrite, apply Simplified Technical English, plain-language rewrite, style-guide pass, tighten this prose, rewrite so an agent cannot misread this. Not for creative or marketing copy."
 metadata:
-  version: 0.4.0-local.1
+  version: 0.4.0-local.2
   upstream: "danyuchn/asd-ste100-skill v0.4.0 (MIT); see manifest.json in the skills repo"
 ---
 
@@ -146,7 +146,7 @@ Follow the table with a one-line note on anything you deliberately did **not** s
 
 - **`references/writing-rules.md`** — fuller summary of the 9 rule sections and dictionary structure, with citations to the official standard and secondary sources.
 - **`examples/before-after.md`** — worked examples, including official STE examples and agent-output examples built for this skill.
-- **`scripts/style-check.py`** — stdlib-only checker for the house rules: spelling variant (decided per document), Latin abbreviations, directional words, time-sensitive words, clutter, inclusive terms, heading case, and exclamation marks. Exit 1 on any finding, except the advisory `ai-words` rule: words that machine-written prose overuses, such as "delve" and "leverage". `--variant` forces a spelling variant. `--disable` silences named rules.
+- **`scripts/style-check.py`** — the checker for the house rules. `--variant` forces a spelling variant. `--disable` silences named rules.
 - **`references/google-style.md`**, **`references/zinsser.md`**, **`references/canadian-english.md`** — the house-rule references.
 - **`scripts/ste-lint.py`** — deterministic, stdlib-only linter for the structural rules, including dangling-conjunction in supported list items, plus a synonym-rotation check (one word, one meaning) scoped per file. Exit 1 when hard violations exceed `--baseline` (default 0); advisory findings (passive voice, compound tenses) never fail the run; `--disable` silences named rules. It never flags hedges or modality: those are content, not style, and `--selftest` asserts that "may have failed" passes clean.
 

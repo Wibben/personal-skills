@@ -4,13 +4,12 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qc_metrics import QcMetricsParams, QcMetrics  # noqa: E402
+from test_support import case_commit, case_init, end_selftest, run_cases  # noqa: E402
 
 
 # A stand-in for lizard: it prints a version, and no function rows.
@@ -19,13 +18,8 @@ STUB_LIZARD = [sys.executable, "-c", "print('stub')"]
 
 def scratch_repo(root: Path, base: dict[str, str], tree: dict[str, str | None]) -> Path:
     """Commit the base files in a new repository, then write the tree files. None deletes a file."""
-    root.mkdir(parents=True)
-    for path, text in base.items():
-        (root / path).write_text(text)
-    for args in (["init", "-q"], ["add", "-A"],
-                 ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
-                  "commit", "-q", "--no-verify", "-m", "base"]):
-        subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True)
+    case_init(root)
+    case_commit(root, "base", base)
     for path, text in tree.items():
         if text is None:
             (root / path).unlink()
@@ -113,18 +107,9 @@ def diff_lines_files_test(temp: Path) -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    with tempfile.TemporaryDirectory() as temp:
-        for case in (diff_lines_edits_test, prose_test, non_source_test, diff_lines_files_test):
-            try:
-                case(Path(temp))
-            except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"qc_metrics: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"qc_metrics: selftest failed: {', '.join(failed)}")
-    print("qc_metrics: selftest passed")
+    failed = run_cases("qc_metrics", (diff_lines_edits_test, prose_test, non_source_test, diff_lines_files_test),
+                       folders=True)
+    end_selftest("qc_metrics", failed)
 
 
 if __name__ == "__main__":

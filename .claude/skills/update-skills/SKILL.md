@@ -2,6 +2,8 @@
 name: update-skills
 description: "Maintain the personal skills repository: pull changes from the GitHub projects and local files that skills were derived from, record where a skill came from, and review skills for a newer Claude model or changed skill-authoring practice. Use when the user asks to update, sync, or refresh skills, check skills for upstream changes, add a source for a skill, or revise skills for a new model. Also use when the user asks to write, add, or change a skill."
 argument-hint: "[sync | review | add-source | write] [skill]"
+metadata:
+  version: "1.0.0"
 ---
 
 # Update skills
@@ -35,6 +37,12 @@ it.
   that the skill keeps in its own folder.
 - **Advance the manifest only after the user approves** the result
   (`record`, `review`). Commit only when the user asks.
+- **Bump the version in the same commit.** A change to a skill bumps
+  `metadata.version` in its `SKILL.md`, and a change to a plugin bumps
+  `version` in its `plugin.json`. Use semantic versions: a removed or
+  renamed command, option, or rule is a minor bump before 1.0.0 and a
+  major bump after it. A vendored skill keeps the upstream version with a
+  `-local.N` suffix.
 - **Copied installs do not update.** After a change, tell the user which
   skills changed. Projects that copied a skill need `install.sh --force` to
   get the update. Symlinked installs update on their own.
@@ -45,9 +53,15 @@ it.
    first. It says where each fact goes, how to word a pointer, and what to
    cut.
 2. Add a row for the skill to the skills table of the `README.md` of the
-   repository, and to the table of `plugins/setup-session/rules/skills.md`.
+   repository. Add a row to the table of
+   `plugins/setup-session/rules/skills.md` only for a condition that the
+   description of the skill cannot give.
 3. Add the skill to `manifest.json`, with a source for each part that
    it takes from elsewhere, as Mode 3 describes.
+4. Give a new skill `metadata.version: "1.0.0"` in its front matter.
+
+To upload a skill or a plugin to claude.ai, read
+[`references/upload.md`](references/upload.md).
 
 ## Mode 1: sync
 
@@ -115,24 +129,5 @@ repository, or takes a snapshot of a local file.
 
 ## Manifest fields
 
-| Field | Applies to | Meaning |
-|---|---|---|
-| `name` | all | Short ID, unique within the skill |
-| `kind` | all | `git`, `local`, `web`, or `reference` |
-| `mode` | all | `vendored` (files copied, merged three ways) or `derived` (content adapted by hand) |
-| `repo`, `ref`, `commit` | git | Repository URL, branch, and the commit last synced |
-| `files` | git, vendored | Map of upstream path to local path, relative to the skill folder |
-| `paths` | git, derived | Upstream paths to watch |
-| `path`, `sha256` | local | File path (`~` allowed) and its hash when last synced |
-| `urls` | web | Pages the content came from |
-| `citation` | reference | Book or standard |
-| `synced` | git, local, web | Date of the last sync |
-| `license`, `license_file` | git | Upstream licence, and the local copy of its text |
-| `local_files` | derived | Local files that hold the derived content |
-| `local_changes` | all | What the local version changed, kept, or left out |
-
-`model_review` on each skill holds `model` (a model ID) and `date`.
-
-Paths in `files` and `local_files` are relative to the skill folder,
-`skills/<key>/`. The `binc` key is a plugin, so its paths are relative to
-`plugins/binc/`.
+Read [`references/manifest.md`](references/manifest.md) before you add a
+source, or edit `manifest.json` by hand.

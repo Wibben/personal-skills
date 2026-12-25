@@ -7,12 +7,12 @@ import json
 import re
 import subprocess
 import sys
-import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from test_support import CASE_TIMEOUT, case_git, case_refusal, case_show, case_tool_env  # noqa: E402
+from test_support import (CASE_TIMEOUT, case_commit, case_init, case_refusal, case_show, case_tool_env,  # noqa: E402
+                          end_selftest, run_cases)
 
 # Each case makes its own git project and its own BINC_HOME in a temporary folder, hires its workers with
 # hr.py hire, and runs qc_record.py as a command in the project. No case reads or changes the project repository
@@ -29,15 +29,8 @@ CASE_CLAIM = "The case project builds with the make target case-build."
 
 def case_project(folder: Path) -> tuple[Path, str]:
     """Make the git project <folder>/project with one commit, and return its path and the full hash of HEAD."""
-    project = folder / "project"
-    project.mkdir()
-    case_git(project, "init", "-q")
-    case_git(project, "config", "user.name", "QC Record Tester")
-    case_git(project, "config", "user.email", "qc-record@example.com")
-    (project / "README.md").write_text("start\n")
-    case_git(project, "add", "-A")
-    case_git(project, "commit", "-q", "-m", "Base")
-    return project, case_git(project, "rev-parse", "HEAD")
+    project = case_init(folder / "project")
+    return project, case_commit(project, "Base", {"README.md": "start\n"})
 
 
 def case_hire(folder: Path, project: Path, role: str) -> str:
@@ -368,22 +361,9 @@ def refused_report_test(folder: Path) -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp).resolve()
-        for case in (stage_test, parts_test, green_token_test, green_failed_test, review_test, reverted_extra_test,
-                     refused_report_test):
-            folder = root / case.__name__
-            folder.mkdir()
-            try:
-                case(folder)
-            except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"qc_record: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"qc_record: selftest failed: {', '.join(failed)}")
-    print("qc_record: selftest passed")
+    failed = run_cases("qc_record", (stage_test, parts_test, green_token_test, green_failed_test, review_test,
+                                     reverted_extra_test, refused_report_test), folders=True)
+    end_selftest("qc_record", failed)
 
 
 if __name__ == "__main__":

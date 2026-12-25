@@ -16,9 +16,6 @@ Read `general.md` first.
 - **TSDoc or JSDoc (`/** … */`) for every exported function, hook, and
   component**, within the limits in `general.md`. An internal helper whose
   name and signature say everything needs no comment.
-- **`@param` and `@returns` only for meaning the name and type do not
-  carry**: units, valid ranges, direction of a conversion. A `@param` that
-  restates the type ("`tripId` — the trip ID") is noise. Leave it out.
 - **Document React props on the props `interface`**, one line per field
   where the name is not enough. Not in a `@param` list.
 - **Named exports** over default exports, unless the framework requires a
@@ -28,6 +25,8 @@ Read `general.md` first.
 
 - **Function components and hooks.** Follow the rules of hooks: call hooks at
   the top level, in the same order every render.
+- **Treat the React hook dependency lint rules as errors.** A stale closure
+  is a screen that stops updating, and no type checker sees it.
 - **Derive, do not sync.** Compute a value from props and state during render.
   Do not copy it into state with `useEffect`.
 - **Stable `key`s** from the data's identity, never from the array index for a
@@ -66,8 +65,6 @@ Read `general.md` first.
 - **Do not add a dependency** for something the platform or an existing
   dependency already does. A new dependency needs a reason in the commit
   message.
-- **Run the project's linter and formatter** (for example, ESLint and
-  Prettier) at commit time.
 - **Exempt hand-wrapped prose from the formatter.** A formatter that reflows
   a spec makes thousand-line diffs that hide the real edits. List the spec in
   `.prettierignore`, and enforce its line width with a separate script.

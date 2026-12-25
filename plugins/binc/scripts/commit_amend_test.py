@@ -4,42 +4,28 @@
 from __future__ import annotations
 
 import functools
-import importlib.util
 import json
 import re
 import subprocess
 import sys
-import tempfile
 import types
 from pathlib import Path
 
-from test_support import (CASE_TIMEOUT, case_commit, case_env, case_git, case_probe, case_refusal, case_show,
-                          case_tool_env)
+from test_support import (CASE_TIMEOUT, case_commit, case_env, case_git, case_lines, case_load, case_probe,
+                          case_refusal, case_repo, case_show, case_tool_env, end_selftest, run_cases)
 
 # Each case makes its own git repository and its own BINC_HOME in a temporary folder, and runs commit_amend.py and
 # hr.py as commands. No case reads or changes the project repository or a real state folder.
 
 CASE_SCRIPT = Path(__file__).resolve().with_name("commit_amend.py")
 HR_SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "hr" / "scripts" / "hr.py"
-CASE_NAME = "Commit Amend Tester"
-CASE_EMAIL = "amend@example.com"
 CASE_ROLE = "machinist"
 # The success lines of an amend. A refusal line is a commit_amend: line that matches neither of them.
 CASE_SUCCESS = re.compile(r"commit_amend: (?:[0-9a-f]{7,40} -> [0-9a-f]{7,40}|remapped \d+ task records?)")
 # The map file of an amend, relative to the state folder.
 CASE_MAP = Path("handoffs") / "amend-map.json"
-
-
-def case_repo(folder: Path) -> Path:
-    """Make the main tree <folder>/main with HEAD on main, and the commit Base with README.md and shared.txt."""
-    repo = folder / "main"
-    repo.mkdir(parents=True)
-    case_git(repo, "init", "-q")
-    case_git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
-    case_git(repo, "config", "user.name", CASE_NAME)
-    case_git(repo, "config", "user.email", CASE_EMAIL)
-    case_commit(repo, "Base", {"README.md": "start\n", "shared.txt": "line 1\nline 2\nline 3\n"})
-    return repo
+# The files of the commit Base of the main tree, next to README.md.
+CASE_FILES = {"shared.txt": "line 1\nline 2\nline 3\n"}
 
 
 def case_amend(folder: Path, cwd: Path, *args: str) -> subprocess.CompletedProcess:
@@ -72,16 +58,7 @@ def case_report(folder: Path, repo: Path, worker: Path, commit: str, agent_id: s
 @functools.cache
 def case_hr_module() -> types.ModuleType:
     """Load hr.py as a new module, and write no bytecode file."""
-    spec = importlib.util.spec_from_file_location("hr_case", HR_SCRIPT)
-    assert spec is not None and spec.loader is not None, f"cannot load {HR_SCRIPT}"
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name], bytecode, sys.dont_write_bytecode = module, sys.dont_write_bytecode, True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = bytecode
-        sys.modules.pop(spec.name, None)
-    return module
+    return case_load(HR_SCRIPT, "hr_case")
 
 
 def case_records(worker: Path) -> dict[str, dict]:
@@ -94,23 +71,12 @@ def case_abbrev(full: str) -> str:
     return f"{full[:7]}[0-9a-f]{{0,{len(full) - 7}}}"
 
 
-def case_lines(result: subprocess.CompletedProcess, patterns: list[str]) -> None:
-    """Assert that the commit_amend: lines of stdout hold a line for each pattern, in the order of the patterns."""
-    lines = [line for line in result.stdout.splitlines() if line.startswith("commit_amend: ")]
-    found = 0
-    for line in lines:
-        if found < len(patterns) and re.fullmatch(patterns[found], line):
-            found += 1
-    assert found == len(patterns), f"stdout has no line that matches {patterns[found]!r} after the lines of " \
-                                   f"{patterns[:found]}: {case_show(result)}"
-
-
 def case_done(result: subprocess.CompletedProcess, what: str, old: str, new: str, remapped: int) -> None:
     """Assert that the amend exited 0 with no traceback, and printed the hashes and the count of remapped records."""
     assert result.returncode == 0 and "Traceback" not in result.stderr, \
         f"{what}: the amend does not exit 0 with no traceback: {case_show(result)}"
-    case_lines(result, [rf"commit_amend: {case_abbrev(old)} -> {case_abbrev(new)}",
-                        rf"commit_amend: remapped {remapped} task records?"])
+    case_lines(result, "commit_amend", [rf"commit_amend: {case_abbrev(old)} -> {case_abbrev(new)}",
+                                        rf"commit_amend: remapped {remapped} task records?"])
 
 
 def case_amended(tree: Path, branch: str, old: str, what: str) -> str:
@@ -169,7 +135,7 @@ def case_map(worker: Path) -> object:
 
 
 def amend_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     base_shared = (repo / "shared.txt").read_text()
     old = case_commit(repo, "Stage 1\n\nThe body of stage 1.", {"stage.txt": "one\n"})
     (repo / "stage.txt").write_text("one\ntwo\n")
@@ -190,7 +156,7 @@ def amend_test(folder: Path) -> None:
 
 
 def all_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     old = case_commit(repo, "Stage 1", {"stage.txt": "one\n"})
     (repo / "shared.txt").write_text("changed\n")
     (repo / "README.md").unlink()
@@ -209,7 +175,7 @@ def all_test(folder: Path) -> None:
 
 
 def message_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     old = case_commit(repo, "Stage 1", {"stage.txt": "one\n"})
     text = "Stage 1 with a new subject\n\nA new body line.\n"
     message = folder / "message.txt"
@@ -225,7 +191,7 @@ def message_test(folder: Path) -> None:
 
 
 def remap_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     base = case_git(repo, "rev-parse", "HEAD")
     old = case_commit(repo, "Stage 1", {"stage.txt": "one\n"})
     worker = case_hire(folder, repo)
@@ -247,7 +213,7 @@ def remap_test(folder: Path) -> None:
 
 
 def pushed_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     pushed = case_commit(repo, "Stage 1", {"stage.txt": "one\n"})
     remote = folder / "remote.git"
     case_git(folder, "clone", "-q", "--bare", str(repo), str(remote))
@@ -275,7 +241,7 @@ def pushed_test(folder: Path) -> None:
 
 
 def missing_message_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     old = case_commit(repo, "Stage 1", {"stage.txt": "one\n"})
     worker = case_hire(folder, repo)
     case_report(folder, repo, worker, old[:7], "stage")
@@ -290,7 +256,7 @@ def missing_message_test(folder: Path) -> None:
 
 
 def map_write_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     old = case_commit(repo, "Stage 1", {"stage.txt": "one\n"})
     worker = case_hire(folder, repo)
     case_report(folder, repo, worker, old[:7], "stage")
@@ -308,7 +274,7 @@ def map_write_test(folder: Path) -> None:
 
 
 def remap_fail_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     old = case_commit(repo, "Stage 1", {"stage.txt": "one\n"})
     worker = case_hire(folder, repo)
     case_report(folder, repo, worker, old[:7], "stage")
@@ -326,7 +292,7 @@ def remap_fail_test(folder: Path) -> None:
 
 
 def worktree_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     tree = folder / "wt-floor"
     case_git(repo, "worktree", "add", "-q", "-b", "floor", str(tree), "main")
     old = case_commit(tree, "Floor 1", {"floor.txt": "floor\n"})
@@ -350,22 +316,10 @@ def worktree_test(folder: Path) -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp).resolve()
-        for case in (amend_test, all_test, message_test, remap_test, pushed_test, missing_message_test, map_write_test,
-                     remap_fail_test, worktree_test):
-            folder = root / case.__name__
-            folder.mkdir()
-            try:
-                case(folder)
-            except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"commit_amend: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"commit_amend: selftest failed: {', '.join(failed)}")
-    print("commit_amend: selftest passed")
+    failed = run_cases("commit_amend", (amend_test, all_test, message_test, remap_test, pushed_test,
+                                        missing_message_test, map_write_test, remap_fail_test, worktree_test),
+                                        folders=True)
+    end_selftest("commit_amend", failed)
 
 
 if __name__ == "__main__":

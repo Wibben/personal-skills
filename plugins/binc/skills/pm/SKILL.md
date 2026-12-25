@@ -20,8 +20,7 @@ alone, the main session is the Chief Engineer.
 - Only for the trackers in the `trackers` option,
   `${user_config.trackers}`.
 
-Keep the Project Manager of the last plan while its record is clean.
-Otherwise, run `binc hr hire project-manager`.
+Staff the Project Manager, as "Hire" in `/binc:hr` describes.
 
 ## The milestones
 
@@ -43,17 +42,11 @@ one plan. binc posts it at the first milestone that the ticket sees, and
 edits it at each later milestone. A second plan on the same ticket gets
 its own progress comment.
 
-A progress comment has three parts, with one empty line between them:
+A progress comment has a headline, a summary, and a stage list. The card
+of the Project Manager gives the form of each part.
 
-1. **The headline:** one line that states the latest result. It changes
-   at each milestone.
-2. **The summary:** at most 4 lines.
-3. **The stage list:** one line for each stage whose heading names the
-   ticket. Each line starts with `- `, and gives the stage number, what
-   the stage delivers in the plan's words, and its state. For a debug
-   plan, the stage list is the fix handoff.
-
-The comment has no log of the milestones. A milestone of one stage
+For a debug plan, the stage list is the fix handoff. The comment has no
+log of the milestones. A milestone of one stage
 changes only that stage's line and the headline.
 
 `binc pm` keeps the record of each progress comment in the project's
@@ -84,9 +77,7 @@ description field with `editJiraIssue`.
    - The text of a `comment` change is the whole new body of the ticket's
      progress comment.
    - A `create` change has a title and a description in place of the
-     ticket and the text. The description says why the ticket exists, in
-     at most 5 lines: the problem, why it matters, and the ticket that the
-     work came from.
+     ticket and the text.
 2. **Vet each comment and each description.** Write each text to a file
    in a temporary folder, and run:
    ```sh
@@ -141,6 +132,3 @@ description field with `editJiraIssue`.
 
 `/binc:pm <plan file> <milestone>` runs one milestone. Its first output is
 the vetted batch of ticket changes.
-
-With `--instance <name>`, do "Your instance" of `/binc:chief-engineer`
-before any `binc` command.

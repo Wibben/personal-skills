@@ -2,6 +2,8 @@
 name: debugging
 description: "Find the root cause of a bug with a debug plan driven by hypotheses. First build a fast feedback loop that fails on the bug, and shrink the reproduction. Then rank 3 to 5 hypotheses, collect evidence with sources, change one variable per experiment, bisect, and prove the root cause before any fix. Ends with a fix that a test covers. Use when the user reports a bug, a crash, a regression, a failure, a flaky test, or a wrong result. Trigger words: bug, debug, troubleshoot, root cause, crash, regression, flaky, failure, why does."
 argument-hint: "<symptom> [ticket ID] [files to read first]"
+metadata:
+  version: "1.0.0"
 ---
 
 # Debugging
@@ -14,7 +16,7 @@ evidence does not show moves the bug, or hides it.
 | File | Use |
 |---|---|
 | `templates/debug-plan.md` | The debug plan skeleton, with seven sections from the symptom to the fix handoff. Its comments say how to fill each one |
-| `references/feedback-loop.md` | How to build a feedback loop and make it better. Also what to do for a flaky bug, or with no loop |
+| `references/feedback-loop.md` | How to build a feedback loop and make it better. Also what to do for a flaky bug |
 
 Copy the template to `<id>_<topic>_debug_plan.md`, in the
 current working directory, and keep it up to date as you work. A new

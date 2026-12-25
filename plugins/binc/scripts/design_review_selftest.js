@@ -5,11 +5,15 @@
 
 'use strict'
 
-const fs = require('fs')
 const path = require('path')
+const { loadWorkflow, runCases, stubParallel } = require('./workflow_harness')
 
 const WORKFLOW = path.join(__dirname, '..', 'skills', 'design', 'workflows', 'design-review.js')
 const LEADS = ['the Scheduler', 'the Auditor', 'the Pruner', 'the New Hire']
+// Each case runs in a worker thread with a time limit, and the main thread stops a worker that runs past the
+// limit of the worker.
+const CASE_TIMEOUT_MS = 10000
+const WORKER_TIMEOUT_MS = CASE_TIMEOUT_MS + 5000
 const failures = []
 
 function finding(problem) {
@@ -29,9 +33,7 @@ function kept(problem, sources, foundBy) {
 // Run the workflow once. reviews maps a lens name to its review, or to null for a lens that
 // returns nothing. principal is the reply of the Principal.
 async function runWorkflow(reviews, principal) {
-  const text = fs.readFileSync(WORKFLOW, 'utf8').replace('export const meta', 'const meta')
-  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
-  const workflow = new AsyncFunction('args', 'agent', 'parallel', 'pipeline', 'phase', 'log', text)
+  const workflow = loadWorkflow(WORKFLOW)
   const seen = { principalPrompt: null, principalCalls: 0, schemas: [] }
   const args = {
     repo: '/repo',
@@ -56,9 +58,8 @@ async function runWorkflow(reviews, principal) {
     }
     throw new Error(`the self-test agent got an unknown label: ${label}`)
   }
-  const parallel = fns => Promise.all(fns.map(fn => fn()))
   const pipeline = async () => { throw new Error('the self-test gives no pipeline') }
-  const result = await workflow(args, agent, parallel, pipeline, () => {}, () => {})
+  const result = await workflow(args, agent, stubParallel, pipeline, () => {}, () => {})
   return { result, seen }
 }
 
@@ -218,20 +219,13 @@ async function case6() {
   checkSeverities('case 6', await runNitReview(), 'the Principal', label => label === 'The Principal')
 }
 
-async function main() {
-  for (const run of [case1, case2, case3, case4, case5, case6]) {
-    try {
-      await run()
-    } catch (error) {
-      failures.push(`${run.name}: the workflow throws ${error && error.stack ? error.stack.split('\n')[0] : error}`)
-    }
+// Each case runs in a worker of its own, so failures holds the failures of that one case.
+const CASES = [case1, case2, case3, case4, case5, case6].map(run => [run.name, async check => {
+  try {
+    await run()
+  } finally {
+    for (const failure of failures) check(false, failure)
   }
-  if (failures.length) {
-    for (const line of failures) console.error(`design_review: FAIL ${line}`)
-    console.error(`design_review: selftest failed: ${failures.length} failures`)
-    process.exit(1)
-  }
-  console.log('design_review: selftest passed')
-}
+}])
 
-main()
+runCases(__filename, 'design_review', CASES, { caseMs: CASE_TIMEOUT_MS, workerMs: WORKER_TIMEOUT_MS })

@@ -28,28 +28,16 @@ The Client may say "phase" for a stage. The two words mean the same thing.
 Do these steps for each stage. The stages run in number order, or as
 tiger teams, as [Tiger teams](#tiger-teams) describes.
 
-1. **Staff.** Take the models from the project's `finance.json`, as
-   `/binc:finance` describes.
-   - Keep one Machinist across stages while its record is clean.
-   - Run `binc hr hire machinist` only when no Machinist is on staff, or
-     after a firing.
-   - If no period is open at the start of the plan, run
-     `binc hr period start <plan slug>`. On a
-     plan with more than 3 stages, end the period and start a new one every
-     3 stages.
+1. **Staff.** Take the models from `finance.json`, and staff one
+   Machinist, as `/binc:finance` and "Hire" in `/binc:hr` describe. If no
+   period is open at the start of the plan, run
+   `binc hr period start <plan slug>`. On a plan with more than 3 stages,
+   end the period and start a new one every 3 stages.
    - Before the first worker of the stage starts, `git status --porcelain`
      must show nothing. If it shows a change, stop and ask the Client.
-     The QC shift of the stage before is done by then, and its edits are
-     in that stage's commit. The rule on overlap is for one tree. A
-     stage's QC shift can run while the Green check of the same stage
-     runs. It never overlaps the Toolmaker or the Machinist of the next
-     stage in the same tree. The Toolmaker of the next stage can run in
-     its ahead worktree, as
-     [The Toolmaker one stage ahead](#the-toolmaker-one-stage-ahead)
-     describes.
+     Step 1 of "Run a shift" in `qc/SKILL.md` gives the rule on overlap.
 2. **Tools.** When the stage adds or changes behaviour that a test can
-   check, staff a Toolmaker first: keep one with a clean record, or run
-   `binc hr hire toolmaker`. When `git worktree list` shows the ahead
+   check, staff a Toolmaker first. When `git worktree list` shows the ahead
    worktree of this stage, land its tests in place of a new Toolmaker
    run, as
    [The Toolmaker one stage ahead](#the-toolmaker-one-stage-ahead)
@@ -58,8 +46,8 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
    glob as an absolute glob. That folder is the Toolmaker's scratch
    folder, for the wrong builds that it tries its tests on. Never add it
    to a Machinist's binding or brief. Start the Toolmaker with the stage
-   heading, the plan path, and the path of its scratch folder. Then run
-   `binc hr bound <worker>`. When it reports, run its tests
+   heading, the plan path, and the path of its scratch folder. When it
+   reports, run its tests
    once. Each one must fail, with the failure that names the missing
    behaviour. When its report names a gap, such as a case that no test
    can reach or a case that the plan does not decide, act on it before
@@ -71,8 +59,7 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
    project tracks for the code of the stage, such as `hr_test.py` for
    `hr.py`. When the project tracks none, the tests go outside the
    repository: bind the Toolmaker to the absolute glob
-   `<state>/handoffs/<stage>/**`. Do not commit those tests. They are the
-   Green check of the stage only, as "Tests" in `policy.md` describes.
+   `<state>/handoffs/<stage>/**`, as "Tests" in `policy.md` describes.
    `<state>` is the output of `binc state`, and `<stage>` is `stage-<N>`.
 3. **Build.** Run `binc hr bind <worker> binc:machinist --paths <glob>...`
    with the paths that the stage's steps name, without the Toolmaker's
@@ -92,11 +79,9 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
    file path. For each subject on the stage's **Consultants.** line, run
    `binc consult brief <subject>`, and add the digest path to the brief.
    Add the digest of `project-facts` too, when `binc consult list` shows
-   it. Run
-   `binc hr bound <worker>`. Run `binc hr watch --once` each time a
-   worker reports, and before the commit of step 4.
-   Act on each new `STRIKE`, `NOTICE`, `RESET`, and `BREACH` line as
-   `/binc:hr` describes. When a stage splits into parts, follow
+   it. Start and watch each worker of the stage, as "Bind and start a
+   live worker" and "Watch" in `/binc:hr` describe. Run the watch also
+   before the commit of step 4. When a stage splits into parts, follow
    [Split stages](#split-stages).
 4. **Commit.** When the Machinist reports, do these steps in order:
    - For a stage with frozen tests, run
@@ -125,9 +110,7 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
      of `git diff --cached` to two files in `<state>/handoffs/<stage>/`.
      Start one Inspector with the two paths and the tree of the stage,
      because an Inspector has no shell. The main tree can be at another
-     commit. It checks that each line of the message is true of the diff, and that
-     the message leaves out no change. A fresh reader catches what the
-     draft left out. Fix
+     commit. Fix
      the message from its report. Then run
      `binc message check <file>` on the file of the draft message, and fix
      each `long:` line, unless the project rules give another commit
@@ -208,11 +191,8 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
    record after it, so that `commit` is the hash that the stage keeps.
    Record the QC workers of the shift now too, as step 9 of `qc/SKILL.md`
    describes. Leave `tokens` out: HR takes the
-   tokens of a bound worker from the ledger, as `/binc:hr` describes. A
-   Toolmaker run in an ahead worktree can end before this step. Then the
-   Toolmaker's record of this stage holds the tokens of that run, as
-   [The Toolmaker one stage ahead](#the-toolmaker-one-stage-ahead)
-   describes. The Machinist's metric is `green_first_try`. The Toolmaker's metric is
+   tokens of a bound worker from the ledger, as `/binc:hr` describes.
+   The Machinist's metric is `green_first_try`. The Toolmaker's metric is
    `fail_to_pass`: each of its tests that fails before the build and
    passes after the stage's Green run, out of the tests that it wrote.
    The Machinist's record carries its `past_plan` list, and a test of a
@@ -256,48 +236,10 @@ send the Machinist an `ANSWER` message.
 
 ## Split stages
 
-Some stages split into parts that can be built at the same time. A
-subagent does not wait for the subagents that it starts, so the Chief
-Engineer starts the parts itself:
-
-1. Run the Tools step first, once for the whole stage. Then staff one
-   Machinist for each part. Bind and start them one at a time,
-   as `/binc:hr` describes, each in its own worktree. Add
-   `<state>/handoffs/<stage>/**` and the scratch glob of step 3 of the
-   build loop to each binding, each as an absolute glob. After each
-   start, the new line of `git worktree list` is the worktree of that
-   Machinist. Record it with `binc qc cleanup --made <path>`.
-2. Each Machinist leaves its work uncommitted in its worktree. It writes
-   its full report to `<state>/handoffs/<stage>/<worker file name>`, such
-   as `MACHINIST-Oswin.md`. The report starts with a `DONE` or a `FAILED`
-   message, as `policy.md` describes. It ends its turn with the same
-   message.
-3. When every Machinist has replied, staff the Foreman: keep one with a
-   clean record, or run `binc hr hire foreman`. Bind it to the paths of
-   the stage:
-   ```sh
-   binc hr bind <worker> binc:foreman --paths <glob>... '<state>/scratch/<stage>-merge/**'
-   ```
-   Give the path globs of each Machinist of the stage, without the
-   handoff glob. Add `--allow-test-changes` only when a Machinist's
-   binding has it. The last glob is the Foreman's scratch folder, as an
-   absolute glob. Start the Foreman with the handoff paths, the paths
-   of its binding, the path of its scratch folder, and its personnel
-   file path. Run
-   `binc hr bound <worker>`. Run `binc hr watch --once` when the Foreman
-   reports, and act on each new line as `/binc:hr` describes. The Foreman
-   reads the handoffs
-   and merges the changes of each worktree into the main tree. Then it
-   runs the stage's **Green:** check and reports.
-4. After Green passes, run `binc qc cleanup --sweep`. It removes each
-   recorded worktree whose changes the main tree holds, and its branch.
-   It keeps and prints a worktree with a change that the Foreman did not
-   merge.
-
-The Chief Engineer's context holds only these messages and the
-Foreman's report, never a Machinist's work. The Foreman's first Green
-result is the `green_first_try` metric of the Foreman and of each
-Machinist of the stage.
+Some stages split into parts that several Machinists build at the same
+time, each in its own worktree. For a stage that splits, read
+[`references/split-stages.md`](references/split-stages.md), and do its
+steps.
 
 ## The Toolmaker one stage ahead
 
@@ -381,68 +323,11 @@ they landed.
 ## Tiger teams
 
 A plan can put independent stages in tiger teams, as the `staged-plan`
-skill describes. Each tiger team builds its stages in its own worktree,
-at the same time as each other tiger team of its group. At the sync stage,
-the tiger teams merge into the main tree. The main tree is the worktree
-of the session. The main branch is the branch that is checked out there.
-The main line is the stages with no `**Tiger team:**` line.
-
-1. **When.** The mode is `independent`, the instance is the primary
-   instance, and the plan has a `**Tiger team:**` line. In each other
-   case, build the stages in number order. Then a sync stage is only its
-   **Green:** check.
-2. **Start the tiger teams of a group** when the first tiger team stage
-   of the group is next. The main tree is clean. For each tiger team of
-   the group, run `binc teams start <plan file> <team>` in the main tree.
-   Each tiger team starts from the same HEAD.
-
-   `<plan stem>` is the plan's file name without `_plan.md`, and `<team>`
-   is the name on the `**Tiger team:**` line. `$qc` is the parent folder
-   of the worktree path that the command prints. It is also the shift
-   folder of the QC shifts of the tiger team.
-3. **Staff** one Toolmaker and one Machinist for each tiger team. The QC
-   workers serve each tiger team.
-4. **Build** each tiger team with the [build loop](#build-loop), one stage
-   after the other. The tiger teams run at the same time. In a tiger
-   team, each step of the loop uses the worktree of the tiger team:
-   - Each `git` command runs with `-C <worktree>`, and
-     `binc commit amend` runs with `--repo <worktree>`.
-   - Each binding has `--tree <worktree>`.
-   - The Machinist's paths are the globs of the stage's `**Touches:**`
-     line.
-   - Each brief names the worktree, and tells the worker to start each
-     Bash command with `cd <worktree>`.
-   - The QC shift gets the worktree as `repo`.
-   - A Green script names each file outside the repository, such as the
-     plan, by its absolute path. A worktree does not hold `binc-out/`.
-5. **One at a time.** Bind and start workers of one type one at a time,
-   as `/binc:hr` describes. End and start a period only on the main line,
-   never while a tiger team is open.
-6. **A tiger team that stops.** When a stage of one tiger team stops for
-   the Client, each other tiger team of its group continues to its last
-   stage. Then ask the Client.
-7. **Sync** at the sync stage, when each tiger team recorded its last
-   stage. Do these steps in order:
-   1. Run
-      `binc teams sync --repo <main tree> --map <map file> <branch>...`,
-      with the branches in the order of the `**Sync:**` line. The map
-      file is `<state>/handoffs/<stage>/teams-map.json`, in the handoff
-      folder of the sync stage.
-   2. Run `binc hr remap <map file>`.
-   3. Run the **Green:** check of the sync stage in the main tree.
-   4. Run `binc qc cleanup --sweep --repo <main tree>`.
-8. **A sync that fails** is a pause for the Client: a conflict, or a
-   failed **Green:** check. When a rebase stops, `binc teams sync`
-   changes no branch.
-
-These limits apply:
-
-- A tiger team stage does not split into parts.
-- No QC shift runs at a sync stage, because the integration shift
-  reviews the whole plan.
-- Only the primary instance runs tiger teams. A secondary instance has
-  its shift folders in `binc/qc-<instance name>/`. With `tree: shared`,
-  each of its shifts removes `$qc/worktree` and makes it again.
+skill describes. When the mode is `independent`, the instance is the
+primary instance, and the plan has a `**Tiger team:**` line, read
+[`references/tiger-teams.md`](references/tiger-teams.md), and do its steps.
+In each other case, build the stages in number order. Then a sync stage
+is only its **Green:** check.
 
 ## A quick change
 
@@ -527,19 +412,8 @@ In `independent` mode, pause and ask the Client in six cases:
 6. A sync fails: a conflict, or a failed **Green:** check of the sync
    stage.
 
-## Keep the context clean
-
-- Before a compaction, give it a focus
-  (`/compact keep stage 3 and the open failure, drop the exploration`).
-- A new stage can start in a new session. The plan is written to run from
-  a cold start, so a long stage does not carry the context of the previous
-  one.
-
 ## Run alone
 
 `/binc:execute <plan file> [stage N]` builds the stage, or the next stage
 that has no commit. Its first output is the stage's **Result:** line and
 the Machinist that builds it.
-
-With `--instance <name>`, do "Your instance" of `/binc:chief-engineer`
-before any `binc` command.

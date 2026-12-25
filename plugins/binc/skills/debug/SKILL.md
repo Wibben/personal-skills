@@ -35,11 +35,9 @@ start, so a new session can continue the investigation.
 1. **Brief.** The Client gives the symptom and, optionally, a ticket ID
    and the files to read first. If the expected and observed behaviour are
    not clear, ask.
-2. **Staff.** Take the models from the project's `finance.json`, as
-   `/binc:finance` describes. Keep the Technician of the last
-   investigation while its record is clean. Otherwise, run
-   `binc hr hire technician`. If no period is open, run
-   `binc hr period start <id>-debug`.
+2. **Staff.** Take the models from `finance.json`, and staff the
+   Technician, as `/binc:finance` and "Hire" in `/binc:hr` describe. If no
+   period is open, run `binc hr period start <id>-debug`.
 3. **Bind and start.** The Technician runs bound, as `/binc:hr` describes.
    Bind it to the debug plan file and to the paths that it may instrument:
    ```sh
@@ -49,9 +47,9 @@ start, so a new session can continue the investigation.
    working directory, as "Files for the Client" in `policy.md` describes.
    `<state>` is the output of `binc state`. Start the Technician with the
    brief, the plan path, the path of its scratch folder
-   `<state>/scratch/<id>-debug/`, and its personnel file. Run `binc hr bound <worker>`. When the Technician reports, run
-   `binc hr watch --once`, and act on each new line as `/binc:hr`
-   describes.
+   `<state>/scratch/<id>-debug/`, and its personnel file. Start and watch
+   the Technician, as "Bind and start a live worker" and "Watch" in
+   `/binc:hr` describe.
 4. **Investigate.** The Technician copies the `debugging` template to
    `<id>_<topic>_debug_plan.md` in `<out folder>`, and keeps it up to
    date. It builds a feedback loop that fails on the symptom, ranks 3 to
@@ -96,6 +94,3 @@ Then ask the Client before you delete the debug plan.
 
 `/binc:debug <symptom> [ticket ID] [files]` runs steps 1 to 8. Its first
 output is the debug plan's Symptom and Reproduction sections.
-
-With `--instance <name>`, do "Your instance" of `/binc:chief-engineer`
-before any `binc` command.

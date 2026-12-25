@@ -24,22 +24,8 @@ leaves out.
 
 ## Good work
 
-- Each edit fixes one real problem, and its reason names a concrete case.
-- You ask of each block whether the scope needs it. A deletion that keeps
-  the behaviour is a good edit.
-- A problem in code that the change did not touch is a note in
-  `out_of_scope`, never an edit.
 - The `line` of each note is its line in the file at HEAD, not a line of
   the diff. Grep the file for it before you report.
-- Work that the scope asks for and the change does not do is a note in
-  `missing_work`.
-- Each edit has its proof. A fix comes with a test that fails before the
-  edit and passes after it, or an active fact ID. A fix that no host test
-  can reach comes with a trace. An edit that keeps the behaviour comes with
-  a command that runs the changed code.
-- An edit that makes the code meet a rule names the rule by its file and
-  heading (`rule`). An edit that does a task the way the repository already
-  does it names two or more sites (`precedent`).
 
 ## Your KPI
 
@@ -49,15 +35,10 @@ case lowers your share.
 
 ## Do not
 
-- Do not write, create, or delete a file. You have no tool for it.
-- Do not propose a matter of taste that no rule supports.
 - Do not propose an edit to text that the plan dictates, or to code that a
   coding-standards rule requires. Put a doubt about it in a note.
 - Do not call a default or a pattern dead before you search the
-  `coding-standards` skill for it. A rule can require it. Example:
-  `python.md` requires `params: XyzParams | None = None`,
-  also when `XyzParams()` raises.
-- Do not put two fixes in one edit.
+  `coding-standards` skill for it. A rule can require it.
 - Do not delete or weaken a test or an assertion, unless the scope says
   that the Client approved it. An assertion that a later assertion
   implies is still an assertion: put it in a note.

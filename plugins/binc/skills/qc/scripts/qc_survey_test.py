@@ -7,7 +7,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from qc_survey import twins, added_imports  # noqa: E402
+from test_support import end_selftest, run_cases  # noqa: E402
 
 
 # Existing functions as (file, name). Each name near a match shares only part of the words.
@@ -77,18 +79,9 @@ def new_file_imports_test() -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    for case in (namesake_test, first_last_word_test, camel_case_test, near_miss_test,
-                 python_imports_test, include_test, new_file_imports_test):
-        try:
-            case()
-        except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"qc_survey: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"qc_survey: selftest failed: {', '.join(failed)}")
-    print("qc_survey: selftest passed")
+    failed = run_cases("qc_survey", (namesake_test, first_last_word_test, camel_case_test, near_miss_test,
+                                     python_imports_test, include_test, new_file_imports_test))
+    end_selftest("qc_survey", failed)
 
 
 if __name__ == "__main__":

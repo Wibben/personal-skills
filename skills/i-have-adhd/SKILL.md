@@ -6,6 +6,7 @@ metadata:
   tags: "Output Style, Productivity, Formatting"
   category: "productivity"
   upstream: "ayghri/i-have-adhd (MIT); see manifest.json in the skills repo"
+  version: "1.0.0"
 ---
 
 # i-have-adhd

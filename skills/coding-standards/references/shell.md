@@ -32,6 +32,9 @@ Read `general.md` first. If the script decides pass or fail, read
 - **Absolute or script-relative paths.** Resolve the script's directory with
   `"$(dirname "${BASH_SOURCE[0]}")"`. Do not depend on the caller's
   current directory.
+- **Do not copy a build recipe or a toolchain setting** from another
+  makefile. Include the makefile that has it. Remove an include path or a
+  define that nothing uses.
 
 ## Output
 

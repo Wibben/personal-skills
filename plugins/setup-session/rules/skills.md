@@ -2,24 +2,18 @@
 
 The personal skills hold the user's standards. A skill's rules apply only
 after the skill loads. Load the skill with the Skill tool before you start
-the work, also for a small task. Load each skill once per session, and
-again after each compaction: compaction keeps only the start of a skill. A skill name can have a prefix, for example
-`anthropic-skills:asd-ste100`. A name with a prefix is the same skill.
+the work, also for a small task. Load each skill once per session. A skill
+name can have a prefix, for example `anthropic-skills:asd-ste100`. A name
+with a prefix is the same skill.
+
+The description of each skill says when to load it. This table gives the
+conditions that no description gives:
 
 | Skill | Load it before you |
 |---|---|
-| `asd-ste100` | write your first reply in a session, and before you write any technical English. Technical English includes replies, status reports, specs, plans, docs, READMEs, PR descriptions, commit messages, code comments, docstrings, error messages, and prompts for other agents. Use STE-flavoured mode for explanations and Strict mode for procedures |
-| `i-have-adhd` | write your first reply in a session. Skip it in a subagent, because a subagent replies to another agent. It stays on until the user says "normal mode". See the next section for what it shapes |
-| `coding-standards` | write, change, or review code, and before each commit. It sets when to commit and the format of the commit message |
-| `staged-plan` | write, refine, or execute a staged plan |
-| `debugging` | debug a bug, a crash, a regression, a failure, or a flaky test |
-| `delegation` | write a prompt for a subagent, start a crew of agents, or judge agent output |
-| `binc:chief-engineer` | take a brief for a software change, a bug, or a review that the binc departments can run |
-| `binc:design` | write or refine a staged plan |
-| `binc:execute` | execute a plan stage by stage |
-| `binc:qc` | QC or inspect a committed code change or a branch, and after each stage commit of a plan |
-| `colour-scheme` | choose colours for a web page, a UI, an artifact, or a slide deck |
-| `config-cleanup` | audit or clean up `~/.claude` |
+| `asd-ste100` | write your first reply in a session, and before you write any technical English |
+| `i-have-adhd` | write your first reply in a session. Skip it in a subagent, because a subagent replies to another agent |
+| `coding-standards` | write, change, or review code, and before each commit, for the format of the commit message |
 
 If a skill in this table is not available, tell the user once, and then
 continue without it.

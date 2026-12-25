@@ -3,7 +3,7 @@
 
 A test definition is a test root, such as selftest, or a definition that only the tests reach.
 
-Usage: freeze_tests.py freeze --out SNAPSHOT [--exclude NAME]... FILE... | check SNAPSHOT [--split] | --selftest
+Usage: freeze_tests.py freeze --out SNAPSHOT [--exclude NAME]... FILE... | check SNAPSHOT | --selftest
 """
 
 from __future__ import annotations
@@ -25,13 +25,11 @@ class FreezeTestsParams:
         snapshot: JSON file of the frozen definitions. freeze writes it, and check reads it.
         files: Python files whose test definitions freeze records.
         exclude: Names of definitions that freeze leaves out.
-        split: check also looks for each name in the test file <stem>_test.py next to its file.
     """
 
     snapshot: Path
     files: list[Path] = field(default_factory=list)
     exclude: list[str] = field(default_factory=list)
-    split: bool = False
 
 
 class FreezeTestsError(Exception):
@@ -76,18 +74,12 @@ class FreezeTests:
             raise FreezeTestsError(f"{self.params.snapshot}: not a snapshot: {error}") from error
         equal = 0
         for file, hashes in files.items():
-            path = Path(file)
-            modules = [self.parse(path)]
-            test_file = path.with_name(f"{path.stem}_test.py")
-            if self.params.split and test_file.exists():
-                modules.append(self.parse(test_file))
-            found = [self.definitions(module) for module in modules]
+            definitions = self.definitions(self.parse(Path(file)))
             for name, digest in hashes.items():
-                digests = [self.digest(definitions[name]) for definitions in found if name in definitions]
-                if digest in digests:
+                if name in definitions and self.digest(definitions[name]) == digest:
                     equal += 1
                 else:
-                    print(f"{'changed' if digests else 'gone'}: {file}: {name}")
+                    print(f"{'changed' if name in definitions else 'gone'}: {file}: {name}")
         total = sum(len(hashes) for hashes in files.values())
         print(f"tests: {equal} of {total} frozen definitions are equal")
         return equal == total
@@ -170,8 +162,6 @@ def main() -> None:
     check = commands.add_parser("check", argument_default=argparse.SUPPRESS,
                                 help="Name each frozen definition that changed or went away. Exit 1 when one did.")
     check.add_argument("snapshot", type=Path, help="Snapshot file that freeze wrote.")
-    check.add_argument("--split", action="store_true",
-                       help="Also look for each name in <stem>_test.py next to its file.")
     args = vars(parser.parse_args())
     if args.pop("selftest", False):
         sys.path.insert(0, str(Path(__file__).resolve().parent))

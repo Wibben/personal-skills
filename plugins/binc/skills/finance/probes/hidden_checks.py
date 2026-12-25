@@ -41,10 +41,6 @@ class CheckTimeout(BaseException):
 @contextlib.contextmanager
 def _limit(seconds: float) -> Iterator[None]:
     """Raise CheckTimeout in the block when it runs longer than `seconds`."""
-    if not hasattr(signal, "SIGALRM"):
-        yield
-        return
-
     def expire(signum: int, frame: object) -> None:
         raise CheckTimeout(f"no end after {seconds:g} s")
 
@@ -60,9 +56,6 @@ def _limit(seconds: float) -> Iterator[None]:
 @contextlib.contextmanager
 def _paused_limit() -> Iterator[None]:
     """Stop the clock of `_limit` in the block: a command has its own limit."""
-    if not hasattr(signal, "SIGALRM"):
-        yield
-        return
     left, _ = signal.setitimer(signal.ITIMER_REAL, 0)
     try:
         yield

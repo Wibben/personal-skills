@@ -128,7 +128,6 @@ def main() -> None:
     parser.add_argument("--selftest", action="store_true", help="Run the self-test and exit.")
     args = vars(parser.parse_args())
     if args.pop("selftest", False):
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         import check_roles_test
         check_roles_test.selftest()
         return

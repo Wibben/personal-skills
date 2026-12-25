@@ -24,16 +24,14 @@ PLUGIN_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN_DIR / "skills" / "hr" / "scripts"))
 sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
 import hr  # noqa: E402
-from binc_state import state_dir  # noqa: E402
+from binc_state import changed_paths, state_dir, worktree_top  # noqa: E402
 
 ERROR_CHARS = 200
 CALL_ID_CHARS = 12
 
 
 def worktree_root(cwd: Path) -> Path:
-    result = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
-                            capture_output=True, text=True)
-    return Path(result.stdout.strip()) if result.returncode == 0 else cwd
+    return worktree_top(cwd) or cwd
 
 
 def binding_root(binding: dict, cwd: Path) -> Path:
@@ -42,17 +40,17 @@ def binding_root(binding: dict, cwd: Path) -> Path:
 
 
 def dirty_files(root: Path) -> dict[str, list]:
-    """Map each file that git reports as changed or untracked to its size and mtime."""
-    result = subprocess.run(["git", "-C", str(root), "status", "--porcelain=v1", "-z", "-uall"],
-                            capture_output=True, text=True)
+    """Map each file that git reports as changed or untracked to its size and mtime, or None when it is gone.
+
+    A rename gives its new path and its old path. Outside git, the map is empty.
+    """
+    try:
+        paths = changed_paths(root)
+    except subprocess.CalledProcessError:
+        return {}
     files = {}
-    entries = iter(result.stdout.split("\0"))
-    for entry in entries:
-        if len(entry) < 4:
-            continue
-        if entry[0] in "RC":
-            next(entries, None)
-        path = root / entry[3:]
+    for name in paths:
+        path = root / name
         stat = path.stat() if path.exists() else None
         files[str(path)] = [stat.st_size, stat.st_mtime_ns] if stat else None
     return files

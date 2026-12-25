@@ -12,8 +12,7 @@ store and its registered sources. Follow the company policy in
 
 When the Chief Engineer runs, it does every step in this skill. When
 `/binc:consult` runs alone, the main session is the Chief Engineer. Only
-the Chief Engineer starts a Consultant, because a subagent does not wait
-for the subagents that it starts.
+the Chief Engineer starts a Consultant.
 
 ## Subjects and the store
 
@@ -110,6 +109,3 @@ subjects that have a Consultant in each worker's brief.
 
 `/binc:consult <subject> <question>` asks a Consultant. Its first output is
 the answer, with the fact or source of each claim.
-
-With `--instance <name>`, do "Your instance" of `/binc:chief-engineer`
-before any `binc` command.

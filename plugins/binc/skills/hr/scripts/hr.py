@@ -28,7 +28,8 @@ from typing import Iterator
 
 PLUGIN_DIR = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
-from binc_state import claude_config_dir, state_dir  # noqa: E402
+from binc_state import (claude_config_dir, git_names, git_probe, state_dir, worktree_entries,  # noqa: E402
+                        worktree_top)
 
 sys.path.insert(0, str(PLUGIN_DIR / "themes"))
 from check_themes import Themes  # noqa: E402
@@ -499,16 +500,12 @@ def policy_path(plugin_dir: Path) -> Path:
     Why: a linked worktree goes away after its run, and a personnel file must not name a path in it.
     """
     here = plugin_dir / "policy.md"
-
-    def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(plugin_dir), *args], capture_output=True, text=True).stdout
-
-    # git lists the main worktree first.
-    main = next((line[len("worktree "):] for line in git("worktree", "list", "--porcelain").splitlines()
-                 if line.startswith("worktree ")), None)
-    if main is None:
+    try:
+        # git lists the main worktree first.
+        main = worktree_entries(plugin_dir)[0]["worktree"]
+    except (subprocess.CalledProcessError, KeyError):
         return here
-    there = Path(main) / git("rev-parse", "--show-prefix").strip() / "policy.md"
+    there = Path(main) / (git_probe(plugin_dir, "rev-parse", "--show-prefix") or "") / "policy.md"
     return there if there.is_file() and there.resolve() != here.resolve() else here
 
 
@@ -516,8 +513,7 @@ def policy_path(plugin_dir: Path) -> Path:
 class Personnel:
     """One worker: a personnel file with the header and the standing notes, and a log file with the task records.
 
-    Note: only load reads a personnel file, and only save writes one. A file of an older binc holds its log in
-    a jsonl block. load reads that block only when the worker has no log file, and save writes the new form.
+    Note: only load reads a personnel file, and only save writes one.
     """
 
     role: str
@@ -555,11 +551,8 @@ class Personnel:
         wall_s = int(header.get("Time", "0 s").split()[0])
         notes = text.split("## Standing notes\n", 1)[1].split("## Performance log", 1)[0]
         notes_lines = [line for line in notes.strip().splitlines() if line != "None yet."]
-        # Only a file of the old form holds a jsonl block.
-        log = text.split("```jsonl\n", 1)[1].split("```", 1)[0] if "```jsonl\n" in text else ""
         return cls(role=header["Role"], name=header["Name"], department=header["Department"],
-                   hired=header["Hired"], status=header["Status"], tokens=tokens, wall_s=wall_s, notes=notes_lines,
-                   log=[json.loads(line) for line in log.splitlines() if line.strip()])
+                   hired=header["Hired"], status=header["Status"], tokens=tokens, wall_s=wall_s, notes=notes_lines)
 
     @classmethod
     def log_path(cls, path: Path) -> Path:
@@ -784,9 +777,8 @@ class Hr:
         if tree is not None:
             # The hooks resolve each path, and git gives real paths: so store the resolved tree.
             tree = tree.resolve()
-            top = subprocess.run(["git", "-C", str(tree), "rev-parse", "--show-toplevel"],
-                                 capture_output=True, text=True)
-            if top.returncode != 0 or Path(top.stdout.strip()).resolve() != tree:
+            top = worktree_top(tree)
+            if top is None or top.resolve() != tree:
                 self.fail(f"the tree {tree} is not the root folder of a git worktree")
         self.read_worker(worker)
         with locked(self.state):
@@ -1028,16 +1020,6 @@ class Hr:
                     changed.append(path)
                     count += hits
         return changed, count
-
-    def move_logs(self) -> list[Path]:
-        """Move the log of each personnel file of the old form, alumni included, to its log file. Return those files."""
-        changed = []
-        with locked(self.state):
-            for path in self.worker_files(alumni=True):
-                if "```jsonl\n" in path.read_text():
-                    Personnel.load(path).save(path)
-                    changed.append(path)
-        return changed
 
     def compact_logs(self, dry_run: bool = False) -> tuple[int, int]:
         """Replace the task records of each old period with one summary record for each worker, alumni included.
@@ -1322,18 +1304,20 @@ class Hr:
 
     def save_partial_work(self, worker: str, tree: Path, globs: list[str], folder: str = "fired") -> Path:
         """Write the status and diff of the bound paths in tree to handoffs/<folder>/, and return the handoff path."""
-        def git(*args: str) -> str:
-            return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True).stdout
-
-        root = Path(git("rev-parse", "--show-toplevel").strip() or tree)
+        top = worktree_top(tree)
         # git pathspecs take the same ** globs as the binding, relative to the tree's root.
         specs = [f":(glob){g}" for g in globs if not g.startswith("/")]
+        # Each entry of -z keeps the space that starts its status, and the old path of a rename is an entry too.
+        status = "".join(f"{entry}\n" for entry in git_names(tree, "status", "--short", "-z", "--", *specs)) \
+            if top else ""
+        diff = git_probe(tree, "diff", "HEAD", "--", *specs)
+        diff = f"{diff}\n" if diff else ""
         handoff = self.state / "handoffs" / folder / Path(worker).name
         handoff.parent.mkdir(parents=True, exist_ok=True)
-        handoff.write_text(f"# Partial work of {Path(worker).stem}\n\nTree: {root}\n\n"
+        handoff.write_text(f"# Partial work of {Path(worker).stem}\n\nTree: {top or tree}\n\n"
                            "Sort each changed file: adopt it, fix it, or revert it.\n\n"
-                           f"## Status\n\n```text\n{git('status', '--short', '--', *specs)}```\n\n"
-                           f"## Diff\n\n```diff\n{git('diff', 'HEAD', '--', *specs)}```\n")
+                           f"## Status\n\n```text\n{status}```\n\n"
+                           f"## Diff\n\n```diff\n{diff}```\n")
         print(handoff)
         return handoff
 
@@ -1571,7 +1555,6 @@ def main() -> None:
     escaped.add_argument("--reason", required=True, help="The root cause, in one line.")
     remap = commands.add_parser("remap", help="Link the task records to the new commits after binc qc cleanup.")
     remap.add_argument("map_file", type=Path, help="The map file that binc qc cleanup wrote.")
-    commands.add_parser("move-logs", help="Move the performance log of each old personnel file to its log file.")
     compact = commands.add_parser("compact-logs", help="Replace the task records of each period that ended more "
                                                        f"than {LESSON_PERIODS} periods ago with summary records.")
     compact.add_argument("--dry-run", action="store_true", help="Print the counts, and change no file.")
@@ -1657,9 +1640,6 @@ def main() -> None:
         except (OSError, ValueError) as error:
             hr.fail(f"cannot remap with {args.map_file}: {error}")
         print("\n".join([*(str(path) for path in changed), f"remapped {count} task records in {len(changed)} files"]))
-    elif args.command == "move-logs":
-        changed = hr.move_logs()
-        print("\n".join([*(str(path) for path in changed), f"moved the logs of {len(changed)} files"]))
     elif args.command == "chief-engineer":
         print(hr.chief_engineer(args.theme))
     elif args.command == "fire":

@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pm import PLUGIN_DIR, Vet, CommentStoreParams  # noqa: E402
+from pm import Vet, CommentStoreParams  # noqa: E402
 from binc_state import state_dir  # noqa: E402
+from test_support import case_binc, end_selftest, run_cases  # noqa: E402
 
 
 HEADLINE = "Stage 2 is done and its Green check passes."
@@ -95,8 +96,7 @@ def comment_project() -> Iterator[tuple[Path, Path]]:
 
 def run_pm(project: Path, *args: str) -> subprocess.CompletedProcess:
     """Run `binc pm` with args in project, with the BINC_HOME of comment_project."""
-    return subprocess.run([sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "pm", *args], cwd=project,
-                          capture_output=True, text=True, timeout=60)
+    return case_binc(project, "pm", *args)
 
 
 def comment_set(project: Path, plan: str, tracker: str, ticket: str, comment_id: str, body: str) -> Path:
@@ -228,19 +228,11 @@ def comment_same_body_test() -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    for case in (vet_limit_test, vet_stage_list_test, vet_lines_outside_list_test, vet_prose_on_list_test,
-                 comment_store_params_test, comment_no_record_test, comment_first_set_test, comment_second_set_test,
-                 comment_two_tickets_test, comment_two_plans_test, comment_tracker_test, comment_same_body_test):
-        try:
-            case()
-        except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"pm: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"pm: selftest failed: {', '.join(failed)}")
-    print("pm: selftest passed")
+    failed = run_cases("pm", (vet_limit_test, vet_stage_list_test, vet_lines_outside_list_test, vet_prose_on_list_test,
+                              comment_store_params_test, comment_no_record_test, comment_first_set_test,
+                              comment_second_set_test, comment_two_tickets_test, comment_two_plans_test,
+                              comment_tracker_test, comment_same_body_test))
+    end_selftest("pm", failed)
 
 
 if __name__ == "__main__":

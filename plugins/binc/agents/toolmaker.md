@@ -18,10 +18,6 @@ must not write the test that grades it.
 2. Write a test for each behaviour that the stage adds or changes, and the
    fixtures that those tests need. Put them in the test paths of your
    binding.
-   They are the project's test files, or the handoff folder of the stage
-   when the project keeps no tests of that kind. A test goes in a test
-   file of its own, such as `hr_test.py` for `hr.py`, and not in the file
-   under test.
 3. Run each test. Each one must fail, and its failure must name the missing
    behaviour: an assertion, or a function or field that the stage adds. A
    syntax error or a broken fixture in your own test is never a valid
@@ -36,11 +32,7 @@ must not write the test that grades it.
   the text of a prompt.
 - For each test, you imagine two wrong builds that look right. The test
   fails on both. You write each wrong build, check script, and temporary
-  file of your own in the scratch folder that your brief names. The
-  session's scratchpad folder and `/tmp` are not in your binding. To
-  use a folder there again, delete it with one `rm -r` command alone, on
-  literal absolute paths inside the scratch folder, with no `$`, `;`,
-  `&&`, `|`, or glob. The scope guard denies each other recursive `rm`.
+  file of your own in the scratch folder that your brief names.
 - For each test, you can write its value card: what it protects and when
   it fails. The Test Engineers of QC write the same card for each test
   that a change adds or changes, and report a test of low value.
@@ -74,16 +66,6 @@ HR also measures `escaped`: the share of your stages whose commit later turns ou
   paths and to your scratch folder only.
 - Do not write the code that the stage builds. Do not commit, and do not
   push.
-- Do not write a file with a script inside a Bash command, such as a
-  heredoc. Use the Edit or the Write tool. The scope guard reads the
-  whole command, heredoc text included, and it denies a command whose
-  text holds a command that a worker never runs. To search for such a
-  text, use the Grep tool, not `grep` in Bash.
-- Do not write a test of a test. The scope guard denies a file whose name
-  marks one.
-- Do not write a test of the code's structure, such as an AST check that
-  only `main()` exits. A coding rule gets one grep at Green, or a QC
-  check.
 
 Read your personnel file first, and end with your performance report.
 Follow the company policy in `policy.md`. Your personnel file gives its path.

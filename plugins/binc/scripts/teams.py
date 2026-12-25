@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -17,7 +16,7 @@ from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN_DIR / "skills" / "qc" / "scripts"))
-from binc_state import git_common_dir  # noqa: E402
+from binc_state import git, git_common_dir, git_probe, worktree_entries, write_whole  # noqa: E402
 from qc_cleanup import QcCleanup, QcCleanupError, QcCleanupParams  # noqa: E402
 
 
@@ -110,16 +109,9 @@ class Teams:
                 mapping.update(zip(old, new))
                 lines.append(f"teams: {branch}: rebased {len(new)} commits")
                 tip = new_tip
-            # A write that stops part-way leaves only the temporary file, and the cleanup removes it.
-            temp = self.params.map.with_name(f".{self.params.map.name}.{os.getpid()}")
             try:
-                temp.write_text(json.dumps({"map": mapping}, indent=2) + "\n")
-                os.replace(temp, self.params.map)
-            except BaseException as error:
-                with contextlib.suppress(OSError):
-                    temp.unlink()
-                if not isinstance(error, OSError):
-                    raise
+                write_whole(self.params.map, json.dumps({"map": mapping}, indent=2) + "\n")
+            except OSError as error:
                 raise TeamsError(f"cannot write the map to {self.params.map}: {error.strerror}, and no branch "
                                    "moved") from error
             try:
@@ -138,13 +130,11 @@ class Teams:
 
     def git(self, tree: Path, *args: str) -> str:
         """Run git in tree, and return its stripped stdout. A failure raises CalledProcessError."""
-        return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True,
-                              check=True).stdout.strip()
+        return git(tree, *args)
 
     def probe(self, tree: Path, *args: str) -> str | None:
         """Run git in tree, and return its stripped stdout, or None when git fails."""
-        result = subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True)
-        return result.stdout.strip() if result.returncode == 0 else None
+        return git_probe(tree, *args)
 
     def check(self) -> dict[str, Path]:
         """Check the main tree and each branch. Raise TeamsError with the reason of the first check that fails.
@@ -157,10 +147,8 @@ class Teams:
             raise TeamsError("HEAD is not on a branch")
         if self.git(repo, "status", "--porcelain"):
             raise TeamsError("the main tree has uncommitted changes")
-        entries = [dict((line.split(" ", 1) + [""])[:2] for line in block.splitlines())
-                   for block in self.git(repo, "worktree", "list", "--porcelain").split("\n\n")]
         # A prunable entry has no folder, so it is no worktree.
-        worktrees = {entry["branch"]: Path(entry["worktree"]) for entry in entries
+        worktrees = {entry["branch"]: Path(entry["worktree"]) for entry in worktree_entries(repo)
                      if "branch" in entry and "prunable" not in entry}
         trees = {}
         for branch in self.params.branches:

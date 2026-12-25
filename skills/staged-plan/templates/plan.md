@@ -98,12 +98,8 @@ Opening lines: before the first stage, state what is true for all of them:
 
 Stage order: groundwork and refactors first, before the features that need
 them. The stage numbers are always a valid build order.
-A prefactor keeps the behaviour and makes a later stage smaller. It comes
-first, as a stage of its own or as Step Na of the stage that needs it.
-A wide refactor has an expand stage, migrate stages, and a contract stage.
-Depends on names only the earlier stages of blocking edges. A blocking
-edge means that a stage cannot build, or cannot pass its Green check,
-without the result of an earlier stage.
+The conventions give the rules for a prefactor, a wide refactor, and a
+blocking edge.
 
 Dependencies and tiger teams: each stage has the line
 `- **Depends on:**` after **Result:**. It names `none`, or the earlier
@@ -167,10 +163,8 @@ to say:
 - **Order.** When the order of the stages matters, the reason in one line.
 - **Design.** How the stage does the work. Add a one-line reason only where
   the approach is not obvious. Write the design as fact: no alternatives,
-  and no "we chose" or "instead of". A choice that the user did not make
-  gets a `[default; other: ...]` marker on the next line (see the
-  conventions). A choice that the user approves gets an `[approved`
-  marker in its place (see the conventions).
+  and no "we chose" or "instead of". Mark each choice as the conventions
+  describe.
 - **Details.** Each bullet names a real thing: a file, function, type,
   field, route, component, or config key. Not a vague intention.
 - **Assumptions.** Mark each untested assumption, and say where to stop and
@@ -178,10 +172,9 @@ to say:
 - **Review.** What the review of this stage looks at first, chosen from
   the files that the stage touches, such as security. Omit it when a
   general review fits.
-- **Extension point.** A structure that the stage builds for future uses,
-  where a smaller change would do today. Name at least two uses, each with
-  its source: a ticket, the user's words, or code that already repeats
-  the shape. Write it as `<structure>: <use> (<source>), <use> (<source>)`.
+- **Extension point.** A structure that the stage builds for future uses
+  (see the conventions). Write it as
+  `<structure>: <use> (<source>), <use> (<source>)`.
 
 Example:
 
@@ -302,12 +295,7 @@ Job: say how to write the code while the implementer builds the stages.
 ## Questions
 
 <!--
-Draft only. A question is for a real fork: a choice with no clear
-recommendation, or a fact that the code does not show. A choice with a
-clear recommendation is design text with a [default; other: ...] marker.
-An answer of the user changes that marker to an [approved marker, as
-references/conventions.md describes.
-Number the questions in the order of the stages they affect. The rules for
-writing and folding questions are in references/conventions.md. When the
-last question goes, delete this section.
+Draft only. The rules for a question, a marker, and a fold are in
+references/conventions.md. When the last question goes, delete this
+section.
 -->

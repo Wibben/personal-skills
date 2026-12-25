@@ -61,11 +61,10 @@ Rules for the titles:
 - Use no slurs, no real organizations, and no real people.
 
 The Chief Engineer has a personal name, like the workers. binc picks it
-once for each project, by the rules of a worker's name. The draw gives a
-special name 25% of the time. The other 75% of the time, it gives a
-generic name: a name from the theme's optional `names` list, when the
-theme has one. binc keeps the name in the project's state folder. A
-personal name never changes with the theme.
+once for each project, by the rules of a worker's name. A generic name
+comes from the theme's optional `names` list, when the theme has one.
+binc keeps the name in the project's state folder. A personal name never
+changes with the theme.
 
 ## The built-in themes
 
@@ -219,26 +218,9 @@ ask at install, at the start of a run, or when a theme is missing.
 
 ### The `theme` option
 
-The Client sets the theme with a `userConfig` option in
-`.claude-plugin/plugin.json`:
-
-```json
-"theme": {
-  "type": "string",
-  "title": "Theme",
-  "description": "Titles for binc's people, roles, crews, departments, and units: binc, kingdom, mafia, or a theme of your own. Only the titles change.",
-  "default": "binc"
-}
-```
-
-A skill reads the option as `${user_config.theme}`. Then binc does these
-steps:
-
-1. Find the file: `$BINC_HOME/themes/<key>.json` first, then the built-in
-   `<key>.json` in this folder.
-2. Check the file with `binc themes check <file>`.
-3. If the file is missing or fails the check, use `binc`, and tell the
-   Client once in the session. This note is the only message about themes.
+The Client sets the theme with the `theme` option of
+`.claude-plugin/plugin.json`. "The theme" in
+`skills/chief-engineer/SKILL.md` gives the steps that binc does with it.
 
 ### Where binc uses the titles
 

@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import traceback
 from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
@@ -23,7 +22,8 @@ PLUGIN_DIR = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
 from binc_state import project_dir  # noqa: E402
 from test_support import (  # noqa: E402
-    CASE_TIMEOUT, case_commit, case_env, case_git, case_refusal, case_show, case_tool_env)
+    CASE_TIMEOUT, case_binc, case_commit, case_env, case_git, case_refusal, case_show, case_tool_env, end_selftest,
+    run_cases)
 
 PROBES = PLUGIN_DIR / "skills" / "finance" / "probes"
 BUILD = PROBES / "build"
@@ -33,7 +33,7 @@ VALID = "probe: fixtures valid: 10 mutants, 6 defects, 1 bug, 8 edits, 4 to take
 REAL_CHECK_SECONDS = 300
 FAULT_KEYS = {"id", "rule", "file", "old", "new"}
 EDIT_KEYS = {"id", "file", "old", "new", "reason", "take"}
-# The rules of the faults that Stage 4 of the plan lists.
+# The count of the mutant faults of each rule of SPEC.md.
 MUTANT_RULES = Counter({"S2": 1, "S3": 3, "S4": 1, "S5": 2, "S6": 2, "S7": 1})
 DEFECT_RULES = {"R1", "R2", "R3", "R4", "R5"}
 BUG_RULES = {"P5", "P8", "P9", "P10"}
@@ -59,7 +59,7 @@ def raises_e7(got: dict) -> bool:
     return got.get("error") == ["PebbleError", "E7"]
 
 
-# Each mutant fault of Stage 4: a ledger, the levels of a right build, and a test that is true for the fault.
+# Each mutant fault: a ledger, the levels of a right build, and a test that is true for the fault.
 FAULTS: dict[str, tuple[str, dict, Callable[[dict], bool]]] = {
     "S2: a delivery pays no short": (
         "+ 1g oat\n- 6g oat\n+ 10g oat", {OAT: (5, 0, ())}, lambda got: has_short(got, OAT)),
@@ -150,12 +150,8 @@ if __name__ == "__main__":
 
 
 def run_check(plugin: Path, cwd: Path, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess:
-    """Run `python3 -I <plugin>/tools/binc finance probe check`, as the Green check of Stage 4 does."""
-    command = [sys.executable, "-I", str(plugin / "tools" / "binc"), "finance", "probe", "check"]
-    try:
-        return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise AssertionError(f"binc finance probe check in {plugin}: no end after {timeout} s") from None
+    """Run `python3 -I <plugin>/tools/binc finance probe check`, which checks that the planted faults are valid."""
+    return case_binc(cwd, "finance", "probe", "check", env=env, timeout=timeout, plugin=plugin)
 
 
 def load_plants() -> dict:
@@ -399,8 +395,7 @@ def timed_run(command: list[str], root: Path, what: str) -> subprocess.Completed
 
 def run_probe(root: Path, *args: str, plugin: Path = PLUGIN_DIR) -> subprocess.CompletedProcess:
     """Run `binc finance probe <args>` of plugin in root/work, with the BINC_HOME of root."""
-    command = [sys.executable, "-I", str(plugin / "tools" / "binc"), "finance", "probe", *args]
-    return timed_run(command, root, f"binc finance probe {' '.join(args)}")
+    return case_binc(root / "work", "finance", "probe", *args, env=case_tool_env(root), plugin=plugin)
 
 
 def expect_refused(result: subprocess.CompletedProcess, pattern: str, what: str) -> str:
@@ -417,7 +412,7 @@ def finance_path(root: Path) -> Path:
 
 
 def run_files(role: str) -> dict[str, str]:
-    """Return the name and the text of each file of a run folder of role in the table of Stage 5.
+    """Return the name and the text of each file of a run folder of role, as probe prepare writes it.
 
     The result has no BRIEF.md, and none of MADE_FILES.
     """
@@ -733,14 +728,13 @@ def folder_bytes(folder: Path) -> dict[str, bytes]:
 
 def run_targets(root: Path, profile: str) -> dict[str, list[str]]:
     """Return the words of each line of `binc finance targets profile` in root/work, by role."""
-    command = [sys.executable, "-I", str(PLUGIN_DIR / "tools" / "binc"), "finance", "targets", profile]
-    result = timed_run(command, root, f"binc finance targets {profile}")
+    result = case_binc(root / "work", "finance", "targets", profile, env=case_tool_env(root))
     assert result.returncode == 0, f"binc finance targets {profile}: {case_show(result)}"
     return {line.split()[0]: line.split() for line in result.stdout.splitlines() if line.strip()}
 
 
 def pick_case() -> None:
-    # Stage 6: the cheapest model within the margin of the best mean, by the order of models in runs.json.
+    # The cheapest model within the margin of the best mean, by the order of models in runs.json.
     with case_root() as root:
         out = pick_dir(root, PICK_MODELS, PICK_SCORES)
         expect_picks(run_probe(root, "pick", str(out)), PICK_SCORES, PICKS, "pick with the margin 0.10")
@@ -749,7 +743,7 @@ def pick_case() -> None:
 
 
 def pick_order_case() -> None:
-    # Stage 6: the order of models in runs.json gives the cheapest model, and a mean equal to the best less the margin
+    # The order of models in runs.json gives the cheapest model, and a mean equal to the best less the margin
     # is capable. models is zeta, alpha, mu. The runs of runs.json start with mu, and the ids of scores.json and the
     # sorted names end with zeta.
     models = ["zeta", "alpha", "mu"]
@@ -765,7 +759,7 @@ def pick_order_case() -> None:
 
 
 def pick_judge_case() -> None:
-    # Stage 6: chief-inspector gets the pick of inspector when its own pick is a cheaper model.
+    # chief-inspector gets the pick of inspector when its own pick is a cheaper model.
     raised = {"inspector": {"fable": [0.875] * 3, "opus": [0.875, 0.875, 0.75], "sonnet": [0.5] * 3,
                             "haiku": [0.25] * 3},
               "chief-inspector": {model: [1] * 3 for model in PICK_MODELS}}
@@ -784,7 +778,7 @@ def pick_judge_case() -> None:
 
 
 def pick_write_case() -> None:
-    # Stage 6: only --write changes a file: probes of $BINC_HOME/finance.json, with each other key kept.
+    # Only --write changes a file: probes of $BINC_HOME/finance.json, with each other key kept.
     with case_root() as root:
         home_file = root / "binc-home" / "finance.json"
         write_finance(root, ["sonnet", "haiku"], "standard")
@@ -830,7 +824,7 @@ def pick_write_case() -> None:
 
 
 def pick_refusal_case() -> None:
-    # Stage 6: each refusal of pick is one line 'probe: <reason>', and writes no file.
+    # Each refusal of pick is one line 'probe: <reason>', and writes no file.
     with case_root() as root:
         home_file = root / "binc-home" / "finance.json"
         good = pick_dir(root, PICK_MODELS, {"machinist": PICK_SCORES["machinist"]}, "good")
@@ -978,13 +972,8 @@ GIT_IDENTITY = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTE
 
 def run_teams(root: Path, *args: str, git_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """Run `binc finance probe teams <args>` in root/work, with the BINC_HOME of root, and git_env or a git identity."""
-    command = [sys.executable, "-I", str(PLUGIN_DIR / "tools" / "binc"), "finance", "probe", "teams", *args]
     env = {**case_tool_env(root), **(GIT_IDENTITY if git_env is None else git_env)}
-    try:
-        return subprocess.run(command, cwd=root / "work", env=env, capture_output=True, text=True,
-                              timeout=CASE_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        raise AssertionError(f"binc finance probe teams {' '.join(args)}: no end after {CASE_TIMEOUT} s") from None
+    return case_binc(root / "work", "finance", "probe", "teams", *args, env=env)
 
 
 def team_project(root: Path, age_days: int = 3, profile: str = "standard") -> dict:
@@ -1067,8 +1056,7 @@ def expect_team_finance(root: Path, folder: Path, project: dict, models: dict[st
     reasons = {role: entry["reason"] for role, entry in data["roles"].items()
                if not re.fullmatch(rf"{folder.name}: \S.*", str(entry["reason"]))}
     assert not reasons, f"{what}: want the reason '{folder.name}: <why>' of each role, got {reasons}"
-    command = [sys.executable, "-I", str(PLUGIN_DIR / "tools" / "binc"), "finance", "validate", str(path)]
-    result = timed_run(command, root, f"binc finance validate {path}")
+    result = case_binc(root / "work", "finance", "validate", str(path), env=case_tool_env(root))
     assert result.returncode == 0, f"{what}: binc finance validate refuses {path}: {case_show(result)}"
 
 
@@ -1095,7 +1083,7 @@ def expect_teams(result: subprocess.CompletedProcess, root: Path, out: Path, pro
 
 
 def teams_prepare_case() -> None:
-    # Stage 8: three repositories with the sample task, and the finance.json of each team in its state folder.
+    # Three repositories with the sample task, and the finance.json of each team in its state folder.
     with case_root() as root:
         project = team_project(root)
         probes = pick_dir(root, TEAM_PROBE_MODELS, TEAM_SCORES)
@@ -1109,7 +1097,7 @@ def teams_prepare_case() -> None:
 
 
 def teams_judge_case() -> None:
-    # Stage 8: the pick team takes the picks of pick, with the judge raised to its crew. A relative DIR, an empty DIR,
+    # The pick team takes the picks of pick, with the judge raised to its crew. A relative DIR, an empty DIR,
     # prices of exactly 30 days, and a project of lean: each team still gets the effort of standard.
     with case_root() as root:
         project = team_project(root, age_days=30, profile="lean")
@@ -1123,7 +1111,7 @@ def teams_judge_case() -> None:
 
 
 def teams_refusal_case() -> None:
-    # Stage 8: each refusal of teams prepare is one line 'probe: <reason>', and makes no team or state folder.
+    # Each refusal of teams prepare is one line 'probe: <reason>', and makes no team or state folder.
     with case_root() as root:
         project = team_project(root)
         probes = pick_dir(root, TEAM_PROBE_MODELS, TEAM_SCORES)
@@ -1175,7 +1163,7 @@ def teams_refusal_case() -> None:
 
 
 def teams_git_case() -> None:
-    # Stage 8: with no git identity, teams prepare refuses before it makes a folder. A git command that fails after
+    # With no git identity, teams prepare refuses before it makes a folder. A git command that fails after
     # the checks is a refusal 'git <command> fails in <folder>: <last stderr line>'. teams alone is a usage error.
     with case_root() as root:
         team_project(root)
@@ -1207,7 +1195,7 @@ def teams_git_case() -> None:
 
 
 def teams_compare_refusal_case() -> None:
-    # Stage 8: compare refuses a DIR that lacks a team folder, a team with no commit, and a team with no finance.json
+    # compare refuses a DIR that lacks a team folder, a team with no commit, and a team with no finance.json
     # or with a finance.json that is not a JSON object.
     with case_root() as root:
         folders = {}
@@ -1260,7 +1248,7 @@ def commit_files(folder: Path, *commits: dict[str, str]) -> None:
 
 
 def teams_compare_case() -> None:
-    # Stage 8: one line for each team: the hidden checks of its build, green_first_try of its Machinist records, the
+    # One line for each team: the hidden checks of its build, green_first_try of its Machinist records, the
     # cost of each record of its state folder, and the count of its commits after the first one. A fired Machinist
     # counts, one record with no price makes the cost unknown, and a team that fails a check gets a failed line.
     with case_root() as root:
@@ -1354,7 +1342,7 @@ sys.exit(1)
 
 
 def teams_unknown_case() -> None:
-    # Stage 8: hidden is unknown when hidden_checks.py exits 2, reaches its time limit, or prints no count, and compare
+    # hidden is unknown when hidden_checks.py exits 2, reaches its time limit, or prints no count, and compare
     # goes on with the other teams. A record with no model makes the cost unknown.
     with case_root() as root, stub_plugin(stub_plants()) as (plugin, _):
         scripts = plugin / "skills" / "finance" / "scripts"
@@ -1439,7 +1427,7 @@ def selftest() -> None:
                 f"plants.json: {entry['id']}: the reason is not one sentence: {reason!r}"
 
     def mutant_faults_case() -> None:
-        # Each fault of the list of Stage 4 is in one mutant, and no mutant stands for two faults.
+        # Each fault of FAULTS is in one mutant, and no mutant stands for two faults.
         with tempfile.TemporaryDirectory() as base:
             right = run_ledgers(BUILD)
             for name, (_, levels, fires) in FAULTS.items():
@@ -1609,9 +1597,7 @@ def selftest() -> None:
             f"{len(inside)} in the plugin: {inside[:3]}, {case_show(result)}"
 
     def no_command_case() -> None:
-        command = [sys.executable, "-I", str(PLUGIN_DIR / "tools" / "binc"), "finance", "probe"]
-        result = subprocess.run(command, cwd=PLUGIN_DIR.parents[1], env=case_env(), capture_output=True, text=True,
-                                timeout=CASE_TIMEOUT)
+        result = case_binc(PLUGIN_DIR.parents[1], "finance", "probe", env=case_env())
         assert result.returncode == 2 and re.search(r"give .*check.*--selftest", result.stderr) \
             and "Traceback" not in result.stderr, \
             f"binc finance probe with no command: want exit 2 and the usage error 'give check, ..., or --selftest', " \
@@ -2057,27 +2043,19 @@ def selftest() -> None:
             expect_refused(run_probe(root, "score", str(out), *outputs, plugin=plugin), "no function",
                            "score of a bug in no function")
 
-    failed = []
-    for case in (check_case, plants_form_case, mutant_faults_case, rules_case, stub_valid_case, stub_uncaught_case,
-                 stub_take_breaks_case, stub_old_case, stub_same_line_case, stub_count_case, stub_build_case,
-                 bug_form_case, entry_text_case, list_form_case, bad_plants_case, problem_ids_case, failed_names_case,
-                 copy_case, no_command_case, hidden_status_case, time_limit_case, briefs_case, prepare_default_case,
-                 prepare_files_case, prepare_options_case, prepare_finance_case, prepare_refusal_case,
-                 score_machinist_case, score_toolmaker_case, score_limit_case, score_inspector_case, score_chief_case,
-                 score_technician_case, prepare_past_case, prepare_refusal_past_case, score_refusal_case,
-                 score_past_case, technician_function_case, pick_case, pick_order_case, pick_judge_case,
-                 pick_write_case, pick_refusal_case, pick_past_case, pick_refusal_past_case, teams_prepare_case,
-                 teams_judge_case, teams_refusal_case, teams_compare_case, teams_git_case, teams_compare_refusal_case,
-                 teams_unknown_case):
-        try:
-            case()
-        except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else traceback.format_exc()
-            print(f"probe: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"probe: selftest failed: {', '.join(failed)}")
-    print("probe: selftest passed")
+    failed = run_cases("probe", (check_case, plants_form_case, mutant_faults_case, rules_case, stub_valid_case,
+                                 stub_uncaught_case, stub_take_breaks_case, stub_old_case, stub_same_line_case,
+                                 stub_count_case, stub_build_case, bug_form_case, entry_text_case, list_form_case,
+                                 bad_plants_case, problem_ids_case, failed_names_case, copy_case, no_command_case,
+                                 hidden_status_case, time_limit_case, briefs_case, prepare_default_case,
+                                 prepare_files_case, prepare_options_case, prepare_finance_case, prepare_refusal_case,
+                                 score_machinist_case, score_toolmaker_case, score_limit_case, score_inspector_case,
+                                 score_chief_case, score_technician_case, prepare_past_case, prepare_refusal_past_case,
+                                 score_refusal_case, score_past_case, technician_function_case, pick_case,
+                                 pick_order_case, pick_judge_case, pick_write_case, pick_refusal_case, pick_past_case,
+                                 pick_refusal_past_case, teams_prepare_case, teams_judge_case, teams_refusal_case,
+                                 teams_compare_case, teams_git_case, teams_compare_refusal_case, teams_unknown_case))
+    end_selftest("probe", failed)
 
 
 if __name__ == "__main__":

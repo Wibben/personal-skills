@@ -22,7 +22,8 @@ from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
-from binc_state import git_common_dir, instance_info, state_dir, write_whole  # noqa: E402
+from binc_state import (changed_paths, git, git_common_dir, git_names, git_probe, instance_info,  # noqa: E402
+                        state_dir, worktree_entries, worktree_top, write_whole)
 from commit_message import message_faults  # noqa: E402
 
 # Seconds for one run of the check command. A run that reaches it fails the check.
@@ -109,19 +110,15 @@ class QcCleanup:
 
     def git(self, *args: str, env: dict[str, str] | None = None, stdin: str | None = None) -> str:
         """Run git in the repository, and return its stripped stdout. A failure raises CalledProcessError."""
-        return subprocess.run(["git", "-C", str(self.params.repo), *args], env=env, input=stdin, capture_output=True,
-                              text=True, check=True).stdout.strip()
+        return git(self.params.repo, *args, env=env, stdin=stdin)
 
     def names(self, *args: str) -> list[str]:
         """Run git in the repository, and return each entry of its stdout, which -z separates with NUL."""
-        stdout = subprocess.run(["git", "-C", str(self.params.repo), *args], capture_output=True, text=True,
-                                check=True).stdout
-        return [name for name in stdout.split("\0") if name]
+        return git_names(self.params.repo, *args)
 
     def probe(self, *args: str) -> str | None:
         """Run git in the repository, and return its stripped stdout, or None when git fails."""
-        result = subprocess.run(["git", "-C", str(self.params.repo), *args], capture_output=True, text=True)
-        return result.stdout.strip() if result.returncode == 0 else None
+        return git_probe(self.params.repo, *args)
 
     def unpushed_base(self) -> str:
         """Return the full hash of the merge-base of HEAD and the upstream, or else of HEAD and the default branch.
@@ -284,7 +281,7 @@ class QcCleanup:
         The tree of a group is the tree before it, with each file that the group owns at its version in head. A
         file that head does not have leaves the tree. The first group starts from the tree of base.
         """
-        top = self.git("rev-parse", "--show-toplevel")
+        top = str(self.top())
         entries = {line.split("\t", 1)[1]: line for line in self.names("ls-tree", "-r", "-z", "--full-tree", head)}
         # Mode 0 removes the path from the index.
         removed = f"0 {'0' * len(head)}\t"
@@ -297,6 +294,17 @@ class QcCleanup:
                 self.git("-C", top, "update-index", "-z", "--index-info", env=env, stdin=info)
                 trees.append(self.git("write-tree", env=env))
         return trees
+
+    def top(self) -> Path:
+        """Return the root folder of the worktree of the repository.
+
+        Raises:
+            QcCleanupError: --repo is in no git worktree, such as a .git folder or a bare repository.
+        """
+        top = worktree_top(self.params.repo)
+        if top is None:
+            raise QcCleanupError(f"{self.params.repo} is not in a git worktree")
+        return top
 
     def shift_root(self) -> Path:
         """Return the folder that holds the shift folders of the instance: binc/qc, or binc/qc-<name>."""
@@ -327,12 +335,6 @@ class QcCleanup:
                 raise QcCleanupError(f"the check failed on group {n} with exit status {code}, and the branch did "
                                      "not move")
 
-    def worktrees(self) -> list[dict[str, str]]:
-        """Return each entry of git worktree list --porcelain, the main worktree first, with each line as a key and
-        its value."""
-        return [dict((line.split(" ", 1) + [""])[:2] for line in block.splitlines())
-                for block in self.git("worktree", "list", "--porcelain").split("\n\n")]
-
     def made_entries(self, made: Path) -> list[dict]:
         """Return the entries of made.json, or [] when the file does not exist."""
         if not made.is_file():
@@ -354,7 +356,7 @@ class QcCleanup:
         """
         if self.params.dry_run:
             raise QcCleanupError("--made does not take --dry-run")
-        linked = {Path(entry["worktree"]).resolve(): entry for entry in self.worktrees()[1:]}
+        linked = {Path(entry["worktree"]).resolve(): entry for entry in worktree_entries(self.params.repo)[1:]}
         found = []
         for path in self.params.made:
             entry = linked.get(Path(path).resolve())
@@ -386,6 +388,7 @@ class QcCleanup:
         """
         dry_run = self.params.dry_run
         removed, kept = ("would remove", "would keep") if dry_run else ("removed", "kept")
+        top = self.top().resolve()
         if not dry_run:
             self.git("worktree", "prune")
         state = state_dir(self.params.repo)
@@ -393,9 +396,8 @@ class QcCleanup:
         entries = self.made_entries(made)
         recorded = {Path(entry["path"]).resolve() for entry in entries}
         root = self.shift_root()
-        top = Path(self.git("rev-parse", "--show-toplevel")).resolve()
         # A dry run does not prune, so it skips the entries that the prune removes.
-        listed = [entry for entry in self.worktrees() if "prunable" not in entry]
+        listed = [entry for entry in worktree_entries(self.params.repo) if "prunable" not in entry]
         gone: set[Path] = set()
         items: list[tuple[str, str]] = []
         for entry in listed[1:]:
@@ -404,15 +406,7 @@ class QcCleanup:
                     or (only is not None and entry["worktree"] not in only):
                 continue
             try:
-                status = self.names("-C", entry["worktree"], "status", "--porcelain=v1", "-z", "-uall")
-                changed, k = [], 0
-                while k < len(status):
-                    changed.append(status[k][3:])
-                    # A rename or a copy gives its source path as the next entry.
-                    if "R" in status[k][:2] or "C" in status[k][:2]:
-                        k += 1
-                        changed.append(status[k])
-                    k += 1
+                changed = changed_paths(Path(entry["worktree"]))
                 if not all(self.merged(path / name, top / name) for name in changed):
                     print(f"qc_cleanup: {kept} worktree {entry['worktree']}: it has changes")
                     continue

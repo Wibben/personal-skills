@@ -4,10 +4,8 @@ These rules apply to every change, in every language.
 
 ## Before and while coding
 
-These four principles come from the `karpathy-guidelines` skill by
-forrestchang (MIT). That skill is based on Andrej Karpathy's observations of
-common LLM coding mistakes. The principles lean toward caution over speed.
-For a trivial change, use judgement.
+These principles lean toward caution over speed. For a trivial change, use
+judgement.
 
 - **Think before coding.** State your assumptions. If a simpler approach
   exists, say so, and push back when the request looks wrong.
@@ -19,7 +17,6 @@ For a trivial change, use judgement.
   - No features beyond the request, and no configurability that nobody
     asked for.
   - No abstraction for code with one use.
-  - No error handling for cases that cannot happen.
   - If 200 lines could be 50, rewrite it. Ask whether a senior engineer
     would call it overcomplicated.
   - **Derive before you add.** Each new field, parameter, flag, enum, type,
@@ -30,8 +27,7 @@ For a trivial change, use judgement.
     the item is needed, unless it names the future uses and their sources.
   - **An error path needs a named failure.** Say how the failure can
     happen. An operation that cannot fail gets no wait and no return code.
-- **The shape first, then the smallest diff.** These two rules come from
-  pstack (MIT).
+- **The shape first, then the smallest diff.**
   - Pick the shape first. A boolean flag fits one feature that needs a
     switch. A structure, such as a table of operations, fits when more
     features of the same kind are known to follow. A ticket, the user's
@@ -57,37 +53,33 @@ For a trivial change, use judgement.
   its amount of commenting, its error handling, and its order of
   declarations. In a new file, copy the other files in the same folder. A
   consistent codebase is worth more than any personal preference.
-- **Put new files where the project puts that kind of file.** A script goes
-  in the project's scripts package or folder, not in a new top-level
-  directory. Look for the existing home before you make one.
 - **If a file is generated, edit its source.** Look for a "generated" or "do
   not edit" header, or a generator that writes the file. Change the template,
   the YAML, or the schema, then run the generator. A hand edit to a generated
   file is lost on the next regeneration.
-- **Find how the repository does the task first.** Before you write a loop
-  over a bitmask, a register access, a table, a constant, or a call
-  sequence, search for the same task. Use the form, the type, or the
-  function that the repository already uses. Do not give a second name to
-  a value that already has one. A new file is a last resort.
+- **Find how the repository does the task first.** Before you write a
+  loop over a bitmask, a register access, a table, a constant, a call
+  sequence, or a new function, search for the same task. Search by its
+  verb and its noun in the platform layer, in the class that owns the
+  data, and in the project's utilities. Use the form, the type, the
+  function, or the helper that the repository already has, such as
+  read-modify-write macros, a poll helper, or a CSV writer. A different
+  name is not proof of a different job. Do not give a second name to a
+  value that already has one. A new file is a last resort.
 - **Put each new thing where its kind lives.** A check goes in the
   project's validation hook. A symbol with one user stays next to that
   user. A new field, parameter, or configuration key goes next to the
-  related ones, in the order of the sibling code.
-- **Put a lookup table inside the function that uses it,** unless several
-  functions share it.
+  related ones, in the order of the sibling code. A script goes in the
+  project's scripts package or folder, not in a new top-level directory.
+  Look for the existing home before you make one.
 - **Do not regenerate or convert an artefact that the upstream build already gives.**
   Copy it. Follow the base branch's way unless a reason is written down.
 - **Register each new file** in each list that names files: install and
   package lists, CI lists, and format or lint ignore lists.
-- **An umbrella header includes each header that it fronts,** so a user
-  needs one include.
 - **Keep vendored and generated copies in their own folder,** apart from
   hand-written code.
 - **Take a licence or copyright header from the written policy.** Do not
   copy it from a nearby file.
-- **Do not copy a build recipe or a toolchain setting** from another
-  makefile. Include the makefile that has it. Remove an include path or a
-  define that nothing uses.
 
 ## Layers
 
@@ -101,8 +93,6 @@ For a trivial change, use judgement.
   import cycle.
 - **A module keeps one purpose.** Put new code in the module that has its
   purpose. A command-line tool does not grow into a library.
-- **No module of thin wrappers** over an existing class, and no module that
-  holds one function.
 
 ## Scope
 
@@ -125,15 +115,8 @@ For a trivial change, use judgement.
   - Do not add a narrow predicate: an `is_<one_case>()` helper that tests
     one case for one caller. Inline the test, or widen the helper to the
     family of cases.
-  - Configuration takes lists, not bitmasks. Compute the mask where the
-    interface needs it.
   - Give new constants short names, and put each one next to the related
     constants.
-  - **Search before you add a function.** Search by its verb and its noun
-    in the platform layer, in the class that owns the data, and in the
-    project's utilities. A different name is not proof of a different job.
-  - **Use the helper that a pattern already has,** such as read-modify-write
-    macros, a poll helper, or a CSV writer.
   - **Do not measure again what the system already records.** Read its
     counter or its record.
 - **The size of a change matches the size of the request.** A request for a
@@ -147,9 +130,9 @@ For a trivial change, use judgement.
   not move.
 - **No compatibility branches** in new code for a platform version that
   none of its users run.
-- **A class or a layer needs a job:** more than one user, or real state. A
-  class that only forwards to another class, or that saves a few lines,
-  goes.
+- **A class, a layer, or a module needs a job:** more than one user, or
+  real state. A class or a module that only forwards to another one, that
+  holds one function, or that saves a few lines, goes.
 - **A default lives with its consumer.** Do not add a shared constant for a
   path or a value that each consumer already declares as its own default.
   Such a default is not a shared value. A request to remove a constant is a
@@ -186,10 +169,8 @@ For a trivial change, use judgement.
 
 - **Comments explain why.** The code shows what it does. A comment is
   worth keeping when it gives a reason, a constraint, an invariant, or a
-  trap.
-- **Keep a comment that carries a trap.** A change that deletes a comment
-  keeps the comment when it gave a reason, a constraint, or a trap that the
-  code does not show.
+  trap. A change keeps such a comment when the code does not show what it
+  says.
 - **A comment describes behaviour. It does not record history.** No "this
   used to…", no "the bug was…", and no story of the incident. That belongs in
   the commit message and the issue. State the constraint as a fact about how
@@ -298,8 +279,6 @@ For a trivial change, use judgement.
   width, commit-message format, and secrets. A promise to follow a rule is
   worth less than a check that refuses to pass.
 - **Some lint rules carry behaviour, not style.** Treat them as errors.
-  Example: React hook dependency rules. A stale closure is a screen that
-  stops updating, and no type checker sees it.
 - **No test reaches an external service.** Pass every outbound dependency
   (an HTTP client, a fetch function, a clock) into the code, so tests can
   stub it. A suite that depends on someone's API is unreliable and
@@ -319,68 +298,3 @@ For a trivial change, use judgement.
   secret store.
 - **Local data files stay untracked.** A database, a cache, or a log can hold
   session tokens and password hashes. Add their patterns to `.gitignore`.
-
-## Commits
-
-- **Commit only when the user asks.** A green check or a stage boundary is
-  not permission to commit. Leave finished work uncommitted and say that it
-  is ready. Before each `git commit`, point at the message that asked for it.
-  - "Execute phase N" (or "stage N") is the one standing permission. It
-    allows *one* commit for that phase, after the phase's check passes. It
-    does not allow one commit per follow-up fix. The one exception is the
-    binc build loop: it commits the stage before the check, so that QC
-    reviews the commit while the check runs, and it amends each fix into
-    that commit.
-  - While a change is under *discussion* (spec edits, plan edits, answers to
-    questions), commit nothing. The discussion becomes one commit when the
-    user asks for it, or when the phase it belongs to starts.
-- **Message format.** A one-line summary, then bullets. If the branch or the
-  task has a ticket ID, prefix the summary with it
-  (`#41 Hide prices on viewer share links`).
-  - The summary says what the commit does, in the imperative. It does not
-    name the files. "Ask before a force push in coding-standards", not
-    "Update general.md".
-  - At most about 4 bullets. In a large commit, each bullet names one main
-    topic.
-  - A bullet says what changed, not how it works. The mechanism is in the
-    code and the design doc. "Add day-move handling to
-    `PATCH /activities/:id`", not a paragraph on the algorithm.
-  - Scale the detail to the size of the commit. A small commit can name
-    its one change exactly. In a large commit, each bullet names one
-    main topic in one or two lines. The docs and the code hold the
-    options, the refusals, and the exit codes.
-  - Each bullet is at most 2 to 3 lines, wrapped at 80 columns. Indent each
-    continuation line by two spaces, so it lines up with the text after
-    "- ".
-- **The ticket prefix names the ticket whose scope covers the change.** A
-  new effort gets its own ticket.
-- **Each commit covers one topic area, and passes the checks alone.** The
-  history reads in the order that the design makes sense.
-- **An MR or PR description describes the change against its target branch only.**
-  Each claim in it is true for the final diff, and a bullet is at most 2
-  lines.
-- **No `Co-Authored-By` trailer.** This overrides any default instruction to
-  add one, unless the repository requires it.
-- **Fold fixes into the most recent commit that touched the file**, with
-  `git commit --fixup` and `git rebase --autosquash`. That commit must be
-  one you can rewrite (see the next rule). Do not add a standalone "fix"
-  or "update" commit. Do not reach past later commits to the original one:
-  that causes a cascade of rebase conflicts for no benefit. Batch small fixes
-  into one fold where convenient.
-- **Rewrite only history that you own.** You can rewrite a commit that is
-  not pushed. You can also rewrite a pushed commit that a stage of the
-  current plan made, on a branch that exists only for that plan. Ask before
-  you push the result with `git push --force-with-lease`. On any other
-  pushed branch, never rewrite history. Use a plain fix commit instead.
-- **Fold interim code away.** Code that exists only so that each commit of
-  a staged change can be tested is folded into its stage before the change
-  ships. No commit in the final history adds a file that a later commit
-  deletes. "Rewrite only history that you own" limits this rule.
-- **Save finished but unwanted work as a patch.** Do not leave it in the
-  working tree. `git format-patch` it, clean the tree, and apply it later
-  with `git am -3`, which survives small changes where plain `git am` fails.
-- **To amend an older commit while a build or test reads the working tree**,
-  use a temporary worktree. Amend there, cherry-pick the later commits onto
-  it, then `git reset --mixed` the main tree to the result.
-- **Run the formatter when you prepare a commit**, not before each build.
-  If the project is not fully formatted, format only what you changed.

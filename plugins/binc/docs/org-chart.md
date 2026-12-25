@@ -7,14 +7,8 @@ skills that its card preloads, and a personnel file. binc requires six
 personal skills: `asd-ste100`, `i-have-adhd`, `coding-standards`,
 `staged-plan`, `debugging`, and `delegation`.
 
-The company has three places:
-
-- **The office:** the Chief Engineer, Design, Project Management, HR, and
-  Finance.
-- **The lab:** Debug.
-- **The factory floor:** Execution and QC.
-- **Outside the chain of command:** Consulting. A Consultant answers
-  questions and gives no orders.
+The places and their departments are in "The company" of
+[`policy.md`](../policy.md).
 
 ## Who reports to whom
 
@@ -229,10 +223,10 @@ Under `lean` and `standard`, the pick of the
 [role probes](../skills/finance/SKILL.md#role-probes) replaces the model
 of a role's tier, and only the Client starts the probes.
 
-After each plan, Finance prints the payroll report: the tokens and the
-cost of each department, role, and model. A `Stop` hook and
-`binc hr period` write the Chief Engineer's tokens to the ledger, so the
-report counts the Chief Engineer too.
+After each plan, Finance prints the payroll report: the tokens, the
+cost, and the wall time of each department, role, and model. A `Stop`
+hook and `binc hr period` write the Chief Engineer's tokens to the
+ledger, so the report counts the Chief Engineer too.
 
 ## QC: one Chief Inspector, called per crew
 

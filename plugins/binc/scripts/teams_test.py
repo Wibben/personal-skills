@@ -4,22 +4,20 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
-import os
 import re
 import resource
 import signal
 import subprocess
 import sys
-import tempfile
 import types
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest import mock
 
-from test_support import CASE_TIMEOUT, case_commit, case_env, case_git, case_probe, case_refusal, case_show
+from test_support import (CASE_TIMEOUT, case_commit, case_env, case_environ, case_git, case_lines, case_load,
+                          case_probe, case_refusal, case_repo, case_show, end_selftest, run_cases)
 
 # Each case makes its own git repository, its worktrees, and its own BINC_HOME in a temporary folder, and runs
 # teams.py as a command, so the cases do not depend on how the code is split. A case that must make a failure
@@ -27,22 +25,10 @@ from test_support import CASE_TIMEOUT, case_commit, case_env, case_git, case_pro
 # repository or a real state folder.
 
 CASE_SCRIPT = Path(__file__).resolve().with_name("teams.py")
-CASE_NAME = "Tiger Team Tester"
-CASE_EMAIL = "teams@example.com"
 # The success lines of a sync. A refusal line is a teams: line that matches none of them.
 CASE_SUCCESS = re.compile(r"teams: (?:\S+: fast-forward|\S+: rebased \d+ commits?|HEAD is [0-9a-f]{7,40})")
-
-
-def case_repo(folder: Path) -> Path:
-    """Make the main tree <folder>/main with HEAD on main, and the commit Base with README.md and shared.txt."""
-    repo = folder / "main"
-    repo.mkdir(parents=True)
-    case_git(repo, "init", "-q")
-    case_git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
-    case_git(repo, "config", "user.name", CASE_NAME)
-    case_git(repo, "config", "user.email", CASE_EMAIL)
-    case_commit(repo, "Base", {"README.md": "start\n", "shared.txt": "line 1\nline 2\nline 3\n"})
-    return repo
+# The files of the commit Base of the main tree, next to README.md.
+CASE_FILES = {"shared.txt": "line 1\nline 2\nline 3\n"}
 
 
 def case_worktree(repo: Path, branch: str, start: str = "main") -> Path:
@@ -58,7 +44,7 @@ def case_two_teams(folder: Path) -> tuple[Path, dict[str, Path]]:
     Returns:
         The main tree, and the worktree of each branch.
     """
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     trees = {name: case_worktree(repo, name) for name in ("alpha", "beta")}
     case_commit(trees["alpha"], "Alpha 1", {"alpha.txt": "alpha\n"})
     case_commit(trees["beta"], "Beta 1", {"beta.txt": "beta\n"})
@@ -79,17 +65,6 @@ def case_head_line(repo: Path) -> str:
     """Return the pattern of the line teams: HEAD is <hash>, with the hash of main or an abbreviation of it."""
     head = case_git(repo, "rev-parse", "main")
     return "teams: HEAD is (?:" + "|".join(head[:length] for length in range(7, 41)) + ")"
-
-
-def case_lines(result: subprocess.CompletedProcess, patterns: list[str]) -> None:
-    """Assert that the teams: lines of stdout hold a line for each pattern, in the order of the patterns."""
-    lines = [line for line in result.stdout.splitlines() if line.startswith("teams: ")]
-    found = 0
-    for line in lines:
-        if found < len(patterns) and re.fullmatch(patterns[found], line):
-            found += 1
-    assert found == len(patterns), f"stdout has no line that matches {patterns[found]!r} after the lines of " \
-                                   f"{patterns[:found]}: {case_show(result)}"
 
 
 def case_subjects(repo: Path, span: str) -> list[str]:
@@ -168,30 +143,7 @@ def case_unchanged(folder: Path, repo: Path, trees: dict[str, Path], before: dic
 def case_module() -> types.ModuleType:
     """Load CASE_SCRIPT as a new module, and write no bytecode file."""
     assert CASE_SCRIPT.is_file(), f"{CASE_SCRIPT} does not exist, so the class Teams is missing"
-    spec = importlib.util.spec_from_file_location("teams_case", CASE_SCRIPT)
-    assert spec is not None and spec.loader is not None, f"cannot load {CASE_SCRIPT}"
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name], bytecode, sys.dont_write_bytecode = module, sys.dont_write_bytecode, True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = bytecode
-        sys.modules.pop(spec.name, None)
-    return module
-
-
-@contextlib.contextmanager
-def case_environ(folder: Path) -> Iterator[None]:
-    """Give this process the environment of case_sync, and restore the old environment at the end."""
-    old, new = dict(os.environ), case_env(GIT_CEILING_DIRECTORIES=str(folder.parent),
-                                          BINC_HOME=str(folder / "binc-home"))
-    os.environ.clear()
-    os.environ.update(new)
-    try:
-        yield
-    finally:
-        os.environ.clear()
-        os.environ.update(old)
+    return case_load(CASE_SCRIPT, "teams_case")
 
 
 @contextlib.contextmanager
@@ -254,7 +206,7 @@ def case_merge_fails(error: BaseException) -> Callable[[types.ModuleType], type]
 
 
 def rebase_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     base = case_git(repo, "rev-parse", "HEAD")
     alpha, beta = case_worktree(repo, "alpha"), case_worktree(repo, "beta")
     alpha_tip = case_commit(alpha, "Alpha 1", {"alpha.txt": "alpha\n"})
@@ -262,7 +214,7 @@ def rebase_test(folder: Path) -> None:
            "Beta 2": case_commit(beta, "Beta 2", {"beta2.txt": "beta 2\n"})}
     result = case_sync(folder, repo, "alpha", "beta")
     assert result.returncode == 0, f"sync alpha beta does not exit 0: {case_show(result)}"
-    case_lines(result, ["teams: alpha: fast-forward", "teams: beta: rebased 2 commits", case_head_line(repo)])
+    case_lines(result, "teams", ["teams: alpha: fast-forward", "teams: beta: rebased 2 commits", case_head_line(repo)])
     head = case_git(repo, "rev-parse", "main")
     subjects = case_subjects(repo, f"{base}..main")
     assert subjects == ["Alpha 1", "Beta 1", "Beta 2"], \
@@ -280,14 +232,14 @@ def rebase_test(folder: Path) -> None:
 
 
 def fast_forward_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     alpha = case_worktree(repo, "alpha")
     alpha_tip = case_commit(alpha, "Alpha 1", {"alpha.txt": "alpha\n"})
     beta = case_worktree(repo, "beta", "alpha")
     beta_tip = case_commit(beta, "Beta 1", {"beta.txt": "beta\n"})
     result = case_sync(folder, repo, "alpha", "beta")
     assert result.returncode == 0, f"sync alpha beta, with beta on alpha, does not exit 0: {case_show(result)}"
-    case_lines(result, ["teams: alpha: fast-forward", "teams: beta: fast-forward", case_head_line(repo)])
+    case_lines(result, "teams", ["teams: alpha: fast-forward", "teams: beta: fast-forward", case_head_line(repo)])
     tips = (case_git(repo, "rev-parse", "main"), case_git(repo, "rev-parse", "alpha"))
     assert tips == (beta_tip, alpha_tip), f"(main, alpha) is {tips}, expected the old tips ({beta_tip}, {alpha_tip})"
     case_clean(repo, "main", beta_tip)
@@ -297,14 +249,14 @@ def fast_forward_test(folder: Path) -> None:
 
 
 def head_tip_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     base = case_git(repo, "rev-parse", "HEAD")
     alpha = case_worktree(repo, "alpha")
     old = case_commit(alpha, "Alpha 1", {"alpha.txt": "alpha\n"})
     case_commit(repo, "Main 2", {"main.txt": "main\n"})
     result = case_sync(folder, repo, "alpha")
     assert result.returncode == 0, f"sync alpha, with a newer commit on main, does not exit 0: {case_show(result)}"
-    case_lines(result, ["teams: alpha: rebased 1 commits?", case_head_line(repo)])
+    case_lines(result, "teams", ["teams: alpha: rebased 1 commits?", case_head_line(repo)])
     subjects = case_subjects(repo, f"{base}..main")
     assert subjects == ["Main 2", "Alpha 1"], f"main has the commits {subjects} after Base, expected Main 2, Alpha 1"
     head = case_git(repo, "rev-parse", "main")
@@ -313,7 +265,7 @@ def head_tip_test(folder: Path) -> None:
 
 
 def conflict_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     trees = {name: case_worktree(repo, name) for name in ("alpha", "beta", "gamma")}
     case_commit(trees["alpha"], "Alpha 1", {"alpha.txt": "alpha\n"})
     case_commit(trees["beta"], "Beta 1", {"shared.txt": "line 1\nline 2 beta\nline 3\n"})
@@ -331,7 +283,7 @@ def conflict_test(folder: Path) -> None:
 
 
 def dropped_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     trees = {name: case_worktree(repo, name) for name in ("alpha", "beta")}
     case_commit(trees["alpha"], "Alpha 1", {"alpha.txt": "alpha\n"})
     case_commit(trees["beta"], "Beta copy of Alpha 1", {"alpha.txt": "alpha\n"})
@@ -431,7 +383,7 @@ def merge_interrupt_test(folder: Path) -> None:
 
 
 def interrupt_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     trees = {name: case_worktree(repo, name) for name in ("alpha", "beta", "gamma")}
     for name, tree in trees.items():
         case_commit(tree, f"{name.title()} 1", {f"{name}.txt": f"{name}\n"})
@@ -583,7 +535,7 @@ def case_start_refused(folder: Path, repo: Path, team: str, what: str, pattern: 
 
 
 def start_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     case_git(repo, "checkout", "-q", "-b", "work")
     head = case_commit(repo, "Work 1", {"work.txt": "work\n"})
     case_plan(folder)
@@ -604,7 +556,7 @@ def start_dirty_test(folder: Path) -> None:
     for kind, name in (("changed", "README.md"), ("untracked", "new.txt")):
         sub = folder / kind
         sub.mkdir()
-        repo = case_repo(sub)
+        repo = case_repo(sub, CASE_FILES)
         case_plan(sub)
         (repo / name).write_text("changed\n")
         case_start_refused(sub, repo, "alpha", f"the {kind} file {name} in the main tree",
@@ -612,7 +564,7 @@ def start_dirty_test(folder: Path) -> None:
 
 
 def start_unknown_team_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     case_plan(folder)
     plan = re.escape(CASE_PLAN_NAME)
     case_start_refused(folder, repo, "gamma", "a team with no line - **Tiger team:** gamma in the plan",
@@ -626,7 +578,7 @@ def start_unknown_team_test(folder: Path) -> None:
 
 
 def start_twice_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     case_plan(folder)
     head = case_git(repo, "rev-parse", "HEAD")
     tree = case_started(folder, repo, "alpha", head)
@@ -637,7 +589,7 @@ def start_twice_test(folder: Path) -> None:
 
 
 def start_record_failure_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     case_plan(folder)
     made = case_made(folder, repo)
     made.parent.mkdir(parents=True)
@@ -652,7 +604,7 @@ def start_record_failure_test(folder: Path) -> None:
 
 
 def start_record_interrupt_test(folder: Path) -> None:
-    repo = case_repo(folder)
+    repo = case_repo(folder, CASE_FILES)
     plan = case_plan(folder)
     what = "a KeyboardInterrupt in the record of the worktree"
     tree, before = case_shift(repo, "alpha") / "worktree", case_start_before(folder, repo, "alpha", {}, False)
@@ -680,24 +632,12 @@ def start_record_interrupt_test(folder: Path) -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp).resolve()
-        for case in (rebase_test, fast_forward_test, head_tip_test, conflict_test, dropped_test, dirty_test,
-                     refusal_test, missing_branch_test, map_refusal_test, map_partial_test, merge_failure_test,
-                     merge_interrupt_test, interrupt_test, start_test, start_dirty_test, start_unknown_team_test,
-                     start_twice_test, start_record_failure_test, start_record_interrupt_test):
-            folder = root / case.__name__
-            folder.mkdir()
-            try:
-                case(folder)
-            except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"teams: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"teams: selftest failed: {', '.join(failed)}")
-    print("teams: selftest passed")
+    failed = run_cases("teams", (rebase_test, fast_forward_test, head_tip_test, conflict_test, dropped_test, dirty_test,
+                                 refusal_test, missing_branch_test, map_refusal_test, map_partial_test,
+                                 merge_failure_test, merge_interrupt_test, interrupt_test, start_test, start_dirty_test,
+                                 start_unknown_team_test, start_twice_test, start_record_failure_test,
+                                 start_record_interrupt_test), folders=True)
+    end_selftest("teams", failed)
 
 
 if __name__ == "__main__":

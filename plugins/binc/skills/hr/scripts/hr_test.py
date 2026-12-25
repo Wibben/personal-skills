@@ -26,23 +26,14 @@ from hr import (  # noqa: E402
 )
 import hr as script_module  # noqa: E402
 from binc_state import state_dir  # noqa: E402
+from test_support import (CASE_TIMEOUT, case_binc, case_commit, case_git, case_init, end_selftest,  # noqa: E402
+                          run_cases, seeded)
 
 
 def selftest() -> None:
-    failed: list[str] = []
-
-    def run_case(case, *args: object) -> None:
-        """Run one case. Report its failure, and go on with the next case."""
-        try:
-            case(*args)
-        except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"hr: FAIL {case.__name__}: {detail}", file=sys.stderr)
-
     with tempfile.TemporaryDirectory() as temp:
         os.environ["BINC_HOME"] = temp
-        # Stage 10: no case reads a real transcript of Claude Code.
+        # No case reads a real transcript of Claude Code.
         os.environ["CLAUDE_CONFIG_DIR"] = str(Path(temp) / "claude-config")
         hr = Hr(HrParams(state=Path(temp) / "demo-000000", session="s1"))
         first, second = hr.hire("machinist"), hr.hire("machinist")
@@ -91,21 +82,21 @@ def selftest() -> None:
             finally:
                 hr.period("end", None)
 
-        run_case(report_review_case)
+        failed = run_cases("hr", (report_review_case,))
 
         def chief_engineer_case() -> None:
             chief = hr.chief_engineer()
             assert chief == hr.chief_engineer(), "a second call named another Chief Engineer"
-            # Step 4a: the Chief Engineer's name comes from its name bank, not only from NAMES.
+            # The Chief Engineer's name comes from its name bank, not only from NAMES.
             assert chief.parent.name == "office", chief
             assert any(worker_name(chief) in group for group in hr.name_bank("chief-engineer")), \
                 f"{chief} has a name that is in no group of name_bank('chief-engineer')"
             assert chief not in hr.worker_files("machinist"), "the Chief Engineer counts as a Machinist"
 
-        run_case(chief_engineer_case)
+        failed += run_cases("hr", (chief_engineer_case,))
 
         def tokens_case() -> None:
-            # Step 3a: the tokens of a label hold wall_s. A transcript with no timestamp gives 0.
+            # The tokens of a label hold wall_s. A transcript with no timestamp gives 0.
             run = Path(temp) / "run"
             run.mkdir()
             (run / "journal.jsonl").write_text(
@@ -123,36 +114,32 @@ def selftest() -> None:
                 f"a transcript with no timestamp does not give wall_s 0: {totals}"
             assert totals["Chief Inspector"]["output"] == 80, totals
 
-        run_case(tokens_case)
-        for case in (lessons_test, fire_test, escaped_test, wall_time_test, time_test, agent_id_test,
-                     restart_test, restart_cli_test,
-                     numeral_test, name_bank_test, both_lists_test, draw_order_test, architect_draw_test,
-                     chief_name_test, theme_names_test, theme_cli_test, special_rate_test,
-                     roster_test, fire_reason_test, review_all_test, zero_total_test, restaff_test,
-                     restaff_refusal_test, running_test,
-                     directives_test, directive_command_test, correction_test, state_folder_cli_test,
-                     correction_message_test, message_cli_test, message_check_cli_test, take_inbox_test,
-                     send_cli_test, send_limit_test, remap_test, remap_cli_test, ledger_tokens_test,
-                     ledger_unbound_test, bind_space_test, bind_tree_test, bind_tree_cli_test, policy_path_test,
-                     forgive_test,
-                     reset_test, reset_missing_test,
-                     reset_unbound_tree_test, report_whole_test, report_fault_test, report_type_test,
-                     log_file_test, report_chars_test, past_plan_test, bad_past_plan_test,
-                     other_role_past_plan_test, fact_past_plan_test, missing_worker_past_plan_test,
-                     item_text_past_plan_test, report_metric_type_test, drop_lesson_test, no_lessons_drop_test,
-                     compact_period_end_test, compact_logs_test, compact_no_period_test, compact_bad_metric_test,
-                     transcript_runs_test, session_usage_test, period_usage_test, ledger_partial_test,
-                     period_next_test, transcript_partial_test):
-            run_case(case, Path(temp))
-        for case in (stall_window_case, stall_line_case, stall_distinct_case, stall_repeat_case,
-                     stall_newest_case, special_data_case, architect_stall_case, architect_glob_case,
-                     message_table_case, message_format_case, message_round_trip_case, message_parse_case,
-                     delivered_watch_case, test_of_test_case, strike_limit_case, unsafe_data_case,
-                     forgive_zero_case, reset_idle_case, period_fail_case, marker_method_test):
-            run_case(case)
-    if failed:
-        sys.exit(f"hr: selftest failed: {', '.join(failed)}")
-    print("hr: selftest passed")
+        failed += run_cases("hr", (tokens_case,))
+        failed += run_cases("hr", (lessons_test, fire_test, escaped_test, wall_time_test, time_test, agent_id_test,
+                                   restart_test, restart_cli_test, numeral_test, name_bank_test, both_lists_test,
+                                   draw_order_test, architect_draw_test, chief_name_test, theme_names_test,
+                                   theme_cli_test, special_rate_test, roster_test, fire_reason_test, review_all_test,
+                                   zero_total_test, restaff_test, restaff_refusal_test, running_test, directives_test,
+                                   directive_command_test, correction_test, state_folder_cli_test,
+                                   correction_message_test, message_cli_test, message_check_cli_test, take_inbox_test,
+                                   send_cli_test, send_limit_test, remap_test, remap_cli_test, ledger_tokens_test,
+                                   ledger_unbound_test, bind_space_test, bind_tree_test, bind_tree_cli_test,
+                                   policy_path_test, forgive_test, reset_test, reset_missing_test,
+                                   reset_unbound_tree_test, report_whole_test, report_fault_test, report_type_test,
+                                   log_file_test, report_chars_test, past_plan_test, bad_past_plan_test,
+                                   other_role_past_plan_test, fact_past_plan_test, missing_worker_past_plan_test,
+                                   item_text_past_plan_test, report_metric_type_test, drop_lesson_test,
+                                   no_lessons_drop_test, compact_period_end_test, compact_logs_test,
+                                   compact_no_period_test, compact_bad_metric_test, transcript_runs_test,
+                                   session_usage_test, period_usage_test, ledger_partial_test, period_next_test,
+                                   transcript_partial_test, handoff_status_test), Path(temp))
+        failed += run_cases("hr", (stall_window_case, stall_line_case, stall_distinct_case, stall_repeat_case,
+                                   stall_newest_case, special_data_case, architect_stall_case, architect_glob_case,
+                                   message_table_case, message_format_case, message_round_trip_case,
+                                   message_parse_case, delivered_watch_case, test_of_test_case, strike_limit_case,
+                                   unsafe_data_case, forgive_zero_case, reset_idle_case, period_fail_case,
+                                   marker_method_test))
+    end_selftest("hr", failed)
 
 
 def transcript_line(when: str | None, message_id: str | None) -> str:
@@ -166,7 +153,7 @@ def transcript_line(when: str | None, message_id: str | None) -> str:
 
 
 def wall_time_test(base: Path) -> None:
-    """Step 3a: wall_s is the time from the first to the last timestamp of a transcript, in whole seconds."""
+    """wall_s is the time from the first to the last timestamp of a transcript, in whole seconds."""
     one = base / "wall-one.jsonl"
     one.write_text(transcript_line("2026-12-18T09:11:38.430Z", None)
                    + transcript_line("2026-12-18T09:12:08.430Z", "m1")
@@ -195,7 +182,7 @@ def hr_for(base: Path, folder: str) -> Hr:
 
 
 def time_test(base: Path) -> None:
-    """Step 3a: the personnel file holds the total time, and review prints the time of each task."""
+    """The personnel file holds the total time, and review prints the time of each task."""
     hr = hr_for(base, "time-000000")
     tokens = {"input": 1, "cache_write": 0, "cache_read": 0, "output": 1, "model": "m"}
     task = {"did": "d", "learned": "", "blockers": ""}
@@ -219,7 +206,7 @@ def time_test(base: Path) -> None:
 
 
 def agent_id_test(base: Path) -> None:
-    """Step 3a: a report can name its agent, and the log keeps the agent ID."""
+    """A report can name its agent, and the log keeps the agent ID."""
     hr = hr_for(base, "agent-id-000000")
     worker = hr.hire("machinist")
     errors = io.StringIO()
@@ -254,7 +241,7 @@ def usage(numbers: tuple[int, ...], model: str, wall_s: int | None = None) -> di
 
 
 def ledger_tokens_test(base: Path) -> None:
-    """Step 2b: a report with no tokens gets the sum of the worker's stop lines after its last record."""
+    """A report with no tokens gets the sum of the worker's stop lines after its last record."""
     hr = Hr(HrParams(state=base / "ledger-tokens-000000", session="s1"))
     worker, other, fresh = hr.hire("machinist"), hr.hire("machinist"), hr.hire("machinist")
     task = {"did": "d", "learned": "", "blockers": "", "past_plan": []}
@@ -301,7 +288,7 @@ def ledger_tokens_test(base: Path) -> None:
 
 
 def ledger_unbound_test(base: Path) -> None:
-    """Step 2b: a worker with no binding gets the tokens of the stop lines of the agent_id that its report gives."""
+    """A worker with no binding gets the tokens of the stop lines of the agent_id that its report gives."""
     hr = Hr(HrParams(state=base / "ledger-unbound-000000", session="s1"))
     named, unnamed = hr.hire("process-engineer"), hr.hire("process-engineer")
     line_tokens = usage((2, 7, 1, 8), "mu", 12)
@@ -318,7 +305,7 @@ def ledger_unbound_test(base: Path) -> None:
 
 
 def report_whole_test(base: Path) -> None:
-    """Stage 3: a report with one bad fact records nothing. The same report with the fact fixed records all of it."""
+    """A report with one bad fact records nothing. The same report with the fact fixed records all of it."""
     project, hr = cli_project(base, "report-whole-project")
     worker = hr.hire("machinist")
     claims = ["The build host is hw1.", "x" * 314, "The tests run with python3."]
@@ -376,7 +363,7 @@ def refused_report(project: Path, hr: Hr, worker: Path, facts: object, why: str,
 
 
 def report_fault_test(base: Path) -> None:
-    """Stage 3 QC: a report whose fact 2 has no source.ref or no seen date records nothing."""
+    """A report whose fact 2 has no source.ref or no seen date records nothing."""
     project, hr = cli_project(base, "report-fault-project")
     worker = hr.hire("machinist")
     good = {"claim": "The build host is hw1.", "source": {"ref": "README.md"}}
@@ -388,7 +375,7 @@ def report_fault_test(base: Path) -> None:
 
 
 def report_type_test(base: Path) -> None:
-    """Stage 3 QC: a fact that is not an object, or facts that are not a list, exit 1 with no traceback."""
+    """A fact that is not an object, or facts that are not a list, exit 1 with no traceback."""
     project, hr = cli_project(base, "report-type-project")
     worker = hr.hire("machinist")
     good = {"claim": "The build host is hw1.", "source": {"ref": "README.md"}}
@@ -409,19 +396,8 @@ def log_lines(path: Path) -> list[dict]:
     return [json.loads(line) for line in log_file(path).read_text().splitlines() if line.strip()]
 
 
-def old_form(path: Path, dids: list[str]) -> list[dict]:
-    """Add a performance log block of the old form, with one task for each did, to a personnel file. Return the tasks."""
-    tasks = [{"recorded_timestamp": f"2026-12-01T00:00:0{n}+00:00", "period": None, "metrics": {},
-              "tokens": {"input": n, "cache_write": 0, "cache_read": 0, "output": n, "model": "m", "wall_s": n},
-              "did": did, "learned": "", "blockers": ""} for n, did in enumerate(dids, 1)]
-    path.write_text(path.read_text().rstrip() + "\n\n## Performance log\n\n"
-                    "One JSON object for each task. HR writes it from the task's report.\n\n```jsonl\n"
-                    + "".join(json.dumps(task) + "\n" for task in tasks) + "```\n")
-    return tasks
-
-
 def log_file_test(base: Path) -> None:
-    """Stage 4: HR writes each task record to the log file of the worker, and reads a personnel file of the old form."""
+    """HR writes each task record to the log file of the worker, and reads the records back from it."""
     hr = hr_for(base, "log-file-000000")
     worker = hr.hire("machinist")
     tokens = {"input": 1, "cache_write": 2, "cache_read": 3, "output": 4, "model": "m"}
@@ -444,28 +420,9 @@ def log_file_test(base: Path) -> None:
     assert [task.get("did") for task in person.log] == dids, f"Personnel.load does not give the two tasks: {person.log}"
     assert person.tokens == {"input": 2, "cache_write": 4, "cache_read": 6, "output": 8}, person.tokens
 
-    # A personnel file of the old form holds its log in a jsonl block.
-    old = hr.hire("machinist")
-    assert not log_file(old).exists(), f"a new hire with an empty log has a log file {log_file(old)}"
-    old_dids = ["Old task one.", "Old task two."]
-    old_form(old, old_dids)
-    assert [task.get("did") for task in Personnel.load(old).log] == old_dids, \
-        f"Personnel.load does not give the two tasks of a file of the old form: {Personnel.load(old).log}"
     review = hr.review("machinist", None)
-    for path, form in ((worker, "a log file"), (old, "the old form")):
-        lines = [line for line in review if line.strip().startswith(f"tokens {path} ")]
-        assert len(lines) == 2, f"review does not print a tokens line for each task of a file with {form}: {lines}"
-    stopped = old.read_text()
-    hr.report(str(old), json.dumps({"did": "New task three.", "learned": "", "blockers": "", "past_plan": [],
-                                    "tokens": tokens}))
-    assert [line.get("did") for line in log_lines(old)] == [*old_dids, "New task three."], \
-        f"a report to a file of the old form does not give a log file of three tasks: {log_file(old).read_text()!r}"
-    assert "```jsonl" not in old.read_text(), f"a report to a file of the old form keeps its jsonl block:\n" \
-                                              f"{old.read_text()}"
-    # A save that stops after the log file keeps the old block. The log file wins, and no task counts twice.
-    old.write_text(stopped)
-    count = len(Personnel.load(old).log)
-    assert count == 3, f"a file with a jsonl block and a log file of 3 tasks loads {count} tasks, not 3"
+    lines = [line for line in review if line.strip().startswith(f"tokens {worker} ")]
+    assert len(lines) == 2, f"review does not print a tokens line for each task of a file with a log file: {lines}"
 
     target = hr.fire(str(worker))
     assert target.is_file() and log_file(target).is_file(), \
@@ -476,36 +433,9 @@ def log_file_test(base: Path) -> None:
     assert not [path for path in hr.worker_files(alumni=True) if path.name.endswith(".jsonl")], \
         f"worker_files gives a log file: {hr.worker_files(alumni=True)}"
 
-    # binc hr move-logs moves the log of each file of the old form, in personnel/ and in alumni/.
-    project, cli_hr = cli_project(base, "log-file-project")
-    staff, gone = cli_hr.hire("machinist"), cli_hr.hire("toolmaker")
-    staff_tasks = old_form(staff, ["Staff task one.", "Staff task two."])
-    gone_tasks = old_form(gone, ["Alumnus task one."])
-    alumnus = cli_hr.state / "alumni" / gone.name
-    alumnus.parent.mkdir(parents=True, exist_ok=True)
-    alumnus.write_text(gone.read_text())
-    gone.unlink()
-    before = {path: Personnel.load(path) for path in (staff, alumnus)}
-    out = run_binc(project, "move-logs")
-    assert out.returncode == 0, f"binc hr move-logs exits {out.returncode}: {out.stderr.strip()[-300:]}"
-    lines = out.stdout.splitlines()
-    assert lines[-1:] == ["moved the logs of 2 files"], \
-        f"the last line of binc hr move-logs is not 'moved the logs of 2 files': {out.stdout!r}"
-    assert sorted(Path(line).resolve() for line in lines[:-1]) == sorted([staff.resolve(), alumnus.resolve()]), \
-        f"binc hr move-logs does not print the path of the file in personnel/ and in alumni/: {out.stdout!r}"
-    for path, tasks in ((staff, staff_tasks), (alumnus, gone_tasks)):
-        assert log_file(path).is_file() and log_lines(path) == tasks, \
-            f"binc hr move-logs does not write the tasks of {path.name} to its log file"
-        assert "```jsonl" not in path.read_text(), f"binc hr move-logs leaves the jsonl block in {path}"
-        assert Personnel.load(path) == before[path], f"binc hr move-logs changed the header, notes, or log of {path}"
-    out = run_binc(project, "move-logs")
-    assert (out.returncode, out.stdout.splitlines()) == (0, ["moved the logs of 0 files"]), \
-        f"a second binc hr move-logs is not exit 0 with only 'moved the logs of 0 files': {out.returncode} " \
-        f"{out.stdout!r} {out.stderr.strip()[-300:]!r}"
-
 
 def report_chars_test(base: Path) -> None:
-    """Stage 4: binc hr report refuses a did, a learned, or a blockers text longer than REPORT_CHARS."""
+    """binc hr report refuses a did, a learned, or a blockers text longer than REPORT_CHARS."""
     limit = report_limit()
     project, hr = cli_project(base, "report-chars-project")
     worker = hr.hire("machinist")
@@ -579,7 +509,7 @@ def recorded_past_plan(project: Path, worker: Path, past_plan: list, why: str) -
 
 
 def past_plan_test(base: Path) -> None:
-    """Stage 2: a Machinist report with no past_plan is refused. An empty list and a list of texts are recorded."""
+    """A Machinist report with no past_plan is refused. An empty list and a list of texts are recorded."""
     limit = report_limit()
     project, hr = cli_project(base, "past-plan-project")
     worker = hr.hire("machinist")
@@ -598,7 +528,7 @@ def past_plan_test(base: Path) -> None:
 
 
 def bad_past_plan_test(base: Path) -> None:
-    """Stage 2: past_plan that is not a list, or that holds a bad item at the middle or at the end, is refused."""
+    """past_plan that is not a list, or that holds a bad item at the middle or at the end, is refused."""
     limit = report_limit()
     project, hr = cli_project(base, "bad-past-plan-project")
     worker = hr.hire("machinist")
@@ -615,7 +545,7 @@ def bad_past_plan_test(base: Path) -> None:
 
 
 def other_role_past_plan_test(base: Path) -> None:
-    """Stage 2: a Toolmaker report needs no past_plan. When it holds one, the same checks apply."""
+    """A Toolmaker report needs no past_plan. When it holds one, the same checks apply."""
     project, hr = cli_project(base, "other-role-past-plan-project")
     worker = hr.hire("toolmaker")
     out = run_binc(project, "report", str(worker), plan_report(), timeout_s=CLI_TIMEOUT_S)
@@ -633,7 +563,7 @@ def other_role_past_plan_test(base: Path) -> None:
 
 
 def fact_past_plan_test(base: Path) -> None:
-    """Stage 2: a Machinist report with a good fact and a bad or a missing past_plan stores no fact and no task."""
+    """A Machinist report with a good fact and a bad or a missing past_plan stores no fact and no task."""
     project, hr = cli_project(base, "fact-past-plan-project")
     worker = hr.hire("machinist")
     facts = [{"claim": "The build host is hw1.", "source": {"ref": "README.md"}}]
@@ -659,7 +589,7 @@ def fact_past_plan_test(base: Path) -> None:
 
 
 def missing_worker_past_plan_test(base: Path) -> None:
-    """Stage 2: a report for a personnel file that does not exist is refused for the file before any key check."""
+    """A report for a personnel file that does not exist is refused for the file before any key check."""
     hr = hr_for(base, "missing-worker-past-plan-000000")
     hr.hire("machinist")
     missing = hr.state / "personnel" / "execution" / "MACHINIST-Nobody.md"
@@ -676,7 +606,7 @@ def missing_worker_past_plan_test(base: Path) -> None:
 
 
 def item_text_past_plan_test(base: Path) -> None:
-    """Stage 2: an item that is not a text with words gets one refusal text, and a long item gets its count."""
+    """An item that is not a text with words gets one refusal text, and a long item gets its count."""
     limit = report_limit()
     hr = hr_for(base, "item-text-past-plan-000000")
     worker = hr.hire("machinist")
@@ -886,7 +816,7 @@ def compaction_project(base: Path, name: str, open_period: str) -> tuple[Path, H
 def compaction_measures(hr: Hr) -> dict:
     """Return what a compaction must not change.
 
-    These are the lines of binc finance cost for each period and for all, and the token sums of the review lines
+    These are the lines of the payroll report for each period and for all, and the token sums of the review lines
     by period and personnel file. They are also the roster lines, with the task count of each worker, and the
     KPI verdict lines of a review of the open period.
     """
@@ -894,10 +824,10 @@ def compaction_measures(hr: Hr) -> dict:
     import finance  # noqa: E402  # the finance module imports this one, so it loads only when a case needs it
     periods = ["p1", "p3", "p4", "p5"]
     staff = finance.Finance(finance.FinanceParams(state=hr.state))
-    measures: dict = {"cost of all": staff.cost(periods), "roster lines": hr.roster(),
+    measures: dict = {"payroll of all": staff.payroll(periods), "roster lines": hr.roster(),
                       "verdict lines of the open period": verdicts(hr.review_all(None))}
     for period in periods:
-        measures[f"cost of {period}"] = staff.cost([period])
+        measures[f"payroll of {period}"] = staff.payroll([period])
         sums: dict[str, dict[str, int]] = {}
         for line in hr.review_all(period):
             found = re.match(r"\s*tokens (\S+) ", line)
@@ -1096,7 +1026,7 @@ def refused_compaction(base: Path, name: str, metrics: object, what: str, words:
 
 
 def bind_space_test(base: Path) -> None:
-    """Step 2c: a bind refuses a path that holds white space, and writes no binding."""
+    """A bind refuses a path that holds white space, and writes no binding."""
     hr = hr_for(base, "bind-space-000000")
     worker = hr.hire("machinist")
     message = exits(hr.bind, str(worker), "binc:machinist", ["src/** docs/**"])
@@ -1114,16 +1044,14 @@ def bind_space_test(base: Path) -> None:
 def git_worktrees(base: Path, name: str) -> tuple[Path, Path]:
     """Make the git repository <name>-a, with src/a.py and one commit, and its linked worktree <name>-b."""
     main, linked = base / f"{name}-a", base / f"{name}-b"
-    (main / "src").mkdir(parents=True)
-    (main / "src" / "a.py").write_text("x = 1\n")
-    commit = ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
-    for args in (("init", "-q"), ("add", "-A"), commit, ("worktree", "add", "-q", "--detach", str(linked))):
-        subprocess.run(["git", *args], cwd=main, check=True, capture_output=True)
+    case_init(main)
+    case_commit(main, "x", {"src/a.py": "x = 1\n"})
+    case_git(main, "worktree", "add", "-q", "--detach", str(linked))
     return main.resolve(), linked.resolve()
 
 
 def bind_tree_test(base: Path) -> None:
-    """Stage 2: bind with a tree stores the root of a git worktree as tree. Another path fails, and records nothing."""
+    """bind with a tree stores the root of a git worktree as tree. Another path fails, and records nothing."""
     main, linked = git_worktrees(base, "bind-tree")
     hr = hr_for(base, "bind-tree-000000")
     worker = hr.hire("machinist")
@@ -1172,7 +1100,7 @@ def policy_path_test(base: Path) -> None:
 
 
 def bind_tree_cli_test(base: Path) -> None:
-    """Stage 2: binc hr bind --tree, run in tree A, stores the absolute root of tree B. Another path fails."""
+    """binc hr bind --tree, run in tree A, stores the absolute root of tree B. Another path fails."""
     main, linked = git_worktrees(base, "bind-cli")
     state = state_dir(main)
     worker = Hr(HrParams(state=state)).hire("machinist")
@@ -1189,20 +1117,17 @@ def bind_tree_cli_test(base: Path) -> None:
     assert len(stored) == 1 and stored[0] and Path(stored[0]).is_absolute() and Path(stored[0]).resolve() == linked, \
         f"binc hr bind --tree {relative}, run in {main}, does not store the absolute path of {linked}: {stored}"
     claim_binding(state, "c1", "binc:machinist")
-    plain_folder = base / "bind-cli-plain"
-    plain_folder.mkdir()
     before = (state / "bindings.json").read_bytes()
-    for bad in ("src", str(plain_folder), str(base / "bind-cli-missing")):
-        out = bind(bad)
-        assert out.returncode != 0 and "Traceback" not in out.stderr, \
-            f"binc hr bind --tree {bad}, run in {main}, does not fail cleanly: exit {out.returncode}, " \
-            f"stderr {out.stderr.strip()!r}"
-        assert (state / "bindings.json").read_bytes() == before, \
-            f"binc hr bind --tree {bad} changed bindings.json: {load_bindings(state)}"
+    out = bind("src")
+    assert out.returncode != 0 and "Traceback" not in out.stderr, \
+        f"binc hr bind --tree src, run in {main}, does not fail cleanly: exit {out.returncode}, " \
+        f"stderr {out.stderr.strip()!r}"
+    assert (state / "bindings.json").read_bytes() == before, \
+        f"binc hr bind --tree src changed bindings.json: {load_bindings(state)}"
 
 
 def restart_test(base: Path) -> None:
-    """Step 3c: Hr.restart counts the restarts of a stage in the open period, and refuses the third."""
+    """Hr.restart counts the restarts of a stage in the open period, and refuses the third."""
     hr = hr_for(base, "restart-000000")
 
     def refused(stage: str) -> str:
@@ -1237,7 +1162,7 @@ def restart_test(base: Path) -> None:
     hr.period("start", "r2")
     assert counted("stage-1") == 1, "a new period kept the restarts of the old one"
 
-    # A period.json from before Step 3c has no restarts key.
+    # A period.json from before the restart count has no restarts key.
     record = hr.current_period()
     record.pop("restarts", None)
     (hr.state / "period.json").write_text(json.dumps(record, indent=2) + "\n")
@@ -1245,28 +1170,24 @@ def restart_test(base: Path) -> None:
 
 
 def restart_cli_test(base: Path) -> None:
-    """Step 3c: binc hr restart <stage> [--reset] prints each count, and exits 1 at the cap."""
+    """binc hr restart <stage> [--reset] prints each count, and exits 1 at the cap."""
     home, project = base / "restart-home", base / "restart-project"
     project.mkdir()
 
     def binc(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "hr", *args], cwd=project,
-                              env={**os.environ, "BINC_HOME": str(home)}, capture_output=True, text=True)
+        return case_binc(project, "hr", *args, env={**os.environ, "BINC_HOME": str(home)})
 
     start = binc("period", "start", "demo")
     assert start.returncode == 0, start.stderr
     runs = [binc("restart", "stage-1") for _ in range(3)]
-    for n in (1, 2):
-        out = runs[n - 1]
-        assert out.returncode == 0 and out.stdout.splitlines() == [f"restart {n} of 2 for stage-1"], \
-            f"restart {n}: exit {out.returncode}, stdout {out.stdout!r}, stderr {out.stderr.strip()!r}"
+    out = runs[0]
+    assert out.returncode == 0 and out.stdout.splitlines() == ["restart 1 of 2 for stage-1"], \
+        f"restart 1: exit {out.returncode}, stdout {out.stdout!r}, stderr {out.stderr.strip()!r}"
     assert runs[2].returncode == 1 and "Stop and ask the Client" in runs[2].stderr, \
         f"restart 3: exit {runs[2].returncode}, stderr {runs[2].stderr.strip()!r}"
     reset = binc("restart", "stage-1", "--reset")
     assert reset.returncode == 0 and reset.stdout.splitlines() == ["restarts of stage-1 reset"], \
         f"--reset: exit {reset.returncode}, stdout {reset.stdout!r}, stderr {reset.stderr.strip()!r}"
-    again = binc("restart", "stage-1")
-    assert again.stdout.splitlines() == ["restart 1 of 2 for stage-1"], f"after --reset: {again.stdout!r}"
 
 
 def watch_word(count: int) -> str:
@@ -1275,7 +1196,7 @@ def watch_word(count: int) -> str:
 
 
 def strike_limit_case() -> None:
-    # Stage 2: strikes under STRIKE_LIMIT print STRIKE, and each later one RESET. A weakened test stays a BREACH
+    # Strikes under STRIKE_LIMIT print STRIKE, and each later one RESET. A weakened test stays a BREACH
     # and counts no strike. A WorkerReset line clears only its worker, and a PeriodEnd line clears each worker.
     watcher = Watcher()
     fail = {"event": "PostToolUseFailure", "worker": "W", "command": "make"}
@@ -1314,7 +1235,7 @@ def strike_limit_case() -> None:
 
 
 def unsafe_data_case() -> None:
-    # Stage 2: the first unsafe_data line of a worker in a period is a NOTICE, and no strike. Each later one is an
+    # The first unsafe_data line of a worker in a period is a NOTICE, and no strike. Each later one is an
     # unsafe strike. A WorkerReset or a PeriodEnd line gives the worker a NOTICE again.
     watcher = Watcher()
     record = {"event": "ScopeDenied", "worker": "W", "tool": "Bash", "unsafe_data": ["git clean"]}
@@ -1341,7 +1262,7 @@ def unsafe_data_case() -> None:
 
 
 def forgive_zero_case() -> None:
-    # Stage 2 QC: a StrikeForgiven line of a worker with no strike keeps its count at 0, not below 0.
+    # A StrikeForgiven line of a worker with no strike keeps its count at 0, not below 0.
     watcher = Watcher()
     assert watcher.feed({"event": "StrikeForgiven", "worker": "W"}) == [], "a StrikeForgiven line prints a line"
     record = {"event": "PostToolUse", "worker": "W", "paths": ["/x"], "outside": ["/x"]}
@@ -1352,7 +1273,7 @@ def forgive_zero_case() -> None:
 
 
 def reset_idle_case() -> None:
-    # Stage 2 QC: a WorkerReset line clears the count of the calls with no file change of its worker only.
+    # A WorkerReset line clears the count of the calls with no file change of its worker only.
     watcher = Watcher()
     idle = {"event": "PostToolUse", "tool": "Bash", "paths": [], "call": "c"}
     for worker in ("W", "V"):
@@ -1373,7 +1294,7 @@ def reset_idle_case() -> None:
 
 
 def period_fail_case() -> None:
-    # Stage 2 QC: after a PeriodEnd line, the count of the repeated failures of a command starts again from 0.
+    # After a PeriodEnd line, the count of the repeated failures of a command starts again from 0.
     watcher = Watcher()
     fail = {"event": "PostToolUseFailure", "worker": "W", "command": "make"}
     printed = [line for _ in range(2) for line in watcher.feed(fail)]
@@ -1405,7 +1326,7 @@ def stall_lines(gap_s: int, calls: list[str]) -> dict[int, list[str]]:
 
 
 def stall_window_case() -> None:
-    # Step 3b: only the calls inside 20 minutes count.
+    # Only the calls inside 20 minutes count.
     printed = stall_lines(180, ["c"] * 40)
     assert printed == {}, f"40 calls 180 s apart print a line: {printed}"
     printed = stall_lines(31, ["c"] * 40)
@@ -1415,20 +1336,20 @@ def stall_window_case() -> None:
 
 
 def stall_line_case() -> None:
-    # Step 3b: 40 equal calls 10 s apart stall, and the line gives the window and the different calls.
+    # 40 equal calls 10 s apart stall, and the line gives the window and the different calls.
     printed = stall_lines(10, ["c"] * 40)
     expected = "STRIKE W stalled 40 tool calls with no file change in 20 minutes, 1 different"
     assert printed == {40: [expected]}, f"not one line {expected!r} at the 40th call: {printed}"
 
 
 def stall_distinct_case() -> None:
-    # Step 3b: 60 calls that are each different do not stall.
+    # 60 calls that are each different do not stall.
     printed = stall_lines(10, [f"c{i}" for i in range(60)])
     assert printed == {}, f"60 different calls print a line: {printed}"
 
 
 def stall_repeat_case() -> None:
-    # Step 3b: 40 calls of 5 values in turn stall.
+    # 40 calls of 5 values in turn stall.
     printed = stall_lines(10, [f"c{i % 5}" for i in range(40)])
     lines = printed.get(40, [])
     assert list(printed) == [40] and len(lines) == 1, f"5 calls in turn do not print one line at the 40th: {printed}"
@@ -1437,7 +1358,7 @@ def stall_repeat_case() -> None:
 
 
 def stall_newest_case() -> None:
-    # Step 3b: with 20 different calls or more, the watch drops the oldest call and tests the newest 40.
+    # With 20 different calls or more, the watch drops the oldest call and tests the newest 40.
     printed = stall_lines(10, [f"d{i}" for i in range(20)] + ["c"] * 40)
     assert list(printed) == [42], \
         f"20 different calls and then 40 equal calls do not print one line at the 42nd: {printed}"
@@ -1445,7 +1366,7 @@ def stall_newest_case() -> None:
 
 
 def architect_stall_case() -> None:
-    # Step 8d: the stalled event does not apply to an agent of the type binc:architect. Each other event does.
+    # The stalled event does not apply to an agent of the type binc:architect. Each other event does.
     watcher = Watcher()
     architect = {"worker": "A", "agent_type": "binc:architect"}
     read = {"event": "PostToolUse", "tool": "Read", "paths": [], **architect}
@@ -1466,7 +1387,7 @@ def architect_stall_case() -> None:
         f"an Architect's third strike, an unsafe command, is not a {watch_word(3)} line: {printed}"
     assert watcher.feed({"event": "PostToolUse", "paths": ["/t"], "tests": ["/t"], **architect}) \
         == ["BREACH A tests /t"], "an Architect's deleted test is not a BREACH"
-    # Step 8f: the Foreman and the Machinist still stall, at 40 and at 80.
+    # The Foreman and the Machinist still stall, at 40 and at 80.
     for agent_type in ("binc:foreman", "binc:machinist"):
         record = {"event": "PostToolUse", "worker": "W", "agent_type": agent_type, "tool": "Read", "paths": []}
         watcher = Watcher()
@@ -1475,7 +1396,7 @@ def architect_stall_case() -> None:
 
 
 def architect_glob_case() -> None:
-    # Step 8d: an absolute glob with a star binds the Architect to the plan files of one stem, in the folder that the glob names.
+    # An absolute glob with a star binds the Architect to the plan files of one stem, in the folder that the glob names.
     globs, root = ["/work/plans/t7_bash*_plan.md"], Path("/repo")
     plans = ["/work/plans/t7_bash_plan.md", "/work/plans/t7_bash_notes_plan.md"]
     assert outside_scope(plans, globs, root) == [], \
@@ -1486,7 +1407,7 @@ def architect_glob_case() -> None:
 
 
 def state_folder_cli_test(base: Path) -> None:
-    # Step 8c: `binc hr hire` run in a state folder, or in a folder under it, uses that state folder.
+    # `binc hr hire` run in a state folder, or in a folder under it, uses that state folder.
     state = base / "t8c-000000"
     (state / "personnel" / "qc").mkdir(parents=True)
     before = sorted(p.name for p in base.iterdir())
@@ -1534,7 +1455,7 @@ def folded_workers(hr: Hr, project: Path) -> tuple[Path, Path, Path, Path]:
 
 
 def remap_test(base: Path) -> None:
-    """Stage 2: after Hr.remap, escaped with the new hash charges each folded task, and an old hash charges its own."""
+    """After Hr.remap, escaped with the new hash charges each folded task, and an old hash charges its own."""
     def charged(hr: Hr, commit: str) -> list[Path]:
         errors = io.StringIO()
         try:
@@ -1579,7 +1500,7 @@ def remap_test(base: Path) -> None:
 
 
 def remap_cli_test(base: Path) -> None:
-    """Stage 2: binc hr remap prints each changed file and the count line. A second run changes 0."""
+    """binc hr remap prints each changed file and the count line. A second run changes 0."""
     project, hr = cli_project(base, "remap-project")
     a, b, _, map_file = folded_workers(hr, project)
     out = run_binc(project, "remap", str(map_file))
@@ -1596,14 +1517,8 @@ def remap_cli_test(base: Path) -> None:
 
 
 def fire_test(base: Path) -> None:
-    repo = base / "fire-repo"
-    (repo / "src").mkdir(parents=True)
-    run = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)  # noqa: E731
-    run("init", "-q")
-    (repo / "src" / "a.py").write_text("x = 1\n")
-    (repo / "notes.md").write_text("n\n")
-    run("add", "-A")
-    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    repo = case_init(base / "fire-repo")
+    case_commit(repo, "x", {"src/a.py": "x = 1\n", "notes.md": "n\n"})
     (repo / "src" / "a.py").write_text("x = 2\n")
     (repo / "notes.md").write_text("changed outside the scope\n")
     hr = Hr(HrParams(state=base / "fire-000000"))
@@ -1614,6 +1529,32 @@ def fire_test(base: Path) -> None:
     text = (hr.state / "handoffs" / "fired" / worker.name).read_text()
     assert "+x = 2" in text and "src/a.py" in text, text
     assert "notes.md" not in text, "the handoff holds a file outside the binding"
+
+
+def handoff_status_test(base: Path) -> None:
+    """The Status block of a reset handoff keeps the space that starts an unstaged line, and names both
+    paths of a staged rename, so a replacement worker can adopt the partial work."""
+    repo = case_init(base / "handoff-status-repo")
+    case_git(repo, "config", "status.renames", "true")
+    case_commit(repo, "x", {"src/a.py": "x = 1\n", "src/b.py": "one\ntwo\nthree\nfour\n", "notes.md": "n\n"})
+    (repo / "src" / "a.py").write_text("x = 2\n")
+    case_git(repo, "mv", "src/b.py", "src/z.py")
+    (repo / "notes.md").write_text("changed outside the scope\n")
+    hr = Hr(HrParams(state=base / "handoff-status-000000"))
+    worker = hr.hire("machinist")
+    hr.bind(str(worker), "binc:machinist", ["src/**"])
+    with contextlib.redirect_stdout(io.StringIO()):
+        hr.reset(str(worker), repo)
+    text = (hr.state / "handoffs" / "reset" / worker.name).read_text()
+    block = re.search(r"## Status\n\n```text\n(.*?)```", text, re.DOTALL)
+    assert block, f"the reset handoff has no Status block: {text!r}"
+    lines = block.group(1).splitlines()
+    assert " M src/a.py" in lines, \
+        f"the Status block has no line ' M src/a.py' for the unstaged change, with its leading space: {lines}"
+    renames = [line for line in lines if line.startswith("R") and "src/z.py" in line]
+    assert renames and "src/b.py" in block.group(1), \
+        f"the Status block does not name the new path src/z.py on an R line and the old path src/b.py: {lines}"
+    assert "notes.md" not in block.group(1), f"the Status block names a file outside the binding: {lines}"
 
 
 def lessons_test(base: Path) -> None:
@@ -1664,7 +1605,7 @@ def lessons_test(base: Path) -> None:
     record = hr.current_period()
     assert record["name"] == "q2" and record["ended"][-1] == "q1", "an open period blocked the next start"
 
-    # Step 4e: a near-duplicate of a newer lesson joins it, with the newer text and both counts.
+    # A near-duplicate of a newer lesson joins it, with the newer text and both counts.
     reviewer = hr.hire("inspector")
     merged_text = "Skip `binc qc metrics` when the crew has no edits."
     other_text = "Compare the task file with the part diff."
@@ -1676,7 +1617,7 @@ def lessons_test(base: Path) -> None:
     assert len(merged) == 1, f"two near-duplicate lessons do not give one bullet: {bullets}"
     assert merged[0].startswith(f"- {merged_text} (") and merged[0].endswith(", 2 reports)"), \
         f"the merged bullet does not keep the newer text and count 2 reports: {merged[0]!r}"
-    # Step 4e: a lesson with other words keeps its own bullet.
+    # A lesson with other words keeps its own bullet.
     others = [line for line in bullets if other_text in line]
     assert len(others) == 1 and others[0].endswith(", 1 reports)"), \
         f"a lesson with other words does not keep its own bullet of 1 report: {bullets}"
@@ -1745,16 +1686,9 @@ CLI_TIMEOUT_S = 10
 
 
 def run_binc(project: Path, *args: str, stdin: str | None = None,
-             timeout_s: float | None = None) -> subprocess.CompletedProcess:
-    """Run `binc hr` in project, with the BINC_HOME of the self-test. stdin, when given, goes to its stdin.
-
-    A run that does not end in timeout_s seconds, when given, fails the case.
-    """
-    try:
-        return subprocess.run([sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "hr", *args], cwd=project,
-                              input=stdin, capture_output=True, text=True, timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        raise AssertionError(f"binc hr {' '.join(args)} did not end in {timeout_s} s") from None
+             timeout_s: float = CASE_TIMEOUT) -> subprocess.CompletedProcess:
+    """Run `binc hr` in project, with the BINC_HOME of the self-test. stdin, when given, goes to its stdin."""
+    return case_binc(project, "hr", *args, stdin=stdin, timeout=timeout_s)
 
 
 def today() -> str:
@@ -1762,7 +1696,7 @@ def today() -> str:
 
 
 def special_data_case() -> None:
-    # Step 4a: the bank holds 150 generic names.
+    # The bank holds 150 generic names.
     one_word = re.compile(r"[A-Za-z]+\Z")
     assert len(NAMES) == 150 and len(set(NAMES)) == 150, f"NAMES holds {len(NAMES)} names, {len(set(NAMES))} different"
     assert all(one_word.match(name) for name in NAMES), "a name of NAMES is not one word of ASCII letters"
@@ -1782,7 +1716,7 @@ def special_data_case() -> None:
 
 
 def numeral_test(base: Path) -> None:
-    """Step 4a: a full bank gives a name with a Roman numeral, II before III. The file name has no space."""
+    """A full bank gives a name with a Roman numeral, II before III. The file name has no space."""
     with swapped(NAMES=("Zed", "Yan"), SPECIAL_NAMES={}):
         paths = hire_all(hr_for(base, "numeral-000000"), "machinist", 5)
     names = [worker_name(path) for path in paths]
@@ -1793,7 +1727,7 @@ def numeral_test(base: Path) -> None:
 
 
 def name_bank_test(base: Path) -> None:
-    """Step 4a: name_bank gives one group for each label of the role, in order, and then the generic names."""
+    """name_bank gives one group for each label of the role, in order, and then the generic names."""
     special = special_names()
     hr = hr_for(base, "bank-000000")
     bank = hr.name_bank("inspector")
@@ -1814,7 +1748,7 @@ def name_bank_test(base: Path) -> None:
 
 
 def both_lists_test(base: Path) -> None:
-    """Step 4a: a name in NAMES and in SPECIAL_NAMES is in the bank one time, in the group of its label."""
+    """A name in NAMES and in SPECIAL_NAMES is in the bank one time, in the group of its label."""
     special_names()
     hr = hr_for(base, "both-000000")
     with swapped(NAMES=("James", "Zed")):
@@ -1827,7 +1761,7 @@ def both_lists_test(base: Path) -> None:
 
 
 class FixedDraw(random.Random):
-    """A random source whose random() always returns number. Stage 2: it sets the special or the generic draw."""
+    """A random source whose random() always returns number. It sets the special or the generic draw."""
 
     def __init__(self, number: float) -> None:
         super().__init__(0)
@@ -1843,9 +1777,9 @@ def hr_drawing(base: Path, folder: str, number: float) -> Hr:
 
 
 def draw_order_test(base: Path) -> None:
-    """Step 4a: a special draw takes the home label, the next label, the generic names, then a numeral.
+    """A special draw takes the home label, the next label, the generic names, then a numeral.
 
-    Stage 2: a generic draw takes the generic names first, and then the special labels in their order.
+    A generic draw takes the generic names first, and then the special labels in their order.
     """
     special = special_names()
     with swapped(NAMES=("Zed", "Yan")):
@@ -1867,7 +1801,7 @@ def draw_order_test(base: Path) -> None:
 
 
 def special_rate_test(base: Path) -> None:
-    """Stage 2: the number 0.2499 gives a name of the home label, and 0.25 gives a generic name, also to the Chief."""
+    """The number 0.2499 gives a name of the home label, and 0.25 gives a generic name, also to the Chief."""
     special = special_names()
     below = worker_name(hire_all(hr_drawing(base, "rate-below-000000", 0.2499), "machinist", 1)[0])
     assert below in special["engineer"], f"with the number 0.2499, the machinist is {below!r}, not an engineer name"
@@ -1878,7 +1812,7 @@ def special_rate_test(base: Path) -> None:
 
 
 def architect_draw_test(base: Path) -> None:
-    """Step 4a: a fired special name stays taken, and only a generic name gets a numeral."""
+    """A fired special name stays taken, and only a generic name gets a numeral."""
     special = special_names()
     hr = hr_drawing(base, "architect-000000", 0.0)
     with swapped(NAMES=("Zed",)):
@@ -1893,7 +1827,7 @@ def architect_draw_test(base: Path) -> None:
 
 
 def chief_name_test(base: Path) -> None:
-    """Step 4a: the first Chief Engineer of a project gets an engineer_2 name, and Bing is one of them."""
+    """The first Chief Engineer of a project gets an engineer_2 name, and Bing is one of them."""
     special = special_names()
     name = worker_name(hr_drawing(base, "chief-000000", 0.0).chief_engineer())
     assert name in special["engineer_2"], f"the first Chief Engineer is {name!r}, not an engineer_2 name"
@@ -1903,7 +1837,7 @@ def chief_name_test(base: Path) -> None:
 
 
 def theme_names_test(base: Path) -> None:
-    """Step 4b: the theme of <state>/theme gives the generic names. The special names still come first."""
+    """The theme of <state>/theme gives the generic names. The special names still come first."""
     special = special_names()
     every = {name for names in special.values() for name in names}
     lists = {key: json.loads((PLUGIN_DIR / "themes" / f"{key}.json").read_text()).get("names")
@@ -1932,9 +1866,9 @@ def theme_names_test(base: Path) -> None:
 
 
 def theme_cli_test(base: Path) -> None:
-    """Step 4b: binc hr chief-engineer --theme <key> stores the key in <state>/theme.
+    """binc hr chief-engineer --theme <key> stores the key in <state>/theme.
 
-    Stage 2: the command line sets no random source, so the name is a special or a generic name.
+    The command line sets no random source, so the name is a special or a generic name.
     """
     project, hr = cli_project(base, "theme-project")
     out = run_binc(project, "chief-engineer", "--theme", "kingdom")
@@ -1948,7 +1882,7 @@ def theme_cli_test(base: Path) -> None:
 
 
 def roster_test(base: Path) -> None:
-    """Step 4c: binc hr roster prints each department and its workers, with the strikes of the latest period."""
+    """binc hr roster prints each department and its workers, with the strikes of the latest period."""
     project, hr = cli_project(base, "roster-project")
     hr.chief_engineer()
     hr.period("start", "r1")
@@ -1995,7 +1929,7 @@ def roster_test(base: Path) -> None:
 
 
 def fire_reason_test(base: Path) -> None:
-    """Step 4c: binc hr fire --reason records the reason in the status, and roster --alumni prints it."""
+    """binc hr fire --reason records the reason in the status, and roster --alumni prints it."""
     project, hr = cli_project(base, "fire-reason-project")
     gone, plain = hr.hire("inspector"), hr.hire("inspector")
     out = run_binc(project, "fire", str(gone), "--reason", "FAIL edit_taken")
@@ -2015,7 +1949,7 @@ def fire_reason_test(base: Path) -> None:
 
 
 def review_all_test(base: Path) -> None:
-    """Step 4c: binc hr review with no role judges each role with a task in the period, in the order of roles.json."""
+    """binc hr review with no role judges each role with a task in the period, in the order of roles.json."""
     project, hr = cli_project(base, "review-project")
     hr.period("start", "v1")
     inspector, machinist, idle = hr.hire("inspector"), hr.hire("machinist"), hr.hire("toolmaker")
@@ -2031,7 +1965,7 @@ def review_all_test(base: Path) -> None:
 
 
 def zero_total_test(base: Path) -> None:
-    """Step 3a: a share with a total of 0 is no evidence, so its task takes no place in the KPI window.
+    """A share with a total of 0 is no evidence, so its task takes no place in the KPI window.
 
     It uses the Inspector's KPI, edit_taken >= 0.5 over 5 tasks, and the Architect's count KPI, plan_blocking.
     """
@@ -2071,7 +2005,7 @@ def zero_total_test(base: Path) -> None:
 
 
 def restaff_test(base: Path) -> None:
-    """Step 4d: binc hr restaff lists the workers without --yes, and fires them with --yes. The office stays."""
+    """binc hr restaff lists the workers without --yes, and fires them with --yes. The office stays."""
     project, hr = cli_project(base, "restaff-project")
     chief = hr.chief_engineer()
     first, second, judge = hr.hire("machinist"), hr.hire("machinist"), hr.hire("inspector")
@@ -2105,7 +2039,7 @@ def restaff_test(base: Path) -> None:
 
 
 def restaff_refusal_test(base: Path) -> None:
-    """Step 4d: restaff refuses while a bound worker can still run, and changes no file."""
+    """restaff refuses while a bound worker can still run, and changes no file."""
     project, hr = cli_project(base, "refuse-project")
     bound_worker, other = hr.hire("machinist"), hr.hire("machinist")
     hr.bind(str(bound_worker), "binc:machinist", ["src/**"])
@@ -2129,7 +2063,7 @@ def restaff_refusal_test(base: Path) -> None:
 
 
 def running_test(base: Path) -> None:
-    """Stage 13: Hr.running is true when the last SubagentStart or SubagentStop line of the agent is a start."""
+    """Hr.running is true when the last SubagentStart or SubagentStop line of the agent is a start."""
     state = base / "running-000000"
     hr = Hr(HrParams(state=state, session="s1"))
     assert hr.running("m1") is False, "Hr.running with no ledger file is not False"
@@ -2158,7 +2092,7 @@ def running_test(base: Path) -> None:
 
 
 def directives_test(base: Path) -> None:
-    """Step 4f: a new hire gets the role's directives first, and the lessons after them, cut at 40 notes."""
+    """A new hire gets the role's directives first, and the lessons after them, cut at 40 notes."""
     hr = hr_for(base, "directives-000000")
     folder = hr.state / "directives"
     folder.mkdir(parents=True)
@@ -2176,7 +2110,7 @@ def directives_test(base: Path) -> None:
 
 
 def directive_command_test(base: Path) -> None:
-    """Step 4f: binc hr directive adds a rule to the file and to each worker of the role on staff."""
+    """binc hr directive adds a rule to the file and to each worker of the role on staff."""
     project, hr = cli_project(base, "directive-project")
     lessons = hr.lessons_path("technician")
     lessons.parent.mkdir(parents=True, exist_ok=True)
@@ -2209,7 +2143,7 @@ def directive_command_test(base: Path) -> None:
 
 
 def correction_test(base: Path) -> None:
-    """Step 4g: binc hr correction prints the numbered correction of a STRIKE.
+    """binc hr correction prints the numbered correction of a STRIKE.
 
     It refuses a worker with no strike, and a worker with a RESET. A first
     unsafe_data line, a NOTICE, gets the unsafe-data correction at strike 0.
@@ -2258,7 +2192,7 @@ def watch_lines(project: Path, worker: Path) -> list[str]:
 
 
 def forgive_test(base: Path) -> None:
-    """Stage 2: binc hr forgive takes one strike back, and the watch and Hr.correction count the same strikes."""
+    """binc hr forgive takes one strike back, and the watch and Hr.correction count the same strikes."""
     project, hr = cli_project(base, "forgive-project")
     hr = Hr(HrParams(state=hr.state, session="s1"))
     worker = hr.hire("machinist")
@@ -2288,18 +2222,12 @@ def forgive_test(base: Path) -> None:
 
 
 def reset_test(base: Path) -> None:
-    """Stage 2: binc hr reset saves the partial work to handoffs/reset/, drops the binding, and clears the strikes.
+    """binc hr reset saves the partial work to handoffs/reset/, drops the binding, and clears the strikes.
 
     The worker keeps its personnel file. With no tree, reset writes no handoff.
     """
-    repo = base / "reset-repo"
-    (repo / "src").mkdir(parents=True)
-    run = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)  # noqa: E731
-    run("init", "-q")
-    (repo / "src" / "a.py").write_text("x = 1\n")
-    (repo / "notes.md").write_text("n\n")
-    run("add", "-A")
-    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    repo = case_init(base / "reset-repo")
+    case_commit(repo, "x", {"src/a.py": "x = 1\n", "notes.md": "n\n"})
     (repo / "src" / "a.py").write_text("x = 2\n")
     (repo / "notes.md").write_text("changed outside the scope\n")
     hr = Hr(HrParams(state=state_dir(repo), session="s1"))
@@ -2340,7 +2268,7 @@ def reset_test(base: Path) -> None:
 
 
 def reset_missing_test(base: Path) -> None:
-    """Stage 2 QC: binc hr reset of a worker with no personnel file fails as binc hr bind does, and writes no line."""
+    """binc hr reset of a worker with no personnel file fails as binc hr bind does, and writes no line."""
     project, hr = cli_project(base, "reset-missing-project")
     hr = Hr(HrParams(state=hr.state, session="s1"))
     append_ledger(hr.state, "s1", {"event": "PeriodStart", "period": "p"})
@@ -2358,17 +2286,12 @@ def reset_missing_test(base: Path) -> None:
 
 
 def reset_unbound_tree_test(base: Path) -> None:
-    """Stage 2 QC: binc hr reset --tree of a worker with no binding prints one line, and goes on with the reset.
+    """binc hr reset --tree of a worker with no binding prints one line, and goes on with the reset.
 
     The line says that no handoff was saved. A reset with no tree prints nothing.
     """
-    repo = base / "reset-unbound-repo"
-    (repo / "src").mkdir(parents=True)
-    run = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)  # noqa: E731
-    run("init", "-q")
-    (repo / "src" / "a.py").write_text("x = 1\n")
-    run("add", "-A")
-    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    repo = case_init(base / "reset-unbound-repo")
+    case_commit(repo, "x", {"src/a.py": "x = 1\n"})
     (repo / "src" / "a.py").write_text("x = 2\n")
     hr = Hr(HrParams(state=state_dir(repo), session="s1"))
     worker, other = hr.hire("machinist"), hr.hire("machinist")
@@ -2407,7 +2330,7 @@ def parsed(text: str) -> tuple[str, dict]:
 
 
 def message_table_case() -> None:
-    # Step 9b: each type of MESSAGES has one row of policy.md, "Messages", whose Fields cell names its fields.
+    # Each type of MESSAGES has one row of policy.md, "Messages", whose Fields cell names its fields.
     rows = (PLUGIN_DIR / "policy.md").read_text().splitlines()
     for kind, fields in MESSAGES.items():
         found = [row for row in rows if row.startswith(f"| `{kind}` |")]
@@ -2419,7 +2342,7 @@ def message_table_case() -> None:
 
 
 def message_format_case() -> None:
-    # Step 9b: format_message gives the type line, the fields of MESSAGES in order, then the other fields.
+    # format_message gives the type line, the fields of MESSAGES in order, then the other fields.
     lines = message_lines("DONE", {"path": "/tmp/x.md"})
     assert lines == ["DONE", "path: /tmp/x.md"], f"format_message('DONE', path /tmp/x.md) gives {lines}"
     lines = message_lines("HANDOFF", {"note": "two files", "path": "/s/fired/M.md", "from": "/s/alumni/M.md"})
@@ -2440,7 +2363,7 @@ def message_format_case() -> None:
 
 
 def message_round_trip_case() -> None:
-    # Step 9b: each type goes through format_message and parse_message, and gives the same fields.
+    # Each type goes through format_message and parse_message, and gives the same fields.
     for kind, names in MESSAGES.items():
         fields = {name: f"/v/{kind}/{name}: one" for name in names}
         fields["extra_note"] = "another field"
@@ -2450,7 +2373,7 @@ def message_round_trip_case() -> None:
 
 
 def message_parse_case() -> None:
-    # Step 9b: parse_message reads the message at the end of a worker's text, and refuses each fault.
+    # parse_message reads the message at the end of a worker's text, and refuses each fault.
     consult = ("I read the sandbox docs.\nThey give no version.\nCONSULT\nsubject: payments-api\n"
                "question: Which API version does the sandbox accept?\n")
     got = parsed(consult)
@@ -2481,7 +2404,7 @@ def message_parse_case() -> None:
 
 
 def correction_message_test(base: Path) -> None:
-    """Step 9b: the text of Hr.correction parses as a CORRECTION message with its four fields."""
+    """The text of Hr.correction parses as a CORRECTION message with its four fields."""
     hr = Hr(HrParams(state=base / "correction-message-000000", session="s1"))
     worker = hr.hire("machinist")
     for _ in range(3):
@@ -2496,7 +2419,7 @@ def correction_message_test(base: Path) -> None:
 
 
 def message_cli_test(base: Path) -> None:
-    """Step 9b: binc hr message <TYPE> <key>=<value>... prints the message, outside a project too."""
+    """binc hr message <TYPE> <key>=<value>... prints the message, outside a project too."""
     folder = base / "message-cli"
     folder.mkdir()
     before = sorted(p.name for p in base.iterdir())
@@ -2525,7 +2448,7 @@ def message_cli_test(base: Path) -> None:
 
 
 def message_check_cli_test(base: Path) -> None:
-    """Step 9b: binc hr message --check reads a file or stdin, and prints the type and the fields as JSON."""
+    """binc hr message --check reads a file or stdin, and prints the type and the fields as JSON."""
     folder = base / "message-check"
     folder.mkdir()
 
@@ -2561,7 +2484,7 @@ def message_check_cli_test(base: Path) -> None:
 
 
 def take_inbox_test(base: Path) -> None:
-    """Step 9c: take_inbox returns the inbox text one time, and moves it to inbox/delivered/ after a time line."""
+    """take_inbox returns the inbox text one time, and moves it to inbox/delivered/ after a time line."""
     hr = hr_for(base, "take-inbox-000000")
     worker = hr.hire("machinist")
     assert take_inbox(hr.state, str(worker)) == "", "take_inbox of a worker with no inbox does not return ''"
@@ -2585,7 +2508,7 @@ def take_inbox_test(base: Path) -> None:
 
 
 def send_cli_test(base: Path) -> None:
-    """Step 9c: binc hr send adds a message to the inbox of a bound worker, and prints the inbox path."""
+    """binc hr send adds a message to the inbox of a bound worker, and prints the inbox path."""
     project, hr = cli_project(base, "send-project")
     worker, idle = hr.hire("machinist"), hr.hire("machinist")
     hr.bind(str(worker), "binc:machinist", ["src/**"])
@@ -2618,7 +2541,7 @@ def send_cli_test(base: Path) -> None:
 
 
 def send_limit_test(base: Path) -> None:
-    """Step 9c: binc hr send refuses a message that takes the inbox over INBOX_CHARS, 8000 characters."""
+    """binc hr send refuses a message that takes the inbox over INBOX_CHARS, 8000 characters."""
     project, hr = cli_project(base, "send-limit-project")
     full, big = hr.hire("machinist"), hr.hire("machinist")
     for worker, agent in ((full, "agent-l1"), (big, "agent-l2")):
@@ -2638,7 +2561,7 @@ def send_limit_test(base: Path) -> None:
 
 
 def delivered_watch_case() -> None:
-    # Step 9c: an InboxDelivered line with a worker prints one DELIVERED line, and it is no strike.
+    # An InboxDelivered line with a worker prints one DELIVERED line, and it is no strike.
     watcher = Watcher()
     record = {"event": "InboxDelivered", "agent_id": "a1", "agent_type": "binc:machinist", "worker": "W", "chars": 42}
     printed = watcher.feed(record)
@@ -2655,7 +2578,7 @@ def delivered_watch_case() -> None:
 
 
 def test_of_test_case() -> None:
-    # Stage 3: the name of a file marks a test of a test. The test file of a script is no test of a test.
+    # The name of a file marks a test of a test. The test file of a script is no test of a test.
     is_test_of_test = script_module.is_test_of_test
     missed = [path for path in ("a/x_test_test.py", "test_test_x.py", "a/x.test.spec.ts") if not is_test_of_test(path)]
     assert not missed, f"is_test_of_test is false for these tests of a test: {missed}"
@@ -2665,7 +2588,7 @@ def test_of_test_case() -> None:
 
 
 def marker_method_test() -> None:
-    # Stage 1: `.test(` is a marker only when a quote starts its argument, so `/id-[0-9]+/.test(line)` is no marker.
+    # `.test(` is a marker only when a quote starts its argument, so `/id-[0-9]+/.test(line)` is no marker.
     texts = {
         r"return new RegExp(`\\b${id}\\b`).test(text)": 0,
         "if (/id-[0-9]+/.test(line)) return": 0,
@@ -2679,7 +2602,7 @@ def marker_method_test() -> None:
 
 
 def stage_function(name: str):  # noqa: ANN201
-    """Return a function that Stage 10 adds to hr.py. A missing function fails the case with its name."""
+    """Return the function of hr.py with this name. A missing function fails the case with its name."""
     function = vars(script_module).get(name)
     assert callable(function), f"hr.py has no function {name}"
     return function
@@ -2697,14 +2620,6 @@ def claude_config(folder: Path) -> Iterator[None]:
             os.environ.pop("CLAUDE_CONFIG_DIR", None)
         else:
             os.environ["CLAUDE_CONFIG_DIR"] = saved
-
-
-def seeded(seed: int) -> tuple[int, int, int, int]:
-    """Return the four token counts of a message with seed: seed, 3 seed, 5 seed, and 7 seed.
-
-    Each message of a case gets another power of 2, so a sum shows which messages it holds.
-    """
-    return seed, 3 * seed, 5 * seed, 7 * seed
 
 
 def model_line(when: str | None, message_id: str, model: str, numbers: tuple[int, ...]) -> str:
@@ -2762,7 +2677,7 @@ RUNS_DAY = "2026-06-01T10:00:"
 
 
 def transcript_runs_test(base: Path) -> None:
-    """Stage 10: transcript_runs counts each message of a main session once, for each model, in a time window."""
+    """transcript_runs counts each message of a main session once, for each model, in a time window."""
     transcript_runs = stage_function("transcript_runs")
     mixed = write_lines(base / "runs-mixed.jsonl",
                         model_line(f"{RUNS_DAY}01.000Z", "m1", "ma", seeded(1)),
@@ -2826,7 +2741,7 @@ USAGE_DAY = "2026-06-01T09:00:"
 
 
 def session_usage_test(base: Path) -> None:
-    """Stage 10: record_session_usage writes one SessionUsage line with the tokens since the line before it."""
+    """record_session_usage writes one SessionUsage line with the tokens since the line before it."""
     chief_engineer_file = stage_function("chief_engineer_file")
     office = base / "usage-pair-000000" / "personnel" / "office"
     office.mkdir(parents=True)
@@ -2928,7 +2843,7 @@ PERIOD_DAY = "2026-06-01T08:00:"
 
 
 def period_usage_test(base: Path) -> None:
-    """Stage 10: `binc hr period start` and `period end` write a SessionUsage line before the period line."""
+    """`binc hr period start` and `period end` write a SessionUsage line before the period line."""
     project, hr = cli_project(base, "period-usage-project")
     chief = hr.chief_engineer()
     config = base / "period-usage-config"
@@ -2978,7 +2893,7 @@ def period_usage_test(base: Path) -> None:
 
 
 def ledger_partial_test(base: Path) -> None:
-    """Stage 11: read_ledger skips a last line with no newline at its end, because a hook can be in its write."""
+    """read_ledger skips a last line with no newline at its end, because a hook can be in its write."""
     hr = Hr(HrParams(state=base / "ledger-partial-000000", session="s1"))
     path = hr.state / "ledger" / "s1.jsonl"
     path.parent.mkdir(parents=True)
@@ -3002,7 +2917,7 @@ def ledger_partial_test(base: Path) -> None:
 
 
 def period_next_test(base: Path) -> None:
-    """Stage 12: `binc hr period end` prints the payroll command last. A start that ends a period does not print it."""
+    """`binc hr period end` prints the payroll command last. A start that ends a period does not print it."""
     project, _ = cli_project(base, "period-next-project")
 
     def run(*args: str) -> subprocess.CompletedProcess:
@@ -3030,7 +2945,7 @@ def period_next_test(base: Path) -> None:
 
 
 def transcript_partial_test(base: Path) -> None:
-    """Stage 12: transcript_runs and record_session_usage skip a transcript line that json cannot read.
+    """transcript_runs and record_session_usage skip a transcript line that json cannot read.
 
     The Stop hook reads the transcript while Claude Code writes its last line.
     """

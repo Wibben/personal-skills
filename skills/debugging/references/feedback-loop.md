@@ -4,15 +4,6 @@ A feedback loop is one command that fails on this bug, and that can pass
 after the fix. Bisection, hypotheses, and probes all read its verdict.
 Without a loop, each of them is a guess. So spend most of your effort here.
 
-A good loop has four properties:
-
-- **It fails on this bug.** It runs the faulty path and checks the exact
-  symptom that the user reported. "It did not crash" is not a check.
-- **It gives the same verdict on each run.** For a flaky bug, it gives a
-  known failure rate that is high enough to read.
-- **It is fast.** One run takes seconds, not minutes.
-- **It runs with no person.** You start it, and it gives the verdict.
-
 Run the loop at least once before you write the first hypothesis. Record
 the command, its output, the failure rate, and the time of one run in
 "Reproduction" of the debug plan.
@@ -67,16 +58,3 @@ To raise the failure rate, try these changes:
 - Add delays at the points where the timing can change.
 
 Record the failure rate before and after each change.
-
-## No loop
-
-When you cannot build a loop, stop and say so. Write each way that you
-tried, and why it did not work. Then ask the user for one of these:
-
-- access to the environment that fails
-- a captured log, request, or event log of the failure
-- permission to add temporary instrumentation to the environment that
-  fails
-
-Write no hypothesis before the loop fails. A theory from the code alone
-is the guess that this file prevents.

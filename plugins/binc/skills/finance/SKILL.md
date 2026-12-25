@@ -116,10 +116,7 @@ task.
      `probes.as_of`, such as `pick of the role probes of 2026-12-24`.
    - A judge ranks above its crew: a more capable model, or the
      same model at a higher effort. The Chief Inspector ranks above the
-     inspectors, and the Principal above the Tech Leads. A judge on its
-     crew's model and effort favours output like its own.
-   - In `roles.json`, each judge's effort is one level above its crew's.
-     So a judge on its crew's model still ranks above the crew.
+     inspectors, and the Principal above the Tech Leads.
    - With one model, every role uses it.
 6. **Check the file:**
 
@@ -144,118 +141,17 @@ holds the defaults for every project.
 
 ## Role probes
 
-A role probe measures how well a model does the work of a role. Each
-probe is one agent on one fixed task, and a script gives its score from 0
-to 1, with no judge. Five roles get a probe: `machinist`, `toolmaker`,
-`inspector`, `chief-inspector`, and `technician`. The other roles keep
-the model of their tier.
-
-`binc finance probe pick` picks the cheapest model of each role whose
-mean score is at most 0.10 less than the best mean. A role whose best
-mean is less than 0.5 gets no pick. The picks go to `probes` in
-`$BINC_HOME/finance.json`, and step 4 of "The steps" prints them.
-
-Finance never starts the probes by itself. Only the Client starts them.
-The Chief Engineer does these steps. `<date>` is the date of today, as
-`YYYY-MM-DD`.
-
-1. Tell the Client the count of runs and the estimate: 60 agents, and
-   about $30 to $100. Start only when the Client says so.
-2. Start a period, and make the run folders:
-
-   ```sh
-   binc hr period start probes-<date>
-   binc finance probe prepare --out "$BINC_HOME/probes/<date>"
-   ```
-
-3. Run `workflows/probes.js` one time for each role. As `args.runs`, give
-   the entries of `runs` in `$BINC_HOME/probes/<date>/runs.json` that
-   have that role. One run of the workflow has 12 agents. The Client can
-   stop after the first role. Keep the output file of each run.
-4. Score the runs, and pick the models:
-
-   ```sh
-   binc finance probe score "$BINC_HOME/probes/<date>" <output>...
-   binc finance probe pick "$BINC_HOME/probes/<date>"
-   ```
-
-   Give the output files of all the workflow runs to one `score` call. A
-   run that no output file holds scores 0. Show the lines to the Client.
-5. End the period, and get the cost:
-
-   ```sh
-   binc hr period end
-   binc finance payroll --period probes-<date>
-   ```
-
-   The block UNRECORDED shows the cost of the probe agents.
-6. Offer the team check to the Client before you write the picks: see
-   "Team check". Write the picks only when the Client approves them.
-
-   ```sh
-   binc finance probe pick "$BINC_HOME/probes/<date>" --write
-   ```
-
-   Then do steps 4 to 6 of "The steps" for the project.
-
-The workflow has these limits:
-
-- It has no time limit for an agent, because the Workflow tool gives
-  none. An agent that never returns keeps its run of the workflow from
-  ending.
-- A run whose agent fails or returns nothing gets the answer `null`, and
-  scores 0. The workflow does not start it again as another agent type.
-- A reply of a wrong form goes to `score` as the answer. `score` gives it
-  0, and names the cause in `detail`.
+A role probe measures how well a model does the work of a role. Finance
+never starts the probes by itself. When the Client starts them, read
+[`references/probes.md`](references/probes.md), and do its steps. The
+estimate is 60 agents, and about $30 to $100.
 
 ## Team check
 
 The team check builds the sample task of the probes with three teams, and
-compares their results. Each team is a new git repository with
-`SPEC.md` and the plan `binc-out/pebble_plan.md`. Each team has a
-`finance.json` of its own, with the profile `standard`:
-
-- `top` puts each role on the first model of the probes.
-- `pick` puts each probed role on its pick, and each other role on the
-  model of the project's `finance.json`.
-- `cheap` puts each role on the last model of the probes.
-
-Finance never starts the team check by itself. binc starts no session of
-a team. The Chief Engineer does these steps. `<date>` is the date of
-today, as `YYYY-MM-DD`.
-
-1. Tell the Client the estimate: three teams of three stages, and about
-   $100 to $200. Start only when the Client says so.
-2. Make the three teams:
-
-   ```sh
-   binc finance probe teams prepare --out "$BINC_HOME/teams/<date>" \
-     --picks "$BINC_HOME/probes/<date>"
-   ```
-
-   The project's `finance.json` must have prices of the last 30 days.
-   Show the Client the three folders that the last three lines name. In
-   each folder, the Client starts one Claude Code session, and runs
-   `/binc:execute binc-out/pebble_plan.md` in `independent` mode. Then
-   wait for the Client.
-3. When the Client says that the three teams finished their plans,
-   compare the teams:
-
-   ```sh
-   binc finance probe teams compare "$BINC_HOME/teams/<date>"
-   ```
-
-   Each team gets one line: the hidden checks that pass, the
-   `green_first_try` share of its Machinists, its cost, and its count of
-   stages. A line `<team> failed: <checks>` follows when a hidden check
-   fails. The failed hidden checks of a team are its escaped defects.
-   `hidden unknown` means that the hidden checks gave no count. A cost of
-   `unknown` means that a record of the team has no price.
-4. Tell the Client to run `binc finance payroll` in each team folder.
-   That report adds the cost of each Chief Engineer.
-
-If a team session builds its `finance.json` again, stop and ask the
-Client: the result of that team does not count.
+compares their results. Only the Client starts it. Its steps are in
+[`references/probes.md`](references/probes.md). The estimate is about $100
+to $200.
 
 ## How callers use the assignment
 
@@ -266,77 +162,24 @@ Client: the result of that team does not count.
 
 Tell the Client the result in a table: role, model, effort, and reason.
 
-## Cost report
-
-`binc finance cost` prints the tokens and the cost of each role for a
-period, from the logs that HR keeps:
-
-```sh
-binc finance cost [--period <name>]...
-```
-
-- The default period is the latest one. For a plan with more than one
-  period, give `--period` once for each period.
-- It prints the line of each role, the highest tier and effort first, and
-  then the totals. The amounts come from `prices` in `finance.json`.
-  With no `prices`, the last line names `finance.json` and step 3. With
-  the record of a search that found no price source, the last line
-  names step 3 and the `as_of` of the search.
-- The report changes no tier. No limit on the cost of a period stops the
-  work.
-
 ## Payroll report
 
-`binc finance payroll` prints the tokens and the cost of a period in one
-block for each department, with one row for each role and model:
+`binc finance payroll` prints the tokens, the cost, and the wall time of a
+period in one block for each department, with one row for each role and
+model:
 
 ```sh
 binc finance payroll [--period <name>]... [--tokens] [--color auto|always|never]
 ```
 
-- The default period is the latest one, as in `binc finance cost`.
+- The default period is the latest one. For a plan with more than one
+  period, give `--period` once for each period.
 - `--tokens` adds the input, cache write, cache read, and output counts
   of each line.
 - The report has colour only on a terminal. `NO_COLOR` turns the colour
   off, and `--color` overrides the two.
 
-The report has four sources:
-
-- **A block for each department:** the task records that HR keeps for
-  the period.
-- **OFFICE:** the `SessionUsage` lines of the Chief Engineer in the
-  ledgers of the period.
-- **OFFICE, from a transcript:** a session with ledger lines in a window
-  of the period and no `SessionUsage` line there. OFFICE takes the
-  tokens of the messages in that window from the transcript of the
-  session. One line for each such session follows the "By model" line:
-  `Note: session <ID>: the tokens of the Chief Engineer come from the transcript`,
-  or with no transcript file
-  `Note: session <ID>: no transcript, so the report has no tokens of its Chief Engineer`.
-- **UNRECORDED:** the `SubagentStop` tokens of the period, less the task
-  record tokens, for each agent type and model.
-
-The report has these limits:
-
-- In UNRECORDED, it does not count an agent that wrote no `SubagentStop` line, or a
-  `SubagentStop` line with no `tokens`.
-- It does not count the tokens of the Chief Engineer after the last
-  `SessionUsage` line.
-- It reads no transcript of a session with no ledger line in the
-  window. Such a session ran no subagent and no `binc hr period` command
-  in the period.
-- It reads no transcript that Claude Code deleted, or that is on another
-  host.
-- A message in the same second as a window border can count on the
-  other side of the border. A transcript has the time in milliseconds,
-  and a ledger line in seconds.
-- A task that HR records in a period after its agent stopped in another
-  period moves tokens between the two reports.
-
 ## Run alone
 
 `/binc:finance` prints the table of each role with its model, effort, and
 reason.
-
-With `--instance <name>`, do "Your instance" of `/binc:chief-engineer`
-before any `binc` command.

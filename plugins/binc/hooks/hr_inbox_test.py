@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hr_inbox import HrInboxParams, HrInbox  # noqa: E402
+from test_support import case_init, case_last_record, end_selftest, run_cases  # noqa: E402
 import hr  # noqa: E402
 from binc_state import state_dir  # noqa: E402
 
@@ -21,23 +22,11 @@ SCRIPT = Path(__file__).resolve().with_name("hr_inbox.py")
 
 def selftest() -> None:
     prefix = "binc inbox, from the Chief Engineer:\n\n"
-    failed: list[str] = []
-
-    def run_case(case) -> None:  # noqa: ANN001
-        """Run one case. Report its failure, and go on with the next case."""
-        try:
-            case()
-        except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"hr_inbox: FAIL {case.__name__}: {detail}", file=sys.stderr)
-
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp).resolve()
         os.environ["BINC_HOME"] = str(base / "home")
         repo = base / "repo"
-        repo.mkdir()
-        subprocess.run(["git", "init", "-q"], cwd=repo, check=True, capture_output=True)
+        case_init(repo)
         state = state_dir(repo)
         ledger = state / "ledger" / "s1.jsonl"
         boss = hr.Hr(hr.HrParams(state=state, session="s1"))
@@ -82,7 +71,7 @@ def selftest() -> None:
             return output["additionalContext"]
 
         def delivery_case() -> None:
-            # Step 9c: a bound agent with one message gets it, and the inbox moves to inbox/delivered/.
+            # A bound agent with one message gets it, and the inbox moves to inbox/delivered/.
             message = "NOTE\ntext: Use the scratch folder for each temporary file.\n"
             put("a1", message)
             context = context_of(deliver(event("a1")), "an event of a bound agent with one message")
@@ -91,14 +80,14 @@ def selftest() -> None:
             assert not inbox("a1").exists(), "the inbox file stays after the hook gave its text"
             kept = delivered("a1").read_text() if delivered("a1").is_file() else ""
             assert message.strip() in kept, f"inbox/delivered/ does not hold the message: {kept!r}"
-            last = json.loads(ledger.read_text().splitlines()[-1]) if ledger.is_file() else {}
+            last = case_last_record(ledger)
             assert last.get("event") == "InboxDelivered" and last.get("agent_id") == "a1" \
                 and last.get("agent_type") == "binc:machinist" and last.get("worker") == str(workers["a1"]) \
                 and last.get("chars") in (len(message), len(message.strip())), \
                 f"the last ledger line is not the InboxDelivered line of a1, its worker, and its characters: {last}"
 
         def second_event_case() -> None:
-            # Step 9c: a second event of the same agent returns nothing, and writes no ledger line.
+            # A second event of the same agent returns nothing, and writes no ledger line.
             put("a2", "NOTE\ntext: Run the unit tests first.\n")
             context_of(deliver(event("a2")), "the first event of a2")
             count = len(deliveries("a2"))
@@ -107,7 +96,7 @@ def selftest() -> None:
             assert len(deliveries("a2")) == count, "a second event with an empty inbox writes an InboxDelivered line"
 
         def empty_inbox_case() -> None:
-            # Step 9c: an agent with an empty inbox file gets nothing.
+            # An agent with an empty inbox file gets nothing.
             put("a5", "")
             result = deliver(event("a5"))
             assert not result and not deliveries("a5"), \
@@ -127,15 +116,15 @@ def selftest() -> None:
             assert not changed, f"{what} changed the inbox of {', '.join(changed)}"
 
         def no_agent_case() -> None:
-            # Step 9c: an event of the main session returns nothing, and leaves each inbox as it is.
+            # An event of the main session returns nothing, and leaves each inbox as it is.
             left_alone(event(None), "an event with no agent_id")
 
         def unbound_agent_case() -> None:
-            # Step 9c: an event of an agent with no binding returns nothing, and leaves each inbox as it is.
+            # An event of an agent with no binding returns nothing, and leaves each inbox as it is.
             left_alone(event("z9"), "an event of an agent with no binding")
 
         def own_inbox_case() -> None:
-            # Step 9c: an agent gets only the text of its own inbox.
+            # An agent gets only the text of its own inbox.
             put("a3", "NOTE\ntext: for a3 only\n")
             put("a4", "NOTE\ntext: for a4 only\n")
             context = context_of(deliver(event("a4")), "an event of a4")
@@ -144,7 +133,7 @@ def selftest() -> None:
             assert inbox("a3").read_text() == "NOTE\ntext: for a3 only\n", "the inbox of a3 changed"
 
         def delivered_log_case() -> None:
-            # Step 9c: inbox/delivered/ keeps each text that the worker got, each after a line with the time.
+            # inbox/delivered/ keeps each text that the worker got, each after a line with the time.
             for text in ("NOTE\ntext: first of two\n", "NOTE\ntext: second of two\n"):
                 put("a1", text)
                 context_of(deliver(event("a1")), f"the event after the inbox {text!r}")
@@ -157,7 +146,7 @@ def selftest() -> None:
                 f"inbox/delivered/ has no line with the time before the second text: {lines}"
 
         def fired_case() -> None:
-            # Step 9c: an inbox of a fired worker stays in its file, and no hook gives it to an agent.
+            # An inbox of a fired worker stays in its file, and no hook gives it to an agent.
             message = "NOTE\ntext: Stop after this file.\n"
             put("a3", message)
             boss.fire(str(workers["a3"]))
@@ -166,7 +155,7 @@ def selftest() -> None:
             assert inbox("a3").is_file() and inbox("a3").read_text() == message, "the inbox of a fired worker changed"
 
         def hook_run_case() -> None:
-            # Step 9c: the hook, run as hooks.json runs it, prints the object as JSON, and prints nothing for no inbox.
+            # The hook, run as hooks.json runs it, prints the object as JSON, and prints nothing for no inbox.
             message = "NOTE\ntext: Read the plan again.\n"
             put("a4", message)
 
@@ -188,7 +177,7 @@ def selftest() -> None:
                 f"the hook with an empty inbox exits {again.returncode} and prints {again.stdout!r}"
 
         def instance_inbox_case() -> None:
-            # Step 10b: the hook finds the binding and the inbox in the instance of the event's session.
+            # The hook finds the binding and the inbox in the instance of the event's session.
             from binc_state import use_instance
 
             review, _ = use_instance(repo, "s2", "review")
@@ -209,12 +198,10 @@ def selftest() -> None:
                 f"ledger/s2.jsonl of the review instance has no InboxDelivered line of its worker: {lines}"
             assert not (state / "ledger" / "s2.jsonl").exists(), "the delivery of session s2 went to the primary folder"
 
-        for case in (delivery_case, second_event_case, empty_inbox_case, no_agent_case, unbound_agent_case,
-                     own_inbox_case, delivered_log_case, fired_case, hook_run_case, instance_inbox_case):
-            run_case(case)
-    if failed:
-        sys.exit(f"hr_inbox: selftest failed: {', '.join(failed)}")
-    print("hr_inbox: selftest passed")
+        failed = run_cases("hr_inbox", (delivery_case, second_event_case, empty_inbox_case, no_agent_case,
+                                        unbound_agent_case, own_inbox_case, delivered_log_case, fired_case,
+                                        hook_run_case, instance_inbox_case))
+    end_selftest("hr_inbox", failed)
 
 
 if __name__ == "__main__":

@@ -128,11 +128,11 @@ def run_selftest(home: Path) -> None:
             lambda t: t["people"].update(client="Out-of-Town Boss"),
         "roles.principal.title: 'Lord President of the Council' has more than 3 words":
             lambda t: t["roles"]["principal"].update(title="Lord President of the Council"),
-        # Step 4b: a theme's names are 20 or more different names, each a capital and then letters.
+        # A theme's names are 20 or more different names, each a capital and then letters.
         "'zed' does not match ^[A-Z][A-Za-z]*$": lambda t: t.update(names=[*VALID_NAMES[:19], "zed"]),
         f"names: repeated name {VALID_NAMES[0]}": lambda t: t.update(names=[*VALID_NAMES[:20], VALID_NAMES[0]]),
         "names: fewer than 20 items": lambda t: t.update(names=VALID_NAMES[:19]),
-        # Step 6c: each theme names the crews validation, survey, and history, and they are QC crews.
+        # Each theme names the crews validation, survey, and history, and they are QC crews.
         "crews: missing key 'validation'": lambda t: t["crews"].pop("validation", None),
         "crews: missing key 'survey'": lambda t: t["crews"].pop("survey", None),
         "crews: missing key 'history'": lambda t: t["crews"].pop("history", None),
@@ -160,7 +160,7 @@ def run_selftest(home: Path) -> None:
         assert any(p.startswith(f"{broken}: ") and expected in p for p in themes.problems), \
             f"{expected!r} not in {themes.problems}"
 
-    # Step 4b: a theme with 20 good names is valid.
+    # A theme with 20 good names is valid.
     theme = json.loads(json.dumps(good))
     theme["names"] = VALID_NAMES[:20]
     broken.write_text(json.dumps(theme))

@@ -7,7 +7,7 @@ and the date when Finance read them. $BINC_HOME/finance.json can also hold probe
 pick for a role. A judge ranks above the crew that it judges: a more capable model, or the same model at a
 higher effort.
 
-Usage: binc finance targets <profile> | validate <file> | cost [--period NAME]...
+Usage: binc finance targets <profile> | validate <file>
        | payroll [--period NAME]... [--tokens] [--color auto|always|never] | probe ... | --selftest
 """
 
@@ -199,52 +199,6 @@ class Finance:
             return None
         return data.get("probes") if isinstance(data, dict) else None
 
-    def cost(self, periods: list[str] | None) -> list[str]:
-        """Return the tokens, the cost, and the time of each role and model, over the tasks of periods.
-
-        With no periods, the latest period, as in binc hr review. With no period at all, each task.
-        The tier and the effort come from the profile of finance.json, or standard with no file.
-        """
-        periods = self.default_periods(periods)
-        assignment = self.load_assignment() or {}
-        profile = assignment.get("profile", "standard")
-        prices = assignment.get("prices")
-        rows: dict[tuple[str, str], dict] = {}
-        for person, tokens in self.record_runs(periods):
-            row = rows.setdefault((person.role, tokens.get("model") or "-"),
-                                  {**dict.fromkeys(PRICE_KEYS, 0), "tasks": 0, "wall_s": 0})
-            for key in (*PRICE_KEYS, "wall_s"):
-                row[key] += tokens.get(key, 0)
-            row["tasks"] += tokens.get("tasks", 1)
-
-        lines = []
-        total, unpriced = 0.0, 0
-        targets = {role: self.target(role, profile) for role, _ in rows}
-        order = sorted(rows, key=lambda key: (-TIERS.index(targets[key[0]][0]),
-                                              -EFFORTS.index(targets[key[0]][1]), *key))
-        for role, model in order:
-            row = rows[role, model]
-            price = self.price_of(model, prices["models"]) if prices else None
-            if price is None:
-                unpriced += row["tasks"]
-                amount = "unknown"
-            else:
-                cost = sum(row[key] * price[key] for key in PRICE_KEYS) / 1_000_000
-                total += cost
-                amount = f"{cost:.2f}"
-            counts = " ".join(f"{key} {row[key]}" for key in PRICE_KEYS)
-            lines.append(f"{role} {model} {' '.join(targets[role])} {counts} cost {amount} time {row['wall_s']} s")
-        lines.append(f"total time {sum(row['wall_s'] for row in rows.values())} s")
-        if not prices:
-            assignment_path = primary_of(self.params.state) / "finance.json"
-            lines.append(f"no prices in {assignment_path}: do step 3 of /binc:finance")
-        elif prices["source"] == NO_PRICE_SOURCE:
-            lines.append(f"no prices: step 3 of /binc:finance found no price source on {prices['as_of']}")
-        else:
-            lines.append(f"total cost {total:.2f}, {unpriced} {'task' if unpriced == 1 else 'tasks'} with no price")
-            lines.append(f"prices as of {prices['as_of']}, from {prices['source']}")
-        return lines
-
     def default_periods(self, periods: list[str] | None) -> list[str] | None:
         """Return periods, or with no periods the latest period, as in binc hr review. None when no period exists."""
         if periods:
@@ -295,11 +249,8 @@ def main() -> None:
     validate = commands.add_parser("validate", help="Check an assignment file and the age of its prices. "
                                                     "Exits 1 on any problem.")
     validate.add_argument("file", type=Path, help="The assignment file, such as finance.json.")
-    cost = commands.add_parser("cost", help="Print the tokens and the cost of each role for a period.")
-    cost.add_argument("--period", action="append", dest="periods",
-                      help="A period to report. Give it once for each period. Default: the latest period.")
-    payroll = commands.add_parser("payroll", help="Print the tokens and the cost of each department, role, and "
-                                                  "model for a period, with the Chief Engineer.")
+    payroll = commands.add_parser("payroll", help="Print the tokens, the cost, and the wall time of each department, "
+                                                  "role, and model for a period, with the Chief Engineer.")
     payroll.add_argument("--period", action="append", dest="periods",
                          help="A period to report. Give it once for each period. Default: the latest period.")
     payroll.add_argument("--tokens", action="store_true",
@@ -321,9 +272,6 @@ def main() -> None:
             entry = picks.get(role) if isinstance(picks, dict) else None
             pick = entry.get("pick") if isinstance(entry, dict) else None
             print(role, *finance.target(role, args.profile), *([pick] if isinstance(pick, str) and pick else []))
-        return
-    if args.command == "cost":
-        print("\n".join(Finance().cost(args.periods)))
         return
     if args.command == "payroll":
         colour = use_colour(args.color, sys.stdout.isatty(), os.environ)

@@ -23,7 +23,7 @@ PLUGIN_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
 sys.path.insert(0, str(PLUGIN_DIR / "skills" / "hr" / "scripts"))
 sys.path.insert(0, str(PLUGIN_DIR / "skills" / "qc" / "scripts"))
-from binc_state import git_common_dir, instance_info, state_dir, write_whole  # noqa: E402
+from binc_state import git_common_dir, instance_info, state_dir, worktree_entries, write_whole  # noqa: E402
 from hr import Hr, HrParams, load_bindings, locked, parse_timestamp, save_bindings  # noqa: E402
 from qc_cleanup import QcCleanup, QcCleanupParams  # noqa: E402
 
@@ -95,7 +95,7 @@ class BincCleanup:
             only = {path for kind, path in going if kind in SWEEP_KINDS}
             if only:
                 removed += len(cleanup.sweep(None, only))
-            linked = [Path(entry["worktree"]).resolve() for entry in cleanup.worktrees()[1:]
+            linked = [Path(entry["worktree"]).resolve() for entry in worktree_entries(Path.cwd())[1:]
                       if "prunable" not in entry]
         for kind, path in going:
             if kind in SWEEP_KINDS:
@@ -187,7 +187,7 @@ class BincCleanup:
         swept = cleanup.sweep(None)
         items: list[tuple[str, str, str | None]] = [(kind, path, None) for kind, path in swept]
         removable = {Path(path).resolve() for kind, path in swept if kind == "worktree"}
-        worktrees = cleanup.worktrees()
+        worktrees = worktree_entries(Path.cwd())
         linked = [Path(entry["worktree"]).resolve() for entry in worktrees[1:] if "prunable" not in entry]
         for folder in self.entries(cleanup.shift_root()):
             days = self.old(self.last_change(folder))

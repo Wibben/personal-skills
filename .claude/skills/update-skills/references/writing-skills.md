@@ -25,10 +25,8 @@ before it, so it costs less context.
 | The `--help` of a script | Options, values, and examples | When Claude picks the command | No limit |
 | The errors of a script | The right name, the fix, and the next step | When a call is wrong | No limit |
 
-The two size limits come from the skill page of the Claude Code
-documentation, <https://code.claude.com/docs/en/skills.md>, as read on
-2026-12-22. The page gives no limit for the `description` alone, no limit
-in tokens, and no size for a reference file.
+The two size limits come from <https://code.claude.com/docs/en/skills.md>,
+as read on 2026-12-22.
 
 - The body of `SKILL.md` loads in full each time the skill starts. Move
   detail that only some cases need into `references/`.
@@ -37,8 +35,6 @@ in tokens, and no size for a reference file.
 - A compaction keeps only the first 5,000 tokens of each loaded skill,
   and drops the reference files that Claude read. So put the rules that
   must stay after a compaction in the first 5,000 tokens of `SKILL.md`.
-  "What it does when a session starts" in the `README.md` of the
-  `setup-session` plugin gives this fact.
 
 ## Pointers
 
@@ -66,8 +62,7 @@ Do these steps in order. Stop at the first step that handles the change.
 1. **Fix it below the skill.** Change an error message, add an option, or
    add a check to a script. A check that a script can make goes in
    `scripts/`, not in prose.
-2. **The line earns its place.** Add the line only when a new session
-   does worse without it. [Prune](#prune) gives the test. When the line
+2. **The line earns its place.** [Prune](#prune) gives the test. When the line
    fails the test, add nothing. For a new part, follow
    `.claude/rules/earn-its-place.md` at the root of the repository.
 3. **Change the line that has the idea.** Add no second line for the same

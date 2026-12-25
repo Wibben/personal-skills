@@ -39,10 +39,6 @@ def write_launcher(folder: Path, tools: Path) -> None:
     launcher.chmod(0o755)
 
 
-def export_line(folder: Path) -> str:
-    return f'export PATH={shlex.quote(str(folder))}:"$PATH"\n'
-
-
 def add_to_env_file(env_file: Path, tools: Path, session: str | None = None) -> None:
     """Write the launcher, and append the PATH line once, so a resume or a compaction does not repeat it.
 
@@ -52,7 +48,7 @@ def add_to_env_file(env_file: Path, tools: Path, session: str | None = None) -> 
     """
     folder = env_file.parent / "binc-launcher"
     write_launcher(folder, tools)
-    line = export_line(folder)
+    line = f'export PATH={shlex.quote(str(folder))}:"$PATH"\n'
     if not env_file.is_file() or line not in env_file.read_text():
         with open(env_file, "a") as out:
             out.write(line)

@@ -7,7 +7,7 @@
 
 const fs = require('fs')
 const path = require('path')
-const { Worker, isMainThread, parentPort, workerData } = require('worker_threads')
+const { loadWorkflow, runCases, stubParallel } = require('./workflow_harness')
 
 const FINANCE = path.join(__dirname, '..', 'skills', 'finance')
 const WORKFLOW = process.env.PROBES_WORKFLOW || path.join(FINANCE, 'workflows', 'probes.js')
@@ -60,10 +60,7 @@ function withoutClock() {
 // agent throws. stub.reply(run) gives a reply in place of replyOf(run). The stub finds the run of a call from the
 // run folder in its prompt.
 async function runWorkflow(args, stub = {}) {
-  const text = fs.readFileSync(WORKFLOW, 'utf8').replace('export const meta', 'var meta')
-  const body = `try {\n${text}\n} finally {\n  captured.meta = typeof meta === 'undefined' ? undefined : meta\n}`
-  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
-  const workflow = new AsyncFunction('args', 'agent', 'parallel', 'phase', 'log', 'captured', body)
+  const workflow = loadWorkflow(WORKFLOW)
   const known = args && Array.isArray(args.runs) ? args.runs.filter(run => run && typeof run.folder === 'string') : []
   const calls = []
   const logs = []
@@ -85,16 +82,12 @@ async function runWorkflow(args, stub = {}) {
     return run ? replyOf(run) : { done: true }
   }
 
-  // A thunk that throws gives null, and the call never rejects, as in the Workflow tool.
-  function parallel(thunks) {
-    return Promise.all(thunks.map(thunk => (async () => thunk())().catch(() => null)))
-  }
-
   const restore = withoutClock()
   let result = null
   let error = null
   try {
-    result = await workflow(args, agent, parallel, () => {}, message => logs.push(String(message)), captured)
+    result = await workflow(args, agent, stubParallel, undefined, () => {}, message => logs.push(String(message)),
+      captured)
   } catch (thrown) {
     error = thrown
   } finally {
@@ -386,9 +379,10 @@ async function metaWhenToUse(check) {
   check(/only when the Client says so/.test(text), `meta.whenToUse ${JSON.stringify(text)} does not say only when the Client says so`)
 }
 
-// The grep checks of the Green line of Stage 7, on the text of the Finance skill.
+// The grep checks of the text of the Finance skill: the command, probes.as_of, and the fourth word.
 async function skillText(check) {
-  const text = fs.readFileSync(SKILL, 'utf8')
+  const text = [SKILL, path.join(path.dirname(SKILL), 'references', 'probes.md')]
+    .map(file => fs.readFileSync(file, 'utf8')).join('\n')
   const lines = text.split('\n')
   const commands = (text.match(/binc finance probe/g) || []).length
   check(commands >= 4, `SKILL.md names "binc finance probe" ${commands} times, not 4 or more`)
@@ -421,59 +415,4 @@ const CASES = [
   ['meta-when', 'meta.whenToUse says that binc:finance starts the workflow only when the Client says so', metaWhenToUse],
 ]
 
-function withTimeout(promise) {
-  let timer
-  const limit = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`the case did not end in ${CASE_TIMEOUT_MS} ms`)), CASE_TIMEOUT_MS)
-  })
-  return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
-}
-
-// Run the case with this name in this thread, and return its problems.
-async function caseProblems(name) {
-  const [, , run] = CASES.find(([caseName]) => caseName === name)
-  const problems = []
-  const check = (condition, detail) => {
-    if (!condition) problems.push(detail)
-  }
-  try {
-    await withTimeout(run(check))
-  } catch (error) {
-    problems.push(`the case throws ${error && error.stack ? error.stack.split('\n')[0] : error}`)
-  }
-  return problems
-}
-
-function caseInWorker(name) {
-  return new Promise(resolve => {
-    const worker = new Worker(__filename, { workerData: { name } })
-    let timer = null
-    const finish = problems => {
-      clearTimeout(timer)
-      worker.terminate()
-      resolve(problems)
-    }
-    timer = setTimeout(() => finish([`the case did not end in ${WORKER_TIMEOUT_MS} ms`]), WORKER_TIMEOUT_MS)
-    worker.on('message', finish)
-    worker.on('error', error => finish([`the worker throws ${error && error.message}`]))
-    worker.on('exit', code => finish([`the worker exits with code ${code} and no result`]))
-  })
-}
-
-async function main() {
-  const failed = []
-  for (const [name, behaviour] of CASES) {
-    const problems = await caseInWorker(name)
-    if (problems.length) failed.push(name)
-    for (const problem of problems) console.error(`probes: FAIL ${name} (${behaviour}): ${problem}`)
-  }
-  if (failed.length) {
-    console.error(`probes: selftest failed: ${failed.join(', ')}`)
-    process.exitCode = 1
-    return
-  }
-  console.log('probes: selftest passed')
-}
-
-if (isMainThread) main()
-else caseProblems(workerData.name).then(problems => parentPort.postMessage(problems))
+runCases(__filename, 'probes', CASES, { caseMs: CASE_TIMEOUT_MS, workerMs: WORKER_TIMEOUT_MS })

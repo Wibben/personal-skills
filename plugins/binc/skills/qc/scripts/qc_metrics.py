@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from binc_state import find_skill  # noqa: E402
+from binc_state import find_skill, git  # noqa: E402
 
 # The same lizard version on every machine keeps numbers comparable between runs.
 LIZARD_VERSION = "1.26.1"
@@ -95,9 +95,7 @@ class QcMetrics:
         return report
 
     def git(self, *args: str) -> str:
-        result = subprocess.run(["git", "-C", str(self.params.repo), *args],
-                                capture_output=True, text=True, check=True)
-        return result.stdout
+        return git(self.params.repo, *args)
 
     def changed_files(self) -> list[str]:
         """Return the files that differ from the base, including untracked ones."""

@@ -306,7 +306,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--selftest", action="store_true", help="Run the self-test and exit.")
     if parser.parse_args().selftest:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         import scope_guard_test
         scope_guard_test.selftest()
         return

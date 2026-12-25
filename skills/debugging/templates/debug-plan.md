@@ -3,8 +3,8 @@ Debug plan template. Copy this file to <id>_<topic>_debug_plan.md, then
 fill each section. Each comment tells you the job of a section and how to
 write it. Delete each comment when its section is done.
 
-A debug plan follows hypotheses, not stages. The Technician keeps it up to
-date while it works, so a new session can continue from it. The plan ends
+A debug plan follows hypotheses, not stages. Keep it up to date while you
+work, so a new session can continue from it. The plan ends
 with a fix handoff: one normal stage of a staged plan.
 
 The examples come from one imagined bug in a self-hosted trip planner: the
@@ -41,8 +41,7 @@ failure happen again.
 - Smallest case: the reproduction after you cut each part that the
   failure does not need. It becomes the regression test.
 
-Build the loop before you change anything, and before the first
-hypothesis. The skill's `references/feedback-loop.md` tells how.
+The skill's `references/feedback-loop.md` tells how.
 
 Example:
 - Command: `npm test -- totals.spec.ts -t "hotel nights"`
@@ -74,9 +73,7 @@ Example:
 <!--
 Job: list each possible cause, and how an experiment can rule it in or out.
 
-Write 3 to 5 hypotheses before the first experiment, in rank order, with
-the most likely first. Show the list to the user, and continue without
-an answer.
+List the hypotheses in rank order, with the most likely first.
 
 Each hypothesis has:
 - the cause
@@ -98,12 +95,7 @@ Job: record each experiment, one variable at a time.
 
 First, write the tag of this investigation, such as `[DEBUG-a4f2]`.
 Each experiment names the hypothesis it tests, the one variable it
-changes, the command, and the result. Instrument before you change code:
-add logs or probes first, and put the tag in each debug log. Before the
-fix handoff, delete the probes, and check that a search for the tag
-finds nothing. When a known-good version exists, bisect. When a result
-disproves a hypothesis, revert what it changed. After two failed fixes,
-test the premise that both shared.
+changes, the command, and the result. Put the tag in each debug log.
 
 Example:
 - Debug log tag: `[DEBUG-a4f2]`
@@ -128,9 +120,9 @@ rounds up to one more night. Evidence 1, 2, and 4, and E1.
 ## Fix handoff
 
 <!--
-Job: give Execution one normal plan stage that fixes the root cause.
+Job: give the implementer one normal plan stage that fixes the root cause.
 
-Use the stage shape of the Design plan template: a Result line, at most
+Use the stage shape of the `staged-plan` template: a Result line, at most
 five steps, a Green line, and Additional context. The Green line is always
 "the reproduction no longer fails, and a regression test covers it", with
 the exact command.

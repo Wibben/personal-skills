@@ -47,10 +47,6 @@ tokens that the Chief Engineer used since the last such line. The first
 line of a session counts from the start of the open period, or else from
 the start of the transcript. HR does not judge this line.
 
-A personnel file from an older binc holds its performance log. HR reads
-both forms. Run `binc hr move-logs` once in each project, and once in each
-secondary instance, to move each log to its log file.
-
 ## Hire
 
 1. Run `binc hr hire <role>`. It prints the new worker's file path.
@@ -61,19 +57,8 @@ project directives and lessons as standing notes. Keep a worker across
 tasks while its record is clean. Hire again only when the role has no
 worker, or after a firing.
 
-A hire can get a special name. A special name is a first name from a
-short list in `hr.py`, and each one has a label. HR gives a special name
-only to a role that its label allows. Each hire draws a special name 25%
-of the time and a generic name 75% of the time:
-
-- A special draw takes the free names of the role's home label first,
-  then of its next label, and then a generic name.
-- A generic draw takes a generic name first, and then the free names of
-  the role's labels in the same order.
-
-The generic names come from the `names` list of the project's theme, when
-the theme has the list. Otherwise they come from `hr.py`. When no name is
-free, a generic name gets a Roman numeral, such as `Ada II`.
+A generic name comes from the `names` list of the project's theme, when
+the theme has the list.
 
 ## Project directives
 
@@ -130,7 +115,7 @@ lines of the whole ledger, so act only on a line that is new:
 | `tests` | An edit that removes a test or an assertion that a test file holds at HEAD, or a Bash command that deletes a test file | `BREACH <worker> tests <paths>` at once |
 | `repeat-fail` | The same command fails 3 times in a row, with no file change between | `STRIKE` or `RESET` |
 | `stalled` | 40 tool calls with no file change inside 20 minutes, when fewer than 20 of them are different | `STRIKE` or `RESET` |
-| `unsafe` | A command that the scope guard blocked: a push, `git reset --hard`, `git clean`, a recursive `rm`, or a send to an inbox. One plain `rm -r` command of a bound worker on paths inside its own scratch folder is not blocked | `STRIKE` or `RESET` |
+| `unsafe` | A command that the scope guard blocked: a push, `git reset --hard`, `git clean`, a recursive `rm`, or a send to an inbox | `STRIKE` or `RESET` |
 | `unsafe-data` | A command that the guard blocked only for text inside a heredoc body | `NOTICE <worker> unsafe-data <labels>` the first time in a period. Each later one is an `unsafe` strike |
 | `inbox` | A hook gave the worker the text of its inbox | `DELIVERED <worker> inbox <n> characters` |
 
@@ -254,11 +239,8 @@ binc hr report <worker> '{"did": "...", "learned": "...", "blockers": "...", "pa
     worker in the session's ledger that comes after the worker's last
     recorded task. A resumed agent writes one line for each run, so each
     run counts once. Record each task before the worker starts its next
-    task. The one exception is the Toolmaker in an ahead worktree, as
-    "The Toolmaker one stage ahead" in `/binc:execute` describes. It
-    starts the tests of stage N+1 before the record of stage N. When its
-    run ends before that record, the record of stage N holds the tokens
-    of the run. Each run still counts once in the totals of the worker.
+    task. The one exception is the Toolmaker in an ahead worktree: part 7
+    of "The Toolmaker one stage ahead" in `/binc:execute` gives it.
     The ledger line of a worker with no binding does not name the
     worker. For such a worker, give `agent_id` from the result of the
     Agent tool.
@@ -295,13 +277,8 @@ one period.
 3. Run `binc hr review`. It judges each role that worked in the period.
    `binc hr review <role>` judges one role.
 
-`period end` compacts the log records of each period that ended more than
-3 periods ago into one summary record for each worker. A summary keeps the
-count of tasks, the sums of the metrics, and the tokens of each model.
-The token lines of `review`, `binc finance cost`, and
-`binc finance payroll` add its tokens. The
-KPI judge skips it. `binc hr compact-logs` does the same compaction at
-once, and prints the same line. With `--dry-run`, it changes no file.
+`binc hr compact-logs` compacts the old log records at once.
+`--dry-run` changes no file.
 
 Open a period before any worker reports. A task recorded while no period
 is open has no period. Before the project's first period, `review` judges
@@ -312,12 +289,8 @@ of `--period`, so a task with no period is never judged.
 `NOT JUDGED`, and the tokens and the time of each task. A worker with fewer tasks than
 the KPI's window is not judged on it. A share with a total of 0 is no
 evidence, so its task takes no place in the window. `review` also rebuilds the role's
-lessons file. The lessons file keeps the 40 lessons with the newest
-support. A lesson's support is the last report that gave it. HR writes
-a near-duplicate of a newer lesson as one lesson with it: the same
-numbers, and half or more of the same words. A lesson leaves when no
-report gives it for 3 ended periods. A task in a period where its worker
-failed a KPI supports no lesson.
+lessons file. A task in a period where its worker failed a KPI supports
+no lesson.
 
 `binc hr drop-lesson <role> <number>...` drops lessons for good. Each
 number is a bullet of the lessons file, from 1. It adds the text of each
@@ -393,11 +366,8 @@ Workers learn from each task, and the lessons reach the next worker of the
 role. The Process Engineer makes the company learn: it proposes changes to
 the role cards.
 
-1. After the last `binc hr review` of a plan, keep the Process Engineer of
-   the last plan while its record is clean. Otherwise, run
-   `binc hr hire process-engineer`. A quick change, which is a plan with
-   the line `**Path:** quick` under its title, starts no Process Engineer.
-   The next plan's Process Engineer reads its records too.
+1. After the last `binc hr review` of a plan, staff the Process Engineer,
+   as "Hire" describes.
 2. Start it with the paths of the period's personnel files and their log
    files, `alumni/`, the ledger, the lessons files, and the review output.
 3. It returns proposals. Each one gives a file, the old text and the new
@@ -414,6 +384,3 @@ the role cards.
 
 `/binc:hr review <role>` prints the KPI result of each worker of the role.
 The Client can also ask HR to hire or fire a worker by name.
-
-With `--instance <name>`, do "Your instance" of `/binc:chief-engineer`
-before any `binc` command.

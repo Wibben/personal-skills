@@ -3,14 +3,12 @@
 
 from __future__ import annotations
 
-import importlib.util
 import subprocess
 import sys
-import tempfile
 import types
 from pathlib import Path
 
-from test_support import CASE_TIMEOUT, case_env, case_show
+from test_support import CASE_TIMEOUT, case_env, case_load, case_show, end_selftest, run_cases
 
 # The limit cases call message_faults in this process. The command cases run commit_message.py and the binc tool
 # as commands in a temporary folder outside git, with no BINC_SESSION. No case reads or changes the project.
@@ -34,14 +32,7 @@ def case_text(*lines: str) -> str:
 def case_module() -> types.ModuleType:
     """Load commit_message.py as a new module, and write no bytecode next to it."""
     assert CASE_SCRIPT.is_file(), f"{CASE_SCRIPT} does not exist, so message_faults and `check` are missing"
-    spec = importlib.util.spec_from_file_location("commit_message_case", CASE_SCRIPT)
-    assert spec is not None and spec.loader is not None, f"cannot load {CASE_SCRIPT}"
-    module = importlib.util.module_from_spec(spec)
-    bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = bytecode
+    module = case_load(CASE_SCRIPT, "commit_message_case")
     assert callable(getattr(module, "message_faults", None)), f"{CASE_SCRIPT} has no function message_faults"
     return module
 
@@ -165,22 +156,9 @@ def binc_tool_test(folder: Path) -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp).resolve()
-        for case in (within_limits_test, summary_test, line_test, bullets_test, bullet_lines_test, at_limits_test,
-                     empty_test, stdin_test, binc_tool_test):
-            folder = root / case.__name__
-            folder.mkdir()
-            try:
-                case(folder)
-            except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"commit_message: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"commit_message: selftest failed: {', '.join(failed)}")
-    print("commit_message: selftest passed")
+    failed = run_cases("commit_message", (within_limits_test, summary_test, line_test, bullets_test, bullet_lines_test,
+                                          at_limits_test, empty_test, stdin_test, binc_tool_test), folders=True)
+    end_selftest("commit_message", failed)
 
 
 if __name__ == "__main__":

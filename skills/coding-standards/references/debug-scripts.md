@@ -24,8 +24,6 @@ registers, memory, counters, logs, or the state of a service. Read
 - **Mark the abnormal.** Highlight a value that differs from its reset value,
   its expected value, or the previous run. Do not make the reader diff by
   eye.
-- **No intermediate dumps by default.** Raw tables and parsed records go
-  behind `--verbose`.
 - **Say what was not read.** If a block was powered down or a read timed out,
   print that, not a zero.
 
@@ -37,8 +35,8 @@ registers, memory, counters, logs, or the state of a service. Read
   structure, import it. Do not copy the decoder.
 - **Take the target as an argument**: device, core, chip, host, or port. Do
   not hard-code it.
-- **A guard on register access lives in the access object, and checks hardware state,**
-  such as a reset bit. Do not guard on the firmware version, and do not
-  repeat the guard in each caller.
+- **A guard on hardware access lives in the access object, and checks the state that the access needs,**
+  such as a reset bit. Do not guard on a version number, and do not repeat
+  the guard in each caller.
 - **A debug script that becomes useful stays.** Move it into the project's
   scripts folder with a usage message. Do not leave it in a scratch folder.

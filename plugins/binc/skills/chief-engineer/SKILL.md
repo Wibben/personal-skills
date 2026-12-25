@@ -102,12 +102,9 @@ A change never takes the quick path in these cases:
 1. The change needs more than one stage, or more than 400 changed lines,
    which is the limit of one QC part.
 2. The change is in code that guards, locks, or shares state between
-   processes: a hook, a guard, a state file, or concurrent code. In the
-   QC A/B test, the defects that only the larger crew found were in such
-   code.
+   processes: a hook, a guard, a state file, or concurrent code.
 3. The behaviour depends on an engine, a device, or an API whose rules
    are not in the repository, and no Consultant subject covers it.
-   Three past stages recorded an escaped defect of this kind.
 4. The Client asked for a plan, a design review, or the full process.
 5. The change fixes a bug whose root cause is not proven.
 6. You are not sure.
@@ -138,18 +135,10 @@ does not take the quick path to `/binc:design`.
    Debug root cause or a failed Green run disproves a fact, retract it.
 8. **Report** to the Client: the result first, then what the Client must
    decide. When the `decision_open` tool is available, record each such
-   decision with it. Set `blocking: true` when the work on the brief
-   cannot continue before the Client answers. Examples are the approval
-   of a plan, a Question of a plan, and a permission that the next step
-   needs. The tool then sends you a request to ask the decision with
-   `AskUserQuestion` when your turn ends, so do not ask it yourself.
-   Leave `blocking` out for a decision that can wait, such as the
-   proposals of the Process Engineer, and do not ask it by yourself.
-   When a request of the tool lists it, ask it with `AskUserQuestion`.
-   Close each decision with `decision_close` when the Client answers.
-   The Client's approval covers each item of the message that it
-   answers. A decision that the Client closed stays closed: do not list
-   it again, and do not record it again with `decision_open`.
+   decision with it, as its description says. A decision is blocking when
+   the work on the brief cannot continue before the Client answers:
+   the approval of a plan, a Question of a plan, or a permission that
+   the next step needs. The proposals of the Process Engineer can wait.
 
 ## Run alone
 

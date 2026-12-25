@@ -7,11 +7,10 @@ import json
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from test_support import CASE_TIMEOUT, case_refusal, case_show  # noqa: E402
+from test_support import CASE_TIMEOUT, case_refusal, case_show, end_selftest, run_cases  # noqa: E402
 
 # The script under test. Each run reads this name, so a caller can point it at another build.
 SCRIPT = Path(__file__).resolve().with_name("qc_findings.py")
@@ -312,21 +311,8 @@ def invalid_case(folder: Path) -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp).resolve()
-        for case in (new_case, report_case, set_case, invalid_case):
-            folder = root / case.__name__
-            folder.mkdir()
-            try:
-                case(folder)
-            except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"qc_findings: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"qc_findings: selftest failed: {', '.join(failed)}")
-    print("qc_findings: selftest passed")
+    failed = run_cases("qc_findings", (new_case, report_case, set_case, invalid_case), folders=True)
+    end_selftest("qc_findings", failed)
 
 
 if __name__ == "__main__":

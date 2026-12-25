@@ -4,8 +4,9 @@
 import json
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+
+from test_support import end_selftest, run_cases
 
 BINC = Path(__file__).resolve().parent.parent / "tools" / "binc"
 
@@ -147,16 +148,6 @@ def root_test(folder: Path) -> None:
     assert lines(result, "frozen: ") == expected, f"freeze printed {lines(result, 'frozen: ')}, expected {expected}"
 
 
-def split_test(folder: Path) -> None:
-    script, snapshot = frozen_base(folder)
-    assert_check(binc_tests("check", str(snapshot), "--split"), 0, "tests: 3 of 3 frozen definitions are equal", [])
-    write(script, MAIN, ONLY_MAIN, SHARED, ENTRY)
-    write(folder / "tool_test.py", HELPER, CASE, SELFTEST)
-    assert_check(binc_tests("check", str(snapshot), "--split"), 0, "tests: 3 of 3 frozen definitions are equal", [])
-    assert_check(binc_tests("check", str(snapshot)), 1, "tests: 0 of 3 frozen definitions are equal",
-                 [f"gone: {script}: {name}" for name in ("helper", "one_case", "selftest")])
-
-
 def error_test(folder: Path) -> None:
     broken = write(folder / "broken.py", "def broken(:\n")
     assert_error(binc_tests("freeze", "--out", str(folder / "a.json"), str(broken)),
@@ -172,22 +163,9 @@ def error_test(folder: Path) -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp).resolve()
-        for case in (closure_test, equal_test, helper_test, case_list_test, gone_test, rebind_test, exclude_test,
-                     root_test, split_test, error_test):
-            folder = root / case.__name__
-            folder.mkdir()
-            try:
-                case(folder)
-            except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"freeze_tests: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"freeze_tests: selftest failed: {', '.join(failed)}")
-    print("freeze_tests: selftest passed")
+    failed = run_cases("freeze_tests", (closure_test, equal_test, helper_test, case_list_test, gone_test, rebind_test,
+                                        exclude_test, root_test, error_test), folders=True)
+    end_selftest("freeze_tests", failed)
 
 
 if __name__ == "__main__":

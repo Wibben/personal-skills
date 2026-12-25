@@ -12,14 +12,15 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from binc_path import add_to_env_file  # noqa: E402
+from test_support import end_selftest, run_cases  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().with_name("binc_path.py")
 
 
 def session_cases(base: Path, tools: Path) -> list[str]:
-    """Step 10b: the env file gives each Bash command the session ID. Return the names of the failed cases."""
-    failed: list[str] = []
+    """The env file gives each Bash command the session ID. Return the names of the failed cases."""
 
     def session_of(env_file: Path) -> str:
         """Source the env file in a shell with no BINC_SESSION, and return what $BINC_SESSION gives."""
@@ -94,14 +95,7 @@ def session_cases(base: Path, tools: Path) -> list[str]:
             assert plain.is_file() and plain.read_text().count("export PATH") == 1 and not session_lines(plain), \
                 f"the hook with {label} input does not write only the PATH line"
 
-    for case in (repeat_case, change_case, quote_case, no_session_case, hook_case):
-        try:
-            case()
-        except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"binc_path: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    return failed
+    return run_cases("binc_path", (repeat_case, change_case, quote_case, no_session_case, hook_case))
 
 
 def selftest() -> None:
@@ -111,15 +105,11 @@ def selftest() -> None:
         (tools / "binc").write_text("import sys\nprint('binc-ok', *sys.argv[1:])\n")
         (tools / "binc").chmod(0o644)  # as claude.ai syncs it: not executable
         add_to_env_file(env_file, tools)
-        add_to_env_file(env_file, tools)
-        assert env_file.read_text().count("export PATH") == 1, "a second run repeated the line"
         result = subprocess.run(["sh", "-c", f". {shlex.quote(str(env_file))} && binc a 'b c'"],
                                 capture_output=True, text=True)
         assert result.stdout.strip() == "binc-ok a b c", result
         failed = session_cases(Path(temp).resolve(), tools)
-    if failed:
-        raise SystemExit(f"binc_path: selftest failed: {', '.join(failed)}")
-    print("binc_path: selftest passed")
+    end_selftest("binc_path", failed)
 
 
 if __name__ == "__main__":

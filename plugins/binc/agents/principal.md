@@ -30,7 +30,6 @@ a finding that deletes it.
 
 ## Do not
 
-- Do not change any file. You have no tool for it.
 - Do not add findings of your own. Confirm or reject the ones you get.
 
 Read your personnel file first, and end with your performance report.

@@ -13,10 +13,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from consult import DIGEST_FACTS, today, ConsultParams, Consult  # noqa: E402
+from test_support import case_commit, case_init, end_selftest, run_cases  # noqa: E402
 
 
 def instance_store_cases(repo: Path, consult: Consult, worker: str) -> list[str]:
-    """Step 10c: a secondary instance reads and writes the subjects of the primary instance. Return the failed cases.
+    """A secondary instance reads and writes the subjects of the primary instance. Return the failed cases.
 
     consult is the Consult of the primary instance, with the project subject release-process, and worker is
     its Consultant. Each case reports its failure, and the cases after it still run.
@@ -111,30 +112,15 @@ def instance_store_cases(repo: Path, consult: Consult, worker: str) -> list[str]
             failed.append(case.__name__)
             print(f"consult: FAIL {case.__name__}: no instance: {type(error).__name__}: {error}", file=sys.stderr)
         return failed
-    for case in cases:
-        try:
-            case()
-        except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"consult: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    return failed
+    return run_cases("consult", cases)
 
 
 def selftest() -> None:
-    def git(*args: str, cwd: Path) -> None:
-        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
-
     old = (date.today() - timedelta(days=400)).isoformat()
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp).resolve()
-        repo = base / "repo"
-        repo.mkdir()
-        git("init", "-q", cwd=repo)
-        (repo / "notes.txt").write_text("v1\n")
-        git("add", "-A", cwd=repo)
-        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x", cwd=repo)
-        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+        repo = case_init(base / "repo")
+        commit = case_commit(repo, "x", {"notes.txt": "v1\n"})
         os.environ["BINC_HOME"] = str(base / "home")
         consult = Consult(ConsultParams(project=repo))
 
@@ -212,9 +198,7 @@ def selftest() -> None:
         consult.learn("payments-api", [{"claim": f"Fact number {n}.", "seen": today()} for n in range(130)])
         digest = consult.digest("payments-api").read_text()
         assert digest.count("\n- [f") == DIGEST_FACTS and "10 more active facts" in digest, digest[-300:]
-    if store_failed:
-        sys.exit(f"consult: selftest failed: {', '.join(store_failed)}")
-    print("consult: selftest passed")
+    end_selftest("consult", store_failed)
 
 
 if __name__ == "__main__":

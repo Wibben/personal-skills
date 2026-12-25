@@ -7,14 +7,13 @@ Usage: ahead.py start [--repo DIR] PLAN STAGE | land [--repo DIR] --out DIR PLAN
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from binc_state import git_common_dir
+from binc_state import changed_paths, git, git_common_dir, worktree_entries
 
 
 @dataclass
@@ -48,13 +47,13 @@ class Ahead:
         A refusal raises AheadError with its reason before the first write.
         """
         repo = self.params.repo
-        if self.git(repo, "status", "--porcelain"):
+        if git(repo, "status", "--porcelain"):
             raise AheadError("the main tree has uncommitted changes")
         tree = self.tree()
         if self.listed(tree):
             raise AheadError(f"the ahead worktree {tree} already exists")
         tree.parent.mkdir(parents=True, exist_ok=True)
-        self.git(repo, "worktree", "add", "-q", "--detach", str(tree), "HEAD")
+        git(repo, "worktree", "add", "-q", "--detach", str(tree), "HEAD")
         print(tree)
 
     def land(self) -> int:
@@ -68,7 +67,7 @@ class Ahead:
         tree = self.tree()
         if not self.listed(tree):
             raise AheadError(f"the ahead worktree {tree} does not exist")
-        results = [(path, *self.result(tree, path)) for path in self.changed(tree)]
+        results = [(path, *self.result(tree, path)) for path in changed_paths(tree)]
         for path, kind, content in results:
             if kind == "conflict":
                 if content is not None:
@@ -79,7 +78,7 @@ class Ahead:
         kinds = [kind for _, kind, _ in results]
         print(f"ahead: landed {kinds.count('landed')} files, merged {kinds.count('merged')}, "
               f"{kinds.count('conflict')} conflicts")
-        self.git(self.params.repo, "worktree", "remove", "--force", str(tree))
+        git(self.params.repo, "worktree", "remove", "--force", str(tree))
         return kinds.count("conflict")
 
     def tree(self) -> Path:
@@ -97,25 +96,7 @@ class Ahead:
 
     def listed(self, tree: Path) -> bool:
         """Return True when git lists tree as a worktree of the main tree."""
-        lines = self.git(self.params.repo, "worktree", "list", "--porcelain").splitlines()
-        return any(Path(line[len("worktree "):]).resolve() == tree for line in lines if line.startswith("worktree "))
-
-    def changed(self, tree: Path) -> list[str]:
-        """Return each changed path of tree once, in the order of git status. A rename gives its new and old path."""
-        output = subprocess.run(["git", "-C", str(tree), "status", "--porcelain=v1", "-z", "-uall"],
-                                capture_output=True, check=True).stdout
-        fields, paths = output.split(b"\0"), []
-        index = 0
-        while index < len(fields) and fields[index]:
-            entry = fields[index]
-            paths.append(os.fsdecode(entry[3:]))
-            index += 1
-            # With -z, the old path of a rename or a copy is the next field.
-            if b"R" in entry[:2] or b"C" in entry[:2]:
-                paths.append(os.fsdecode(fields[index]))
-                index += 1
-        # The source of a copy is also an entry of its own when the Toolmaker changed it.
-        return list(dict.fromkeys(paths))
+        return any(Path(entry["worktree"]).resolve() == tree for entry in worktree_entries(self.params.repo))
 
     def result(self, tree: Path, path: str) -> tuple[str, bytes | None]:
         """Return the result of path, landed, merged, or conflict, and the bytes to write for it.
@@ -159,11 +140,6 @@ class Ahead:
     def write(self, path: Path, content: bytes) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
-
-    def git(self, tree: Path, *args: str) -> str:
-        """Run git in tree, and return its stripped stdout. A failure raises CalledProcessError."""
-        return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True,
-                              check=True).stdout.strip()
 
 
 def main() -> None:

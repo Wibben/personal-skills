@@ -37,6 +37,12 @@ microcontroller, read `firmware.md` too.
 - **Build warning-clean** at the project's warning level. Do not add a pragma
   that silences a warning without a comment that says why the warning is
   wrong.
+- **Put a lookup table inside the function that uses it,** unless several
+  functions share it.
+- **An umbrella header includes each header that it fronts,** so a user
+  needs one include.
+- **Configuration takes lists, not bitmasks.** Compute the mask where the
+  interface needs it.
 
 ## C
 

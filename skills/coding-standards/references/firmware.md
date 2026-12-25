@@ -32,14 +32,13 @@ code that runs without an operating system, or on a small one.
 - **Build a register value from its reset default or from a read.** Change
   only the fields that differ, and write once. Do not keep one write path
   per state.
-- **A read-modify-write reads and writes the same instance.** Do not read
-  one instance, such as one lane, and write the result to all of them.
+- **A read-modify-write reads and writes the same instance.** Do not write
+  the value that you read from one instance to the others.
 - **An encoded register value has a typed enum,** not a plain integer with
   literal values.
-- **Keep the wait for the hardware to confirm a requested state.** Do not
-  remove it to make the code shorter.
-- **Request a state change while the block can still answer.** A block in
-  reset does not acknowledge.
+- **A state change has a request and a confirmation.** Request it while the
+  block can still answer: a block in reset does not acknowledge. Keep the
+  wait for the confirmation, also when the code is shorter without it.
 - **A cleanup step releases only what its own step acquired.**
 - **Read a counter that is wider than one register with the shared reader.**
   The reader follows the latch order and handles the wrap of the low word.
@@ -57,17 +56,12 @@ code that runs without an operating system, or on a small one.
 
 ## Interfaces with the host
 
-- **Shared constants come from the firmware headers.** The host parses or
-  generates them. Do not copy values by hand into host code.
-- **A new field in a host and firmware frame lands with the code that reads
-  it** (see `general.md`). Check `sizeof` and `offsetof` with a
-  `static_assert` on the firmware side.
 - **State byte order and packing** for every struct that crosses the
   boundary.
-- **Reject an out-of-range index from the host, and report it.** Do not
-  wrap it with `%`.
-- **Use `uint64_t` for a 64-bit field and a typed struct for a result.** Do
-  not split a value into hi and lo words by hand.
+- **Reject an out-of-range value from the host, and report it.** Do not
+  wrap it into the range.
+- **Give a wide field its full-width type, such as `uint64_t`, and a result
+  a typed struct.** Do not split a value into words by hand.
 - **The firmware does not write a block that the host owns as input.** Put
   results in a result field.
 - **A linker script takes shared addresses from the header,** with
@@ -79,6 +73,6 @@ code that runs without an operating system, or on a small one.
   milestones. A hot path does not log.
 - **Counters over prints** for events that repeat. A counter that the host
   can read costs nothing when nobody looks.
-- **Do not state hardware behaviour you have not observed** as fact in a
-  comment (see `general.md`). Write "assumed", and name the test that would
-  check it.
+- **Do not remind the user to rebuild generated binaries** (`*.bin`,
+  `*.hex`, `*.elf`, and similar). The user rebuilds them when they decide
+  to.

@@ -23,18 +23,17 @@ first.
   messages, assertion failures, and warnings, and fail if any appear.
 - **An outer time limit is at least the sum of the inner timeouts that it wraps,**
   plus a margin.
-- **Judge the device under test with its own time stamps and counters,**
-  not with host timing.
+- **Judge the system under test with its own time stamps and counters,**
+  not with the timing of the test host.
 - **An error classifier matches the narrowest signal.** A rule that matches
   too much turns an unrelated error into a fatal one, and stops the run.
-- **A stimulus does not race the device's own scheduling.** Post requests
-  in the order that the device serves them, or the test fails at random.
-- **A test does not measure again what the device under test already records.**
-  Read the device's record.
+- **A stimulus does not race the scheduling of the system under test.**
+  Send the requests in the order that the system serves them, or the test
+  fails at random.
 - **A step that the test depends on is an explicit step.** It is not an
   effect of a default.
-- **Each variant that the ticket or the plan names has a regression entry.**
-  A disabled entry still exists.
+- **Each variant that the requirements name has a regression entry.** A
+  disabled entry still exists.
 - **A test with several steps runs each step,** marks each result, and ends
   with one table of all steps. It marks a step NOT RUN only when it cannot
   restore the state that the step needs.

@@ -10,14 +10,6 @@ The guide is by Google and is licensed under
 adaptation: it paraphrases, shortens, and changes the guide as described in
 this file.
 
-Two departures from the guide apply in this skill:
-
-- **Spelling.** The guide uses American spelling. This skill uses Canadian
-  spelling unless the document already uses American spelling. See
-  `canadian-english.md`.
-- **Semicolons.** The guide allows semicolons. STE bans them (Rule 8.1), and
-  STE wins. Write two sentences.
-
 ## Tone and content
 
 - Be conversational and friendly, without being frivolous. No jokes, no

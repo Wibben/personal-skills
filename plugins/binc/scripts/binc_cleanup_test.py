@@ -8,15 +8,15 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "qc" / "scripts"))
-from test_support import CASE_TIMEOUT, case_git, case_commit, case_refusal, case_show, case_tool_env  # noqa: E402
-from qc_cleanup_test import case_init, case_shift_root, case_state_folder, case_worktrees  # noqa: E402
+from test_support import (CASE_TIMEOUT, case_git, case_commit, case_init, case_refusal, case_show,  # noqa: E402
+                          case_tool_env, end_selftest, run_cases)
+from qc_cleanup_test import case_shift_root, case_state_folder, case_worktrees  # noqa: E402
 
 # Each case makes its own git repository and its own BINC_HOME in a temporary folder, and runs binc_cleanup.py as a
 # command in the repository, so the cases do not depend on how the code is split. No case reads or changes the
@@ -476,24 +476,11 @@ def apply_prunable_test(folder: Path) -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp).resolve()
-        for case in (report_kinds_test, report_period_test, report_worktree_test, report_branch_test,
-                     report_out_test, report_only_test, report_ledgers_test,
-                     apply_old_test, apply_changed_test, apply_sweep_test, apply_running_test,
-                     apply_bad_list_test, apply_kept_shift_test, apply_prunable_test):
-            folder = root / case.__name__
-            folder.mkdir()
-            try:
-                case(folder)
-            except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"binc_cleanup: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"binc_cleanup: selftest failed: {', '.join(failed)}")
-    print("binc_cleanup: selftest passed")
+    failed = run_cases("binc_cleanup", (report_kinds_test, report_period_test, report_worktree_test, report_branch_test,
+                                        report_out_test, report_only_test, report_ledgers_test, apply_old_test,
+                                        apply_changed_test, apply_sweep_test, apply_running_test, apply_bad_list_test,
+                                        apply_kept_shift_test, apply_prunable_test), folders=True)
+    end_selftest("binc_cleanup", failed)
 
 
 if __name__ == "__main__":

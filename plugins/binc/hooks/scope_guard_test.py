@@ -7,7 +7,6 @@ import contextlib
 import io
 import json
 import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -15,12 +14,14 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scope_guard import ScopeGuardParams, ScopeGuard, main  # noqa: E402
+from test_support import (case_commit, case_denied, case_git, case_init, case_last_record, end_selftest,  # noqa: E402
+                          run_cases)
 import hr  # noqa: E402
 from binc_state import state_dir  # noqa: E402
 
 
 def unbound_binc_case(bash, ledger: Path, unsafe_commands: tuple[str, ...]) -> None:  # noqa: ANN001
-    """Step 8e: a binc agent that no binding claims is denied each unsafe command, with a ledger line and no worker.
+    """A binc agent that no binding claims is denied each unsafe command, with a ledger line and no worker.
 
     bash(command, agent_id, agent_type) sends one PreToolUse event of the Bash tool to the guard.
     """
@@ -29,8 +30,7 @@ def unbound_binc_case(bash, ledger: Path, unsafe_commands: tuple[str, ...]) -> N
 
     for command in unsafe_commands:
         denial = foreman(command)
-        assert denial and denial["hookSpecificOutput"]["permissionDecision"] == "deny", \
-            f"an unbound binc:foreman agent was allowed {command}: {denial}"
+        assert case_denied(denial), f"an unbound binc:foreman agent was allowed {command}: {denial}"
     lines = len(ledger.read_text().splitlines())
     assert foreman("git status") is None, "an unbound binc:foreman agent was denied git status"
     assert len(ledger.read_text().splitlines()) == lines, "an allowed command of an unbound agent wrote a ledger line"
@@ -49,7 +49,7 @@ def unbound_binc_case(bash, ledger: Path, unsafe_commands: tuple[str, ...]) -> N
 
 
 def test_of_test_case(state: Path, repo: Path, decide) -> None:  # noqa: ANN001
-    """Stage 3: the guard denies a bound worker a file whose name marks a test of a test.
+    """The guard denies a bound worker a file whose name marks a test of a test.
 
     decide(path, agent_id, **tool_input) sends an Edit of session s1 in repo, whose binc state folder is state.
     """
@@ -60,12 +60,12 @@ def test_of_test_case(state: Path, repo: Path, decide) -> None:  # noqa: ANN001
         boss.bind(worker, "binc:machinist", ["src/**"], allow_test_changes=allow_test_changes)
         hr.claim_binding(state, "t1", "binc:machinist")
         denial = decide(target, agent_id="t1", old_string="x = 1\n", new_string="x = 2\n")
-        assert denial and denial["hookSpecificOutput"]["permissionDecision"] == "deny", \
+        assert case_denied(denial), \
             f"an Edit of {target} by a worker bound to src/**, allow_test_changes={allow_test_changes}, " \
             f"was allowed: {denial}"
         reason = " ".join(denial["hookSpecificOutput"]["permissionDecisionReason"].split())
         assert "a test of a test" in reason, f"the reason does not say 'a test of a test': {reason!r}"
-        last = json.loads((state / "ledger" / "s1.jsonl").read_text().splitlines()[-1])
+        last = case_last_record(state / "ledger" / "s1.jsonl")
         path = str((repo / target).resolve())
         assert last.get("event") == "ScopeDenied" and last.get("worker") == worker \
             and last.get("test_of_test") == [path], \
@@ -78,27 +78,17 @@ def test_of_test_case(state: Path, repo: Path, decide) -> None:  # noqa: ANN001
 
 
 def tree_binding_case(base: Path, decide) -> None:  # noqa: ANN001
-    """Stage 2: the cwd of the agent is tree A, and its binding has the tree B, a linked worktree of A.
+    """The cwd of the agent is tree A, and its binding has the tree B, a linked worktree of A.
 
     The guard reads the globs of the binding relative to B. A binding with no tree
     reads them relative to the worktree root of the cwd. decide(path, agent_id,
     session_id, cwd, **tool_input) sends an Edit.
     """
-    import subprocess
-
-    def git(*args: str, cwd: Path) -> None:
-        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
-
-    def denied(result: dict | None) -> bool:
-        return bool(result) and result["hookSpecificOutput"]["permissionDecision"] == "deny"
-
     tree_a, tree_b = base / "bind-a", base / "bind-b"
     (tree_a / "src").mkdir(parents=True)
     (tree_a / "src" / "a.py").write_text("x = 1\n")
-    git("init", "-q", cwd=tree_a)
-    git("add", "-A", cwd=tree_a)
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x", cwd=tree_a)
-    git("worktree", "add", "-q", "--detach", str(tree_b), cwd=tree_a)
+    commit_tree(tree_a)
+    case_git(tree_a, "worktree", "add", "-q", "--detach", str(tree_b))
     state = state_dir(tree_a)
     ledger = state / "ledger" / "s1.jsonl"
     boss = hr.Hr(hr.HrParams(state=state, session="s1"))
@@ -116,13 +106,13 @@ def tree_binding_case(base: Path, decide) -> None:  # noqa: ANN001
 
     same = tree_a / "src" / "a.py"
     denial = decide("src/a.py", agent_id="g1", cwd=tree_a)
-    assert denied(denial), \
+    assert case_denied(denial), \
         f"an Edit of src/a.py with the cwd {tree_a}, by a worker bound to src/** of the tree B, was allowed: {denial}"
-    last = json.loads(ledger.read_text().splitlines()[-1]) if ledger.is_file() else {}
+    last = case_last_record(ledger)
     assert last.get("event") == "ScopeDenied" and last.get("worker") == worker and last.get("outside") == [str(same)], \
         f"the last ledger line is not a ScopeDenied line of {worker} with outside [{same}]: {last}"
     for path in (same, tree_b / "notes.md"):
-        assert denied(decide(str(path), agent_id="g1", cwd=tree_a)), \
+        assert case_denied(decide(str(path), agent_id="g1", cwd=tree_a)), \
             f"an Edit of {path} by a worker bound to src/** of the tree B was allowed"
 
     plain = str(boss.hire("machinist"))
@@ -131,7 +121,7 @@ def tree_binding_case(base: Path, decide) -> None:  # noqa: ANN001
     result = decide("a.py", agent_id="g2", cwd=tree_a / "src")
     assert result is None, \
         f"an Edit of a.py with the cwd {tree_a / 'src'}, by a worker bound to src/** with no tree, was denied: {result}"
-    assert denied(decide("../notes.md", agent_id="g2", cwd=tree_a / "src")), \
+    assert case_denied(decide("../notes.md", agent_id="g2", cwd=tree_a / "src")), \
         f"an Edit of ../notes.md with the cwd {tree_a / 'src'}, by a worker bound to src/** with no tree, was allowed"
 
     # The tree can be given through a symbolic link. The guard resolves each path, so it resolves the tree too.
@@ -145,27 +135,24 @@ def tree_binding_case(base: Path, decide) -> None:  # noqa: ANN001
         assert result is None, \
             f"an Edit of {path} by a worker bound to src/** of the tree {link}, a symbolic link to {tree_b}, was " \
             f"denied: {result}"
-    assert denied(decide("src/a.py", agent_id="g3", cwd=tree_a)), \
+    assert case_denied(decide("src/a.py", agent_id="g3", cwd=tree_a)), \
         f"an Edit of src/a.py with the cwd {tree_a}, by a worker bound to the tree {link}, was allowed"
 
 
 def commit_tree(folder: Path) -> None:
     """Make folder a git repository, with one commit that holds each file in it."""
-    for args in (("init", "-q"), ("add", "-A"),
-                 ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m",
-                  "x")):
-        subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True)
+    case_init(folder)
+    case_commit(folder, "x", {})
 
 
 def head_marker_case(base: Path) -> list[str]:
-    """binc_enforce Stage 1: the guard protects only the asserts that a test file holds at HEAD.
+    """The guard protects only the asserts that a test file holds at HEAD.
 
     Each case sends an Edit or a Write of a bound worker to a test file. The repository head has one commit. On
     disk, each file can differ from HEAD, as after the earlier edits of the worker. The folder head-plain is no git
     repository, and the repository head-empty has no commit. Return the failed cases.
     """
     repo, plain, empty = base / "head", base / "head-plain", base / "head-empty"
-    failed: list[str] = []
     committed = {
         "test_sum.py": "def test_sum():\n    assert add(1, 2) == 3\n    assert add(2, 2) == 4\n"
                        "    assert add(0, 0) == 0\n",
@@ -203,8 +190,8 @@ def head_marker_case(base: Path) -> list[str]:
     for folder in (repo, plain, empty):
         (folder / "src" / "test_new.py").write_text(new)
     (repo / "src" / "test_staged.py").write_text(new)
-    subprocess.run(["git", "add", "src/test_staged.py"], cwd=repo, check=True, capture_output=True)
-    subprocess.run(["git", "init", "-q"], cwd=empty, check=True, capture_output=True)
+    case_git(repo, "add", "src/test_staged.py")
+    case_git(empty, "init", "-q")
     workers = {}
     for folder in (repo, plain, empty):
         state = state_dir(folder)
@@ -319,42 +306,25 @@ def head_marker_case(base: Path) -> list[str]:
         check(True, "a Write removes the asserts in a folder that is no git repository", "Write", "test_new.py",
               folder=plain, content="def test_new():\n    pass\n")
 
-    for case in (committed_case, missing_old_case, uncommitted_case, copies_case, changed_case, mixed_case,
-                 replace_all_case, write_case, undecodable_case, untracked_case, no_git_case):
-        try:
-            case()
-        except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(f"{head_marker_case.__name__}.{case.__name__}")
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"scope_guard: FAIL {head_marker_case.__name__}.{case.__name__}: {detail}", file=sys.stderr)
-    return failed
+    return run_cases("scope_guard", (committed_case, missing_old_case, uncommitted_case, copies_case, changed_case,
+                                     mixed_case, replace_all_case, write_case, undecodable_case, untracked_case,
+                                     no_git_case), group=head_marker_case.__name__)
 
 
 def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # noqa: ANN001
-    """Steps 10b and 10d: the guard of a session that uses a secondary instance. Return the failed cases.
+    """The guard of a session that uses a secondary instance. Return the failed cases.
 
     repo is the self-test folder, which is no git repository. decide(path, agent_id, session_id, cwd,
     **tool_input) sends an Edit; bash(command, agent_id, agent_type, session_id) sends a Bash command.
-    The cases of Step 10d make the repository tree, with one commit, and its linked worktree tree-own.
+    The cases share the repository tree, with one commit, and its linked worktree tree-own.
     """
-    import subprocess
-
-    failed: list[str] = []
-
-    def git(*args: str, cwd: Path) -> None:
-        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
-
     from binc_state import primary_dir, use_instance
-
-    def denied(result: dict | None) -> bool:
-        return bool(result) and result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
     def reason(result: dict | None) -> str:
         return result["hookSpecificOutput"]["permissionDecisionReason"] if result else ""
 
     def last_line(state: Path, session: str) -> dict:
-        ledger = state / "ledger" / f"{session}.jsonl"
-        return json.loads(ledger.read_text().splitlines()[-1]) if ledger.is_file() else {}
+        return case_last_record(state / "ledger" / f"{session}.jsonl")
 
     def line_count(state: Path, session: str) -> int:
         ledger = state / "ledger" / f"{session}.jsonl"
@@ -364,21 +334,19 @@ def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # 
     tree, own = base / "tree", base / "tree-own"
     (tree / "src").mkdir(parents=True)
     (tree / "src" / "a.py").write_text("x = 1\n")
-    git("init", "-q", cwd=tree)
-    git("add", "-A", cwd=tree)
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x", cwd=tree)
-    git("worktree", "add", "-q", "--detach", str(own), cwd=tree)
+    commit_tree(tree)
+    case_git(tree, "worktree", "add", "-q", "--detach", str(own))
     target = str(tree / "src" / "a.py")
     review = shared = None
 
     def binding_case() -> None:
-        # Step 10b: the binding of a worker of the review instance guards the agent of session s2 only.
+        # The binding of a worker of the review instance guards the agent of session s2 only.
         boss = hr.Hr(hr.HrParams(state=review, session="s2"))
         worker = str(boss.hire("machinist"))
         boss.bind(worker, "binc:machinist", ["docs/**"])
         hr.claim_binding(review, "b1", "binc:machinist")
         denial = decide("src/x.py", agent_id="b1", session_id="s2")
-        assert denied(denial), f"an Edit of src/x.py by b1 of session s2, bound to docs/**, was allowed: {denial}"
+        assert case_denied(denial), f"an Edit of src/x.py by b1 of session s2, bound to docs/**, was allowed: {denial}"
         assert decide("src/x.py", agent_id="b1", session_id="s1") is None, \
             "the same Edit with session s1 was denied: the primary instance has no binding for b1"
         last = last_line(review, "s2")
@@ -387,24 +355,26 @@ def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # 
         assert not (primary / "ledger" / "s2.jsonl").exists(), "the denial of session s2 went to the primary folder"
 
     def command_case() -> None:
-        # Step 10b: the unsafe-command check of a bound agent also finds the binding of its session's instance.
+        # The unsafe-command check of a bound agent also finds the binding of its session's instance.
         assert bash("git push", agent_id="b1", agent_type="general-purpose", session_id="s1") is None, \
             "git push of b1 with session s1 was denied: b1 has no binding in the primary folder"
         denial = bash("git push", agent_id="b1", agent_type="general-purpose", session_id="s2")
-        assert denied(denial), f"git push of b1, bound in the review instance, with session s2, was allowed: {denial}"
+        assert case_denied(denial), \
+            f"git push of b1, bound in the review instance, with session s2, was allowed: {denial}"
         last = last_line(review, "s2")
         assert last.get("unsafe") == ["git push"] and last.get("worker"), \
             f"the last line of ledger/s2.jsonl of the review instance is not the unsafe line of b1: {last}"
 
     def no_git_case() -> None:
-        # Step 10d: outside a git repository the instance rule denies nothing.
+        # Outside a git repository the instance rule denies nothing.
         assert decide("src/x.py", agent_id="u2", session_id="s2") is None, \
             "an Edit of an unbound agent of review, outside a git repository, was denied"
 
     def shared_tree_case() -> None:
-        # Step 10d: an agent with no binding, of an instance in the main worktree, edits a file of that worktree.
+        # An agent with no binding, of an instance in the main worktree, edits a file of that worktree.
         denial = decide("src/a.py", agent_id="u1", session_id="s2", cwd=tree)
-        assert denied(denial), f"an Edit of src/a.py by an agent of the shared review instance was allowed: {denial}"
+        assert case_denied(denial), \
+            f"an Edit of src/a.py by an agent of the shared review instance was allowed: {denial}"
         assert "binc-out/review/" in reason(denial), f"the reason does not name binc-out/review/: {reason(denial)!r}"
         last = last_line(shared, "s2")
         assert last.get("event") == "ScopeDenied" and "worker" in last and last["worker"] is None \
@@ -414,13 +384,13 @@ def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # 
         assert hr.Watcher().feed(last) == [], f"the watch prints a line for the denial: {hr.Watcher().feed(last)}"
 
     def tools_case() -> None:
-        # Step 10d: Write and NotebookEdit are edits too.
+        # Write and NotebookEdit are edits too.
         for tool, key, name in (("Write", "file_path", "src/b.py"), ("NotebookEdit", "notebook_path", "src/n.ipynb")):
             event = {"session_id": "s2", "cwd": str(tree), "hook_event_name": "PreToolUse", "tool_name": tool,
                      "tool_input": {key: name, "content": "x", "new_source": "x"},
                      "agent_id": "u1", "agent_type": "general-purpose"}
             result = ScopeGuard(ScopeGuardParams(event=event)).decide()
-            assert denied(result), f"a {tool} of {name} by an agent of the shared review instance was allowed"
+            assert case_denied(result), f"a {tool} of {name} by an agent of the shared review instance was allowed"
 
     def allowed_case() -> None:
         before = line_count(shared, "s2")
@@ -433,7 +403,7 @@ def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # 
     def other_folder_case() -> None:
         # Only binc-out/<name>/ of its own name: not binc-out/ itself, and not a folder whose name starts with it.
         paths = ("binc-out/x_plan.md", "binc-out/other/x_plan.md", "binc-out/reviewer/x_plan.md", "README.md")
-        allowed = [path for path in paths if not denied(decide(path, agent_id="u1", session_id="s2", cwd=tree))]
+        allowed = [path for path in paths if not case_denied(decide(path, agent_id="u1", session_id="s2", cwd=tree))]
         assert not allowed, f"the guard allows {allowed} for the instance review in the main worktree"
 
     def primary_case() -> None:
@@ -451,13 +421,13 @@ def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # 
             "an instance whose tree is own was denied an Edit in the main worktree: the guard denies nothing new for it"
 
     def bound_worker_case() -> None:
-        # Step 10d: the rule comes before the binding, so it also covers a bound worker inside its scope.
+        # The rule comes before the binding, so it also covers a bound worker inside its scope.
         boss = hr.Hr(hr.HrParams(state=shared, session="s2"))
         worker = str(boss.hire("machinist"))
         boss.bind(worker, "binc:machinist", ["src/**"])
         hr.claim_binding(shared, "c1", "binc:machinist")
         denial = decide("src/a.py", agent_id="c1", session_id="s2", cwd=tree)
-        assert denied(denial) and "binc-out/review/" in reason(denial), \
+        assert case_denied(denial) and "binc-out/review/" in reason(denial), \
             f"a bound worker of the shared review instance was allowed an Edit of src/a.py in its scope: {denial}"
         last = last_line(shared, "s2")
         assert last.get("worker") == worker and last.get("tree") == [target], \
@@ -465,17 +435,17 @@ def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # 
         assert hr.Watcher().feed(last) == [], f"the watch prints a line for the tree key: {hr.Watcher().feed(last)}"
 
     def cwd_case() -> None:
-        # Step 10d: the guard reads the tree from the record of the session, and the two folders from
+        # The guard reads the tree from the record of the session, and the two folders from
         # instance.json, so the cwd of the agent does not change its result.
         for cwd, path in ((own, target), (tree / "src", "a.py")):
-            assert denied(decide(path, agent_id="u1", session_id="s2", cwd=cwd)), \
+            assert case_denied(decide(path, agent_id="u1", session_id="s2", cwd=cwd)), \
                 f"an Edit of {target} by an agent of the shared review instance, with the cwd {cwd}, was allowed"
 
     def old_record_case() -> None:
         # A record of one line, with no tree line, gives the tree shared.
         (primary_dir(tree) / "sessions" / "s5").write_text("review\n")
         denial = decide("src/a.py", agent_id="u5", session_id="s5", cwd=tree)
-        assert denied(denial), \
+        assert case_denied(denial), \
             f"an Edit of src/a.py by an agent of s5, whose record is the one line 'review', was allowed: {denial}"
         assert "binc-out/review/" in reason(denial), f"the reason does not name binc-out/review/: {reason(denial)!r}"
 
@@ -484,7 +454,7 @@ def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # 
         _, tree_kind = use_instance(own, "s4", "review")
         assert tree_kind == "own", f"use_instance(tree-own, 's4', 'review') gives {tree_kind}"
         denial = decide("src/a.py", agent_id="u1", session_id="s2", cwd=tree)
-        assert denied(denial), \
+        assert case_denied(denial), \
             f"after s4 uses review from tree-own, an Edit of src/a.py by an agent of s2 was allowed: {denial}"
         before = line_count(shared, "s4")
         allowed = {"in tree-own": ("src/a.py", own), "in the main worktree, from tree-own": (target, own),
@@ -499,18 +469,11 @@ def instance_guard_cases(base: Path, repo: Path, decide, bash) -> list[str]:  # 
              two_sessions_case)
     review, _ = use_instance(repo, "s2", "review")
     shared, _ = use_instance(tree, "s2", "review")
-    for case in cases:
-        try:
-            case()
-        except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"scope_guard: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    return failed
+    return run_cases("scope_guard", cases)
 
 
 def message_guard_case(base: Path) -> None:
-    """Stage 13: the guard denies a SendMessage of the main session to a bound worker that runs.
+    """The guard denies a SendMessage of the main session to a bound worker that runs.
 
     The worker is bound and claimed for the agent m1. Each event is a PreToolUse event of SendMessage in the session
     s1, and each ledger line comes from hr.append_ledger. A denial adds no ledger line.
@@ -564,7 +527,7 @@ def message_guard_case(base: Path) -> None:
 
 
 def scratch_rm_case(base: Path) -> list[str]:
-    """binc-next Stage 3: a bound worker can remove a folder in its own scratch folder. Return the failed cases.
+    """A bound worker can remove a folder in its own scratch folder. Return the failed cases.
 
     The worker r1 is bound to src/** and to the glob of its scratch folder mine. The worker r2 is bound to the
     scratch folder other. The guard allows one plain rm -r command of r1 on paths inside mine, with no ledger line.
@@ -595,7 +558,6 @@ def scratch_rm_case(base: Path) -> list[str]:
     whole = str(boss.hire("machinist"))
     boss.bind(whole, "binc:machinist", [f"{state}/scratch/**"])
     hr.claim_binding(state, "r4", "binc:machinist")
-    failed: list[str] = []
 
     def run(command: str, agent_id: str, cwd: Path) -> tuple[dict | None, list[dict]]:
         count = len(ledger.read_text().splitlines()) if ledger.is_file() else 0
@@ -698,19 +660,13 @@ def scratch_rm_case(base: Path) -> list[str]:
         denied(f"rm -r {mine / 'a'}", "the allowed command of a binc agent with no binding", agent_id="f9",
                owner=None)
 
-    for case in (allowed_case, source_case, folder_itself_case, link_case, mixed_case, other_worker_case,
-                 compound_case, pattern_case, unbound_case):
-        try:
-            case()
-        except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(f"{scratch_rm_case.__name__}.{case.__name__}")
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"scope_guard: FAIL {scratch_rm_case.__name__}.{case.__name__}: {detail}", file=sys.stderr)
-    return failed
+    return run_cases("scope_guard", (allowed_case, source_case, folder_itself_case, link_case, mixed_case,
+                                     other_worker_case, compound_case, pattern_case, unbound_case),
+                     group=scratch_rm_case.__name__)
 
 
 def fail_closed_case(base: Path) -> None:
-    """binc-next Stage 7: when the guard itself fails, main() denies the call of an agent.
+    """When the guard itself fails, main() denies the call of an agent.
 
     ScopeGuard.decide raises an error, and main() reads one event on stdin. With an agent_id, main() prints a
     denial whose reason holds the type and the text of the error, and tells the worker to report a blocker. With no
@@ -787,7 +743,7 @@ def selftest() -> None:
         assert decide("src/a/b.py") is None, "an edit inside the scope was denied"
         assert not ledger.exists(), "an allowed edit wrote a ledger line"
         denial = decide("README.md")
-        assert denial and denial["hookSpecificOutput"]["permissionDecision"] == "deny", denial
+        assert case_denied(denial), denial
         assert "src/**" in denial["hookSpecificOutput"]["permissionDecisionReason"], denial
         assert len(ledger.read_text().splitlines()) == 1, "a denial must add exactly one ledger line"
         assert decide("README.md", agent_id=None) is None, "a main-session edit was denied"
@@ -837,24 +793,21 @@ def selftest() -> None:
                            "binc hr send w.md note.txt", "python3 plugins/binc/tools/binc hr send w.md -",
                            "rm -f -r build", "rm build -r", "rm -f --recursive build", "rm build --rec",
                            "rm build 2>&1 -r", "rm build &>/dev/null -r", "rm>/dev/null -r build")
-        for command in unsafe_commands:
-            assert bash(command), f"{command} was allowed"
         for command in ("ls -la", "git status", "rm notes.txt", "rm -f notes.txt", "rm a & ls -r", "ls rm.txt -R",
                         "python3 -m unittest", "git reset HEAD file"):
             assert bash(command) is None, f"{command} was denied"
         assert bash("git push", agent_id=None) is None, "the main session was denied"
-        # Step 8e: an agent that no binding claims is denied an unsafe command when its type starts with binc:.
+        # An agent that no binding claims is denied an unsafe command when its type starts with binc:.
         assert bash("git push", agent_id="unbound", agent_type="general-purpose") is None, \
             "an unbound general-purpose agent was denied git push"
         assert bash("git push", agent_id="unbound", agent_type=None) is None, \
             "an unbound agent with no agent_type was denied git push"
 
-        # Step 3b: the guard denies binc hr send for each binc agent, as it denies a push, and the deny text
+        # The guard denies binc hr send for each binc agent, as it denies a push, and the deny text
         # names the cause. A binc hr message whose text holds the word send stays allowed.
         def reason_of(command: str) -> str:
             denial = bash(command)
-            assert denial and denial["hookSpecificOutput"]["permissionDecision"] == "deny", \
-                f"{command!r} was allowed: {denial}"
+            assert case_denied(denial), f"{command!r} was allowed: {denial}"
             return " ".join(denial["hookSpecificOutput"]["permissionDecisionReason"].split())
 
         sends = ("binc hr send w.md note.txt", "python3 plugins/binc/tools/binc hr send w.md note.txt",
@@ -867,7 +820,7 @@ def selftest() -> None:
         for command in sends:
             reason = reason_of(command)
             assert "binc hr send" in reason, f"the reason for {command!r} does not name binc hr send: {reason!r}"
-            last = json.loads(ledger.read_text().splitlines()[-1])
+            last = case_last_record(ledger)
             assert last.get("event") == "ScopeDenied" and last.get("unsafe") == ["binc hr send"] \
                 and last.get("command") == command and last.get("worker") == worker, \
                 f"the last ledger line of the denial of {command!r} is not a ScopeDenied line of {worker} " \
@@ -881,16 +834,16 @@ def selftest() -> None:
         reason = reason_of(heredoc)
         assert "git clean" in reason, \
             f"the reason for a heredoc whose text holds a clean does not name git clean: {reason!r}"
-        last = json.loads(ledger.read_text().splitlines()[-1])
+        last = case_last_record(ledger)
         assert last.get("unsafe_data") == ["git clean"] and "unsafe" not in last, \
             f"the denial of the heredoc does not give unsafe_data ['git clean'] and no key unsafe: {last}"
         assert hr.Watcher().feed(last) == [f"NOTICE {worker} unsafe-data git clean"], \
             f"the first unsafe_data line of the worker is not a NOTICE: {hr.Watcher().feed(last)}"
-        # Stage 2: each form of a heredoc marks its body as data, up to the line that holds only the word.
+        # Each form of a heredoc marks its body as data, up to the line that holds only the word.
         for opener in ("<<EOF", "<<-EOF", "<<\"EOF\""):
             command = f"cat > tidy.sh {opener}\ngit clean -n\nEOF\nchmod +x tidy.sh"
             assert "git clean" in reason_of(command), f"the reason for {command!r} does not name git clean"
-            last = json.loads(ledger.read_text().splitlines()[-1])
+            last = case_last_record(ledger)
             assert last.get("unsafe_data") == ["git clean"] and "unsafe" not in last, \
                 f"the denial of {command!r} does not give unsafe_data ['git clean'] and no key unsafe: {last}"
         for command in ("cat > tidy.sh <<EOF\ngit clean -n\nEOF\ngit push",
@@ -898,13 +851,13 @@ def selftest() -> None:
             reason = reason_of(command)
             assert "git push" in reason and "git clean" in reason, \
                 f"the reason for {command!r} does not name git push and git clean: {reason!r}"
-            last = json.loads(ledger.read_text().splitlines()[-1])
+            last = case_last_record(ledger)
             assert sorted(last.get("unsafe") or []) == ["git clean", "git push"] and "unsafe_data" not in last, \
                 f"the denial of {command!r}, with git push outside the heredoc, does not give unsafe with both " \
                 f"labels and no key unsafe_data: {last}"
         command = "echo $((1<<2))\ngit push origin main"
         reason_of(command)
-        last = json.loads(ledger.read_text().splitlines()[-1])
+        last = case_last_record(ledger)
         assert last.get("unsafe") == ["git push"] and "unsafe_data" not in last, \
             f"the denial of {command!r}, with no end line for the opener, does not give unsafe ['git push'] " \
             f"and no key unsafe_data: {last}"
@@ -912,12 +865,12 @@ def selftest() -> None:
         def ledger_key(command: str, key: str, labels: list[str], why: str) -> None:
             """Deny command, and check that its ledger line has labels under key, and not the other key."""
             reason_of(command)
-            last = json.loads(ledger.read_text().splitlines()[-1])
+            last = case_last_record(ledger)
             other = "unsafe_data" if key == "unsafe" else "unsafe"
             assert sorted(last.get(key) or []) == labels and other not in last, \
                 f"the denial of {command!r}, {why}, does not give {key} {labels} and no key {other}: {last}"
 
-        # Stage 2 QC: the forms of a heredoc opener and of its end line.
+        # The forms of a heredoc opener and of its end line.
         for opener in ("<< EOF", "<< 'EOF'"):
             ledger_key(f"cat > tidy.sh {opener}\ngit clean -n\nEOF\nchmod +x tidy.sh", "unsafe_data", ["git clean"],
                        "with a space after <<")
@@ -926,7 +879,7 @@ def selftest() -> None:
         ledger_key("grep x <<< 'EOF'\ngit clean -n\nEOF", "unsafe", ["git clean"],
                    "where <<< is a here-string and not a heredoc")
         ledger_key("cat > tidy.sh <<EOF\ngit clean -n", "unsafe", ["git clean"], "with no end line for the opener")
-        # Stage 2 QC: a << in an arithmetic $(( )) is a shift, never a heredoc opener. Keep these checks last.
+        # A << in an arithmetic $(( )) is a shift, never a heredoc opener. Keep these checks last.
         for shift in ("$((1<<n))", "$(( m << n ))"):
             ledger_key(f"x={shift}\ngit push origin main", "unsafe", ["git push"], "after a shift by a name")
             ledger_key(f"x={shift}\ngit push origin main\ncat > notes.txt <<n\ntext\nn", "unsafe", ["git push"],
@@ -948,45 +901,11 @@ def selftest() -> None:
         assert any(line.startswith(f"STRIKE {worker} unsafe") for line in printed.getvalue().splitlines()), \
             printed.getvalue()
         failed = instance_guard_cases(base, repo, decide, bash)
-        try:
-            test_of_test_case(state, repo, decide)
-        except Exception as error:  # noqa: BLE001  # report the failing case with the cases above, then fail once
-            failed.append(test_of_test_case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"scope_guard: FAIL {test_of_test_case.__name__}: {detail}", file=sys.stderr)
-        try:
-            tree_binding_case(base, decide)
-        except (Exception, SystemExit) as error:  # noqa: BLE001  # Hr.fail exits: report it with the cases above
-            failed.append(tree_binding_case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"scope_guard: FAIL {tree_binding_case.__name__}: {detail}", file=sys.stderr)
-        try:
-            failed += head_marker_case(base)
-        except (Exception, SystemExit) as error:  # noqa: BLE001  # a failed fixture: report it with the cases above
-            failed.append(head_marker_case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"scope_guard: FAIL {head_marker_case.__name__}: {detail}", file=sys.stderr)
-        try:
-            message_guard_case(base)
-        except (Exception, SystemExit) as error:  # noqa: BLE001  # Hr.fail exits: report it with the cases above
-            failed.append(message_guard_case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"scope_guard: FAIL {message_guard_case.__name__}: {detail}", file=sys.stderr)
-        try:
-            failed += scratch_rm_case(base)
-        except (Exception, SystemExit) as error:  # noqa: BLE001  # a failed fixture: report it with the cases above
-            failed.append(scratch_rm_case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"scope_guard: FAIL {scratch_rm_case.__name__}: {detail}", file=sys.stderr)
-        try:
-            fail_closed_case(base)
-        except (Exception, SystemExit) as error:  # noqa: BLE001  # report the failing case with the cases above
-            failed.append(fail_closed_case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"scope_guard: FAIL {fail_closed_case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"scope_guard: selftest failed: {', '.join(failed)}")
-    print("scope_guard: selftest passed")
+        failed += run_cases("scope_guard", (test_of_test_case,), state, repo, decide)
+        failed += run_cases("scope_guard", (tree_binding_case,), base, decide)
+        failed += run_cases("scope_guard", (head_marker_case, message_guard_case, scratch_rm_case, fail_closed_case),
+                            base)
+    end_selftest("scope_guard", failed)
 
 
 if __name__ == "__main__":

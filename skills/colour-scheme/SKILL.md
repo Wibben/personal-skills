@@ -2,7 +2,7 @@
 name: colour-scheme
 description: "Build light and dark colour schemes for web pages, UIs, artifacts, and slide decks from Sanzo Wada's A Dictionary of Colour Combinations (348 curated palettes). Picks combinations at random, by a brand colour, or by colour name; derives full UI tokens (background, surfaces, text, accents, status) that pass WCAG contrast in both modes; chains related schemes for nested areas such as cards; writes an HTML preview; and outputs CSS custom properties or JSON. Use when the user asks for a colour scheme, palette, theme, light or dark mode colours, brand or accent colours, or colours for a page, artifact, or deck, or when you are about to choose UI colours yourself. Not for chart series colours: use dataviz for those."
 metadata:
-  version: "1.0"
+  version: "1.0.1"
 ---
 
 # Colour scheme
@@ -128,13 +128,3 @@ in both modes.
   changes.
 - **Colour names keep the dataset's spelling** ("Calamine BLue",
   "Cerulian Blue"). Do not correct them, because `search` uses them.
-- **Chart colours are a separate task.** Use the dataviz skill for chart
-  series colours. Use this skill for the colours around the charts.
-
-## Source
-
-The data comes from Sanzo Wada, *A Dictionary of Colour Combinations*
-(1933–34), as compiled in
-[mattdesl/dictionary-of-colour-combinations](https://github.com/mattdesl/dictionary-of-colour-combinations)
-(MIT, `LICENSE-dictionary-of-colour-combinations`). Combination numbers
-are the dataset's (1–348).

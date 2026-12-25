@@ -17,15 +17,13 @@ from typing import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from finance import PLUGIN_DIR, PROFILES, JUDGES, FinanceParams, Finance  # noqa: E402
-from payroll import model_label, use_colour  # noqa: E402
+from payroll import model_label, time_text, use_colour  # noqa: E402
 import hr  # noqa: E402
 from binc_state import state_dir  # noqa: E402
-from test_support import CASE_TIMEOUT, case_env  # noqa: E402
+from test_support import CASE_TIMEOUT, case_binc, case_env, end_selftest, run_cases, seeded  # noqa: E402
 
 
 def selftest() -> None:
-    import traceback
-
     finance = Finance()
     models = ["fable", "opus", "sonnet", "haiku"]
     tier_model = {"deep": "fable", "strong": "opus", "standard": "sonnet", "light": "haiku"}
@@ -64,14 +62,14 @@ def selftest() -> None:
         assert any(p.startswith("machinist: model 'unlisted'") for p in problems), problems
 
     def profiles_case() -> None:
-        # Step 2a: a judge on its crew's model at a higher effort ranks above the crew, at each profile.
+        # A judge on its crew's model at a higher effort ranks above the crew, at each profile.
         for profile in PROFILES:
             for name, good in (("models", assignment(profile)), ("one model", one_model(profile))):
                 problems = finance.validate(good)
                 assert problems == [], f"{profile}, {name}: the tier models give problems {problems}"
 
     def judge_case() -> None:
-        # Step 2a: on the crew's model, the crew's effort fails and a higher effort passes.
+        # On the crew's model, the crew's effort fails and a higher effort passes.
         same = assignment("standard")
         roles = same["roles"]
         roles["chief-inspector"]["model"] = roles["inspector"]["model"]
@@ -99,7 +97,7 @@ def selftest() -> None:
             f"with one model, a judge at its crew's effort gives {problems}"
 
     def judge_tiers_case() -> None:
-        # Step 2b: the two judges have the strong tier at high effort.
+        # The two judges have the strong tier at high effort.
         for judge in JUDGES:
             assert finance.target(judge, "standard") == ("strong", "high"), \
                 f"{judge} under standard: {finance.target(judge, 'standard')}, not ('strong', 'high')"
@@ -112,7 +110,7 @@ def selftest() -> None:
         return result
 
     def prices_case() -> None:
-        # Step 2c: validate allows the prices key, and checks its form.
+        # validate allows the prices key, and checks its form.
         problems = finance.validate(priced("standard", {"fable": dict(fable_price)}))
         assert problems == [], f"an assignment with a good prices key gives {problems}"
         problems = finance.validate(priced("standard", {"unlisted": dict(fable_price)}))
@@ -126,147 +124,7 @@ def selftest() -> None:
         extra["budget"] = 10
         assert finance.validate(extra), "an assignment with an unknown key gives no problem"
 
-    line_pattern = re.compile(r"^(\S+) (\S+) (\S+) (\S+) input (\d+) cache_write (\d+) "
-                              r"cache_read (\d+) output (\d+) cost (\S+) time (\d+) s$")
     step_3 = "step 3 of /binc:finance"
-
-    def no_file_line(path: Path) -> str:
-        """Return the last line of the cost report when the finance.json at path is missing or has no prices."""
-        return f"no prices in {path}: do {step_3}"
-
-    def amount(text: str) -> float | None:
-        number = re.search(r"\d+(?:\.\d+)?", text)
-        return float(number.group()) if number else None
-
-    def run_cost(home: Path, project: Path, *args: str) -> list[str]:
-        result = subprocess.run([sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "finance", "cost", *args],
-                                cwd=project, env={**os.environ, "BINC_HOME": str(home)},
-                                capture_output=True, text=True)
-        assert result.returncode == 0, \
-            f"binc finance cost {' '.join(args)} exited {result.returncode}: {result.stderr.strip()}"
-        return result.stdout.splitlines()
-
-    def role_lines(lines: list[str]) -> dict[str, tuple]:
-        """Map each role line to its fields, in the order of the output.
-
-        The fields are the role, the model, the tier, the effort, the four counts, the cost text, and the
-        time in seconds as text.
-        """
-        found = {}
-        for line in lines:
-            match = line_pattern.match(line)
-            if match and match.group(1) in finance.roles:
-                assert match.group(1) not in found, f"two lines for {match.group(1)}: {lines}"
-                found[match.group(1)] = match.groups()
-        return found
-
-    def cost_case() -> None:
-        # Step 2c: binc finance cost reports the tokens and the cost of each role for a period.
-
-        def task(period: str, model: str | None, *counts: int, wall_s: int | None = None) -> dict:
-            tokens = {**dict(zip(hr.TOKEN_KEYS, counts)), "model": model} if model else None
-            if tokens is not None and wall_s is not None:
-                tokens["wall_s"] = wall_s
-            return {"recorded_timestamp": "2026-12-02T00:00:00+00:00", "period": period, "metrics": {},
-                    "tokens": tokens, "did": "a task", "learned": "-", "blockers": "-"}
-
-        def write_worker(folder: Path, role: str, name: str, tasks: list[dict], status: str = "active") -> None:
-            person = hr.Personnel(role=role, name=name, department=finance.roles[role]["department"],
-                                  hired="2026-12-01", status=status, log=tasks)
-            folder.mkdir(parents=True, exist_ok=True)
-            person.save(folder / f"{role.upper()}-{name}.md")
-
-        with tempfile.TemporaryDirectory() as temp:
-            base = Path(temp).resolve()
-            home, project = base / "home", base / "project"
-            project.mkdir()
-            lines = run_cost(home, project)
-            assert lines and lines[-1].startswith(f"no prices in {home}/") and \
-                lines[-1].endswith(f"/finance.json: do {step_3}"), \
-                f"an empty state folder: the last line does not name the finance.json path and step 3: {lines}"
-
-            old_home = os.environ.get("BINC_HOME")
-            os.environ["BINC_HOME"] = str(home)
-            try:
-                state = state_dir(project)
-            finally:
-                if old_home is None:
-                    del os.environ["BINC_HOME"]
-                else:
-                    os.environ["BINC_HOME"] = old_home
-            (state / "period.json").parent.mkdir(parents=True, exist_ok=True)
-            (state / "period.json").write_text(json.dumps(
-                {"name": "p1", "start_timestamp": "2026-12-02T00:00:00+00:00", "end_timestamp": None,
-                 "ended": ["p0"]}))
-            fable = "claude-fable-5-2"
-            # Two machinist tasks of p1, one by a fired worker. One more task of the earlier period p0.
-            write_worker(state / "personnel" / "execution", "machinist", "Ivo",
-                         [task("p1", fable, 100000, 200000, 1000000, 40000, wall_s=30),
-                          task("p0", fable, 1000000, 0, 0, 0, wall_s=1000)])
-            write_worker(state / "alumni", "machinist", "Otto",
-                         [task("p1", fable, 300000, 0, 1000000, 60000, wall_s=60)], status="fired 2026-12-03")
-            write_worker(state / "personnel" / "execution", "toolmaker", "Rhea",
-                         [task("p1", fable, 200000, 0, 0, 0, wall_s=15)])
-            write_worker(state / "personnel" / "design", "tech-lead", "Wren",
-                         [task("p1", fable, 0, 0, 0, 40000)])
-            write_worker(state / "personnel" / "debug", "technician", "Hugo",
-                         [task("p1", "claude-opus-4-1", 10, 0, 0, 5)])
-            write_worker(state / "personnel" / "design", "researcher", "Pia", [task("p0", None)])
-
-            # No finance.json: the standard profile, no amount, and a last line on the path and step 3.
-            lines = run_cost(home, project)
-            found = role_lines(lines)
-            order = ["technician", "machinist", "toolmaker", "tech-lead"]
-            assert [r for r in found if r in order] == order, \
-                f"standard: the lines are not ordered by tier, effort, and role name: {lines}"
-            assert found["machinist"][1:8] == (fable, "strong", "high", "400000", "200000", "2000000", "100000"), \
-                f"the machinist line does not sum the two tasks of p1: {lines}"
-            assert all("unknown" in fields[8] for fields in found.values()), f"no prices, but an amount: {lines}"
-            assert lines[-1] == no_file_line(state / "finance.json"), \
-                f"no finance.json: the last line is not {no_file_line(state / 'finance.json')!r}: {lines}"
-            # Step 3a: each line gives the time of its tasks, and "total time" follows the lines of the roles.
-            times = {role: fields[9] for role, fields in found.items()}
-            assert times == {"machinist": "90", "toolmaker": "15", "tech-lead": "0", "technician": "0"}, \
-                f"the lines do not give 'time <n> s' with the sum of wall_s of p1 (machinist 30 + 60): {lines}"
-            assert lines[len(found):] == ["total time 105 s", no_file_line(state / "finance.json")], \
-                f"no line 'total time 105 s' directly after the lines of the roles, before the last line: {lines}"
-
-            # A price for fable gives the amount of each fable line, the total, and the source.
-            (state / "finance.json").write_text(json.dumps(priced("standard", {"fable": dict(fable_price)})))
-            lines = run_cost(home, project)
-            found = role_lines(lines)
-            assert [r for r in found if r in order] == order, f"prices: the order changed: {lines}"
-            expected = {"machinist": 6.75, "toolmaker": 1.0, "tech-lead": 1.0}
-            for role, cost in expected.items():
-                got = amount(found[role][8])
-                assert got is not None and abs(got - cost) < 0.005, f"{role}: cost {found[role][8]}, not {cost}"
-            assert "unknown" in found["technician"][8], f"a model with no price has an amount: {lines}"
-            total = re.match(r"total cost \$?(\d+(?:\.\d+)?)(.*)$", lines[-2]) if len(lines) > 1 else None
-            assert total and abs(float(total.group(1)) - 8.75) < 0.005, f"the total is not 8.75: {lines}"
-            assert re.search(r"\b1\b", total.group(2)), f"the total does not count 1 task with no price: {lines}"
-            assert lines[-1] == "prices as of 2026-12-01, from a price list", f"the last line: {lines}"
-            assert lines[len(found)] == "total time 105 s", \
-                f"prices: no line 'total time 105 s' directly after the lines of the roles: {lines}"
-
-            # A named period, and more than one period.
-            found = role_lines(run_cost(home, project, "--period", "p0"))
-            assert found["machinist"][4:8] == ("1000000", "0", "0", "0"), f"--period p0: {found}"
-            assert found["machinist"][9] == "1000", f"--period p0: the machinist time is not 1000 s: {found}"
-            assert abs(amount(found["machinist"][8]) - 5.0) < 0.005, f"--period p0: {found}"
-            found = role_lines(run_cost(home, project, "--period", "p0", "--period", "p1"))
-            assert found["machinist"][4:8] == ("1400000", "200000", "2000000", "100000"), \
-                f"--period p0 --period p1: {found}"
-            assert found["machinist"][9] == "1090", f"--period p0 --period p1: the machinist time: {found}"
-
-            # The tier and the effort come from the profile of finance.json.
-            (state / "finance.json").write_text(json.dumps(assignment("max")))
-            lines = run_cost(home, project)
-            found = role_lines(lines)
-            assert found["machinist"][2:4] == finance.target("machinist", "max"), f"max profile: {lines}"
-            assert [r for r in found if r in order] == ["machinist", "technician", "toolmaker", "tech-lead"], \
-                f"max: the lines are not ordered by tier, effort, and role name: {lines}"
-            assert lines[-1] == no_file_line(state / "finance.json"), \
-                f"finance.json without prices: the last line is not {no_file_line(state / 'finance.json')!r}: {lines}"
 
     no_prices = f"no prices: do {step_3}"
 
@@ -297,7 +155,7 @@ def selftest() -> None:
                 os.environ["BINC_HOME"] = old_home
 
     def prices_due_case() -> None:
-        # Step 9: prices_due names no prices or old prices against FinanceParams.today. validate reads no clock.
+        # prices_due names no prices or old prices against FinanceParams.today. validate reads no clock.
         today = date(2030, 3, 10)
         dated = Finance(FinanceParams(today=today))
         bare = assignment("standard")
@@ -341,10 +199,7 @@ def selftest() -> None:
             def run_validate(content: dict) -> tuple[int, list[str], str]:
                 """Write content to path, and return the exit code, the problem lines, and the output of the command."""
                 path.write_text(json.dumps(content))
-                result = subprocess.run(
-                    [sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "finance", "validate", str(path)],
-                    cwd=project, env=case_env(BINC_HOME=str(home)), capture_output=True, text=True,
-                    timeout=CASE_TIMEOUT)
+                result = case_binc(project, "finance", "validate", str(path), env=case_env(BINC_HOME=str(home)))
                 problems = [line for line in result.stderr.splitlines() if line.startswith("problem: ")]
                 return result.returncode, problems, result.stdout.strip()
 
@@ -369,7 +224,7 @@ def selftest() -> None:
                 f"binc finance validate with no roles key: not the one problem of the keys: {got}"
 
     def no_source_case() -> None:
-        # Step 9: the record of a search with no result is valid, and binc finance cost names it in its last line.
+        # The record of a search with no result is valid.
         problems = finance.validate(no_source("2000-01-01"))
         assert problems == [], f"the record of a search with no result gives {problems}"
         problems = finance.validate(priced("standard", {}))
@@ -381,42 +236,14 @@ def selftest() -> None:
         assert problems == ["prices: the source is none, so models must be empty"], \
             f"the source none with an entry for fable gives {problems}"
 
-        with tempfile.TemporaryDirectory() as temp:
-            base = Path(temp).resolve()
-            home, project = base / "home", base / "project"
-            project.mkdir()
-            state = project_state(home, project)
-            save_workers(state, [(role, name, payroll_task("p1", FABLE, (100000, 200000, 1000000, 40000)))
-                                 for role, name in (("machinist", "Ivo"), ("toolmaker", "Rhea"))])
-
-            (state / "finance.json").write_text(json.dumps(no_source("2000-01-01")))
-            lines = run_cost(home, project)
-            found = role_lines(lines)
-            assert set(found) == {"machinist", "toolmaker"} and all(f[8] == "unknown" for f in found.values()), \
-                f"the record of a search with no result: not 'cost unknown' on each role line: {lines}"
-            assert not any(line.startswith("total cost") for line in lines), \
-                f"the record of a search with no result: a 'total cost' line: {lines}"
-            assert lines[-1] == f"no prices: {step_3} found no price source on 2000-01-01", \
-                f"the record of a search with no result: the last line: {lines}"
-
-            # Old prices: cost gives the amounts, because it does not check the age.
-            (state / "finance.json").write_text(json.dumps(priced_on("2000-01-01")))
-            lines = run_cost(home, project)
-            found = role_lines(lines)
-            for role in ("machinist", "toolmaker"):
-                got = amount(found[role][8]) if role in found else None
-                assert got is not None and abs(got - 3.25) < 0.005, \
-                    f"prices as of 2000-01-01: {role} is not 3.25: {lines}"
-            assert lines[-1] == "prices as of 2000-01-01, from a price list", \
-                f"prices as of 2000-01-01: the last line: {lines}"
-
-    def instance_cost_case() -> None:
-        # Step 10c: cost for a secondary instance reads finance.json of the primary folder, and only its own staff.
+    def payroll_instance_case() -> None:
+        # The payroll of a secondary instance takes the prices of finance.json of the primary folder, and counts
+        # only the staff of the secondary instance.
         from binc_state import use_instance
 
         def write_worker(folder: Path, role: str, name: str, model: str) -> None:
             task = {"recorded_timestamp": "2026-12-02T00:00:00+00:00", "period": "p1", "metrics": {},
-                    "tokens": {**dict(zip(hr.TOKEN_KEYS, (1000, 0, 0, 100))), "model": model, "wall_s": 5},
+                    "tokens": {**dict(zip(hr.TOKEN_KEYS, (1_000_000, 0, 0, 100_000))), "model": model, "wall_s": 5},
                     "did": "a task", "learned": "-", "blockers": "-"}
             person = hr.Personnel(role=role, name=name, department=finance.roles[role]["department"],
                                   hired="2026-12-01", status="active", log=[task])
@@ -439,33 +266,33 @@ def selftest() -> None:
                     os.environ["BINC_HOME"] = old_home
             assert review != primary, f"use_instance gives the primary folder {review}"
             primary.mkdir(parents=True, exist_ok=True)
-            (primary / "finance.json").write_text(json.dumps(assignment("max")))
+            (primary / "finance.json").write_text(json.dumps(priced("standard", {"fable": dict(fable_price)})))
             write_worker(primary / "personnel" / "execution", "toolmaker", "Rhea", "claude-fable-5-2")
             write_worker(review / "personnel" / "execution", "machinist", "Ivo", "claude-fable-5-2")
-            expected = finance.target("machinist", "max")
-            assert expected != finance.target("machinist", "standard"), "the fixture needs max to differ from standard"
+            # 1M input tokens at $5 and 100K output tokens at $25 cost $7.50.
+            prices_line = "Prices: a price list, as of 2026-12-01"
 
-            found = role_lines(Finance(FinanceParams(state=review)).cost(None))
-            assert found.get("machinist", ())[2:4] == expected, \
-                f"cost for the review instance does not take the max profile of the primary finance.json: {found}"
-            assert "toolmaker" not in found, f"cost for the review instance counts a worker of the primary: {found}"
-            assert not (review / "finance.json").exists(), "cost wrote a finance.json in the review instance"
+            def expect_review(lines: list[str], what: str) -> None:
+                """Assert one role line, of the review machinist at $7.50, and the prices of the primary folder."""
+                roles = {line[2:18].strip(): line for line in lines if line[:2] == "  " and line[2:3].strip()}
+                assert set(roles) == {"Machinist"} and "$7.50" in roles["Machinist"], \
+                    f"{what}: not one role line, of the review machinist at $7.50: {lines}"
+                assert prices_line in lines, f"{what}: no line {prices_line!r} of the primary finance.json: {lines}"
+
+            expect_review(Finance(FinanceParams(state=review)).payroll(None), "payroll for the review instance")
+            assert not (review / "finance.json").exists(), "payroll wrote a finance.json in the review instance"
 
             # The command, in a session that uses the review instance.
-            result = subprocess.run([sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "finance", "cost"],
-                                    cwd=project, env={**os.environ, "BINC_HOME": str(home), "BINC_SESSION": "s2"},
-                                    capture_output=True, text=True, timeout=120)
-            assert result.returncode == 0, f"binc finance cost with BINC_SESSION s2 exits {result.returncode}: " \
+            result = case_binc(project, "finance", "payroll", "--color", "never",
+                               env={**os.environ, "BINC_HOME": str(home), "BINC_SESSION": "s2"}, timeout=120)
+            assert result.returncode == 0, f"binc finance payroll with BINC_SESSION s2 exits {result.returncode}: " \
                                            f"{result.stderr.strip()}"
-            found = role_lines(result.stdout.splitlines())
-            assert set(found) == {"machinist"} and found["machinist"][2:4] == expected, \
-                f"binc finance cost with BINC_SESSION s2 does not give the review machinist at max: {found}"
+            expect_review(result.stdout.splitlines(), "binc finance payroll with BINC_SESSION s2")
 
             # A finance.json in the secondary folder does not win over the one of the primary folder.
             (review / "finance.json").write_text(json.dumps(assignment("lean")))
-            found = role_lines(Finance(FinanceParams(state=review)).cost(None))
-            assert found.get("machinist", ())[2:4] == expected, \
-                f"cost for the review instance reads its own finance.json, not the primary one: {found}"
+            expect_review(Finance(FinanceParams(state=review)).payroll(None),
+                          "payroll for the review instance with a finance.json of its own")
 
     probes_value = {"as_of": "2026-12-23", "models": models, "margin": 0.1, "runs": 3,
                     "roles": {"machinist": {"pick": "haiku", "effort": "high",
@@ -475,7 +302,7 @@ def selftest() -> None:
     probe_picks = {"machinist": "haiku", "inspector": "sonnet"}
 
     def probes_key_case() -> None:
-        # Stage 6: validate allows the key probes when its value is an object, and the keys problem names it.
+        # validate allows the key probes when its value is an object, and the keys problem names it.
         for name, value in (("the value that pick writes", probes_value), ("an empty object", {})):
             problems = finance.validate({**assignment("standard"), "probes": value})
             assert problems == [], f"an assignment with probes as {name} gives {problems}"
@@ -493,7 +320,7 @@ def selftest() -> None:
         assert finance.validate(only) == [KEYS_PROBLEM_TEXT], \
             f"a file with only probes is no assignment: want [{KEYS_PROBLEM_TEXT!r}], got {finance.validate(only)}"
 
-        # load_assignment, which each cost report calls, accepts a project finance.json with probes.
+        # load_assignment, which the payroll report calls, accepts a project finance.json with probes.
         with tempfile.TemporaryDirectory() as temp:
             state = Path(temp).resolve()
             (state / "finance.json").write_text(json.dumps({**assignment("standard"), "probes": probes_value}))
@@ -509,7 +336,7 @@ def selftest() -> None:
         return reader.probes()
 
     def probes_read_case() -> None:
-        # Stage 6: Finance.probes reads only $BINC_HOME/finance.json, and returns its probes or None.
+        # Finance.probes reads only $BINC_HOME/finance.json, and returns its probes or None.
         with payroll_base() as base:
             home, project = base / "home", base / "project"
             project.mkdir()
@@ -532,9 +359,7 @@ def selftest() -> None:
 
     def run_targets(home: Path, project: Path, profile: str) -> dict[str, list[str]]:
         """Return the words of each line of `binc finance targets profile`, by role, with the BINC_HOME home."""
-        result = subprocess.run([sys.executable, str(PLUGIN_DIR / "tools" / "binc"), "finance", "targets", profile],
-                                cwd=project, env=case_env(BINC_HOME=str(home)), capture_output=True, text=True,
-                                timeout=CASE_TIMEOUT)
+        result = case_binc(project, "finance", "targets", profile, env=case_env(BINC_HOME=str(home)))
         assert result.returncode == 0 and "Traceback" not in result.stderr, \
             f"binc finance targets {profile}: exit {result.returncode}, stderr {result.stderr.strip()!r}"
         lines = {line.split()[0]: line.split() for line in result.stdout.splitlines() if line.strip()}
@@ -554,7 +379,7 @@ def selftest() -> None:
                                       f"got {' '.join(words)!r}"
 
     def targets_pick_case() -> None:
-        # Stage 6: targets prints the pick of $BINC_HOME/finance.json as a fourth word, under lean and standard only.
+        # targets prints the pick of $BINC_HOME/finance.json as a fourth word, under lean and standard only.
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp).resolve()
             home, project = base / "home", base / "project"
@@ -598,22 +423,13 @@ def selftest() -> None:
                 long = [" ".join(words) for words in lines.values() if len(words) != 3]
                 assert not long, f"binc finance targets standard with {name}: want no pick, got the lines {long}"
 
-    failed = []
-    for case in (targets_case, profiles_case, judge_case, judge_tiers_case, prices_case, cost_case,
-                 prices_due_case, no_source_case, instance_cost_case, model_label_case, payroll_layout_case,
-                 payroll_ledger_case, payroll_price_case, payroll_colour_case, payroll_split_case,
-                 payroll_no_agent_type_case, payroll_zero_case, payroll_order_case, payroll_window_case,
-                 payroll_transcript_case, probes_key_case, probes_read_case, targets_pick_case,
-                 probes_past_case):
-        try:
-            case()
-        except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else traceback.format_exc()
-            print(f"finance: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"finance: selftest failed: {', '.join(failed)}")
-    print("finance: selftest passed")
+    failed = run_cases("finance", (targets_case, profiles_case, judge_case, judge_tiers_case, prices_case,
+                                   prices_due_case, no_source_case, payroll_instance_case, model_label_case,
+                                   payroll_layout_case, payroll_ledger_case, payroll_price_case, payroll_colour_case,
+                                   payroll_split_case, payroll_time_case, payroll_no_agent_type_case, payroll_zero_case,
+                                   payroll_order_case, payroll_window_case, payroll_transcript_case, probes_key_case,
+                                   probes_read_case, targets_pick_case, probes_past_case))
+    end_selftest("finance", failed)
 
 
 # The payroll report that the Client approved, line by line. layout_state gives it with today of 2026-12-21.
@@ -621,35 +437,35 @@ PAYROLL_SAMPLE = """\
 PAYROLL REPORT · binc_enforce · 2026-12-21
 Prices: Claude API skill, as of 2026-11-03
 
-                                       Tokens      Cost
-──────────────────────────────────────────────────────────────────────────
- DESIGN                                 16.2M    $20.81   23%
- ─────────────────────────────────────────────────────────────────────────
-  Architect       Zeke      Fable 5.2    8.0M    $13.55   ███████ (15%)
-  Tech Leads      4         Opus 5.5     6.0M     $5.54   ███ (6%)
-  Principal       Nell      Opus 5.5     2.2M     $1.72   █ (2%)
+                                       Tokens      Cost    Time
+──────────────────────────────────────────────────────────────────────────────────
+ DESIGN                                 16.2M    $20.81   1m00s   23%
+ ─────────────────────────────────────────────────────────────────────────────────
+  Architect       Zeke      Fable 5.2    8.0M    $13.55     10s   ███████ (15%)
+  Tech Leads      4         Opus 5.5     6.0M     $5.54     40s   ███ (6%)
+  Principal       Nell      Opus 5.5     2.2M     $1.72     10s   █ (2%)
 
- EXECUTION                              18.5M    $16.51   18%
- ─────────────────────────────────────────────────────────────────────────
-  Toolmakers      2         Opus 5.5    14.4M    $12.52   ██████ (14%)
-  Machinists      2         Opus 5.5     4.1M     $3.99   ██ (4%)
+ EXECUTION                              18.5M    $16.51     50s   18%
+ ─────────────────────────────────────────────────────────────────────────────────
+  Toolmakers      2         Opus 5.5    14.4M    $12.52     30s   ██████ (14%)
+  Machinists      2         Opus 5.5     4.1M     $3.99     20s   ██ (4%)
 
- QC                                     21.7M    $25.10   28%
- ─────────────────────────────────────────────────────────────────────────
-  Inspectors      28        Sonnet 5.5  11.8M    $13.84   ███████ (15%)
-  Chief Insp.     2         Opus 5.5     7.5M    $11.04   ██████ (12%)
-  Inspectors      14        Haiku 5.5    2.4M     $0.22   ▏ (0%)
+ QC                                     21.7M    $25.10   7m20s   28%
+ ─────────────────────────────────────────────────────────────────────────────────
+  Inspectors      28        Sonnet 5.5  11.8M    $13.84   4m40s   ███████ (15%)
+  Chief Insp.     2         Opus 5.5     7.5M    $11.04     20s   ██████ (12%)
+  Inspectors      14        Haiku 5.5    2.4M     $0.22   2m20s   ▏ (0%)
 
- OFFICE                                 61.5M    $27.60   30%
- ─────────────────────────────────────────────────────────────────────────
-  Chief Engineer  Wes       Opus 5.5    61.5M    $27.60   ██████████████ (30%)
+ OFFICE                                 61.5M    $27.60       -   30%
+ ─────────────────────────────────────────────────────────────────────────────────
+  Chief Engineer  Wes       Opus 5.5    61.5M    $27.60       -   ██████████████ (30%)
 
- UNRECORDED                              1.4M     $1.25    1%
- ─────────────────────────────────────────────────────────────────────────
-  Inspectors      -         Sonnet 5.5   1.4M     $1.25   █ (1%)
+ UNRECORDED                              1.4M     $1.25       -    1%
+ ─────────────────────────────────────────────────────────────────────────────────
+  Inspectors      -         Sonnet 5.5   1.4M     $1.25       -   █ (1%)
 
-══════════════════════════════════════════════════════════════════════════
-TOTAL                                  119.3M    $91.27
+══════════════════════════════════════════════════════════════════════════════════
+TOTAL                                  119.3M    $91.27   9m10s
 By model: ■ Opus 5.5 $62.41 · ■ Sonnet 5.5 $15.09 · ■ Fable 5.2 $13.55 · ■ Haiku 5.5 $0.22"""
 PAYROLL_DAY = date(2026, 12, 21)
 PAYROLL_PERIOD = "binc_enforce"
@@ -672,7 +488,7 @@ LAYOUT_ROWS = (
 )
 LAYOUT_OFFICE = (3118626, 61480, 58287584, 12310)
 LAYOUT_UNRECORDED = (535532, 1400, 862780, 288)
-# The colour code of the first word of each model label, from the design of Stage 11.
+# The colour code of the first word of each model label.
 COLOUR_CODES = {"Fable": 35, "Opus": 33, "Sonnet": 34, "Haiku": 32}
 SGR = re.compile(r"\033\[([0-9;]*)m")
 NO_PRICES_LINE = "Prices: none: do step 3 of /binc:finance"
@@ -899,16 +715,29 @@ def four_fields(counts: tuple[int, ...]) -> str:
 
 
 def row_text(label: str, worker: str, model: str, counts: tuple[int, ...], cost: str, tail: str = "",
-             split: bool = False) -> str:
-    """Return a row of the report. tail follows the cost field, as the bar and the share."""
+             split: bool = False, *, time: str) -> str:
+    """Return a row of the report. time follows the cost field, and tail follows time, as the bar and the share."""
     fields = four_fields(counts) if split else ""
-    return f"  {label:<16}{worker:<10}{model:<10}{token_text(sum(counts)):>7}{fields}{cost:>10}{tail}"
+    return f"  {label:<16}{worker:<10}{model:<10}{token_text(sum(counts)):>7}{fields}{cost:>10}{time:>8}{tail}"
 
 
-def department_text(name: str, counts: tuple[int, ...], cost: str, share: str = "", split: bool = False) -> str:
+def department_text(name: str, counts: tuple[int, ...], cost: str, share: str = "", split: bool = False, *,
+                    time: str) -> str:
     fields = four_fields(counts) if split else ""
-    line = f" {name:<37}{token_text(sum(counts)):>7}{fields}{cost:>10}"
+    line = f" {name:<37}{token_text(sum(counts)):>7}{fields}{cost:>10}{time:>8}"
     return f"{line}   {share:>3}" if share else line
+
+
+def total_text(counts: tuple[int, ...], cost: str, time: str, split: bool = False) -> str:
+    """Return the TOTAL line of the report."""
+    fields = four_fields(counts) if split else ""
+    return f"{'TOTAL':<38}{token_text(sum(counts)):>7}{fields}{cost:>10}{time:>8}"
+
+
+def head_text(split: bool = False) -> str:
+    """Return the head line of the report, with the Time column after Cost."""
+    heads = f"{'Input':>9}{'Cache wr':>9}{'Cache rd':>9}{'Output':>9}" if split else ""
+    return f"{'Tokens':>45}{heads}{'Cost':>10}{'Time':>8}"
 
 
 def is_department(line: str) -> bool:
@@ -946,7 +775,7 @@ def model_code(label: str) -> tuple[int, ...]:
 
 
 def painted(line: str, block: str | None) -> list[tuple[int, ...]]:
-    """Return the codes of each character of a line with no colour, from the spans table of Stage 11."""
+    """Return the codes of each character of a line with no colour, from the colour spans of the payroll report."""
     codes: list[tuple[int, ...]] = [()] * len(line)
 
     def span(start: int, end: int, *code: int) -> None:
@@ -999,7 +828,7 @@ def expect_colour(coloured: list[str], plain: list[str], what: str) -> None:
 
 
 def model_label_case() -> None:
-    """Stage 11: model_label gives the words of a model ID with capitals, then its version."""
+    """model_label gives the words of a model ID with capitals, then its version."""
     for model, label in (("claude-fable-5-2", "Fable 5.2"), ("claude-haiku-4-5-20251001", "Haiku 4.5"),
                          ("claude-3-5-sonnet-20241022", "Sonnet 3.5"), ("claude-opus-5-5", "Opus 5.5"),
                          ("fable", "Fable"), ("-", "-"), ("claude", "claude")):
@@ -1008,7 +837,7 @@ def model_label_case() -> None:
 
 
 def payroll_layout_case() -> None:
-    """Stage 11: the report of layout_state is PAYROLL_SAMPLE, and the command prints it after its title line."""
+    """The report of layout_state is PAYROLL_SAMPLE, and the command prints it after its title line."""
     with payroll_base() as base:
         project, state = layout_state(base)
         expected = PAYROLL_SAMPLE.split("\n")
@@ -1020,7 +849,7 @@ def payroll_layout_case() -> None:
 
 
 def payroll_ledger_case() -> None:
-    """Stage 11: the OFFICE and UNRECORDED blocks count the ledger lines in the windows of the periods."""
+    """The OFFICE and UNRECORDED blocks count the ledger lines in the windows of the periods."""
     with payroll_base() as base:
         project, state = new_project(base, "windows")
         chief = save_worker(state, "chief-engineer", "Wes", [], department="office")
@@ -1043,8 +872,8 @@ def payroll_ledger_case() -> None:
                 (["p1"], (0, 7, 0, 0), "p1 has no end, so it counts each later line of s1 and s2"),
                 (["p0", "p1"], (172, 7, 0, 0), "p0 and p1 add their lines")):
             lines = payroll_of(state, periods, split=True)
-            expected = [department_text("OFFICE", counts, "no price", split=True), " " + "─" * 109,
-                        row_text("Chief Engineer", "Wes", "Opus 5.5", counts, "no price", split=True)]
+            expected = [department_text("OFFICE", counts, "no price", split=True, time="-"), " " + "─" * 117,
+                        row_text("Chief Engineer", "Wes", "Opus 5.5", counts, "no price", split=True, time="-")]
             got = block_of(lines, "OFFICE")
             got[0] = got[0].rstrip()
             expect_lines(got, expected, f"the OFFICE block of Finance.payroll({periods}, split=True): {what}")
@@ -1053,7 +882,7 @@ def payroll_ledger_case() -> None:
         lines = run_payroll(project, "--period", "p0", "--period", "p1", "--tokens").split("\n")
         assert lines[0] == title_today("p0, p1"), \
             f"binc finance payroll --period p0 --period p1: the title {lines[0]!r}"
-        row = row_text("Chief Engineer", "Wes", "Opus 5.5", (172, 7, 0, 0), "no price", split=True)
+        row = row_text("Chief Engineer", "Wes", "Opus 5.5", (172, 7, 0, 0), "no price", split=True, time="-")
         assert row in lines, f"binc finance payroll --period p0 --period p1 --tokens has no row {row!r}: {lines}"
 
         project, state = new_project(base, "unrecorded")
@@ -1088,12 +917,16 @@ def payroll_ledger_case() -> None:
                                    stop_line(110, "binc:machinist", OPUS, (10, 20, 30, 40)),
                                    stop_line(111, "binc:architect", FABLE, (1, 1, 1, 1))])
         lines = payroll_of(state, ["u"], split=True)
-        rows = (("Inspectors", "Sonnet 5.5", (101, 202, 303, 404)), ("Toolmakers", "Opus 5.5", (20, 0, 0, 40)),
-                ("general-purpose", "Sonnet 5.5", (7, 0, 0, 0)), ("Machinists", "Haiku 5.5", (5, 0, 0, 0)),
-                ("statusline-setu", "Sonnet 5.5", (3, 0, 0, 0)), ("Foremen", "Sonnet 5.5", (2, 0, 0, 0)),
-                ("Project Mgrs.", "Sonnet 5.5", (1, 0, 0, 0)))
-        expected = [department_text("UNRECORDED", (139, 202, 303, 444), "no price", split=True), " " + "─" * 109,
-                    *(row_text(label, "-", model, counts, "no price", split=True) for label, model, counts in rows)]
+        # Each SubagentStop line has 5 s and each task record 10 s, so a time is 5 s, or 0 below the records.
+        rows = (("Inspectors", "Sonnet 5.5", (101, 202, 303, 404), "-"),
+                ("Toolmakers", "Opus 5.5", (20, 0, 0, 40), "-"),
+                ("general-purpose", "Sonnet 5.5", (7, 0, 0, 0), "5s"), ("Machinists", "Haiku 5.5", (5, 0, 0, 0), "5s"),
+                ("statusline-setu", "Sonnet 5.5", (3, 0, 0, 0), "5s"), ("Foremen", "Sonnet 5.5", (2, 0, 0, 0), "5s"),
+                ("Project Mgrs.", "Sonnet 5.5", (1, 0, 0, 0), "5s"))
+        expected = [department_text("UNRECORDED", (139, 202, 303, 444), "no price", split=True, time="25s"),
+                    " " + "─" * 117,
+                    *(row_text(label, "-", model, counts, "no price", split=True, time=time)
+                      for label, model, counts, time in rows)]
         got = block_of(lines, "UNRECORDED")
         got[0] = got[0].rstrip()
         expect_lines(got, expected, "the UNRECORDED block of Finance.payroll(['u'], split=True), the difference of "
@@ -1116,7 +949,7 @@ def payroll_ledger_case() -> None:
             f"Finance.payroll(['ghost']): the last two lines are not the By model line and {note!r}: {lines}"
         assert any(line.startswith(f"  {'Machinist':<16}{'Ivo':<10}{'Opus 5.5':<10}") for line in lines), \
             f"Finance.payroll(['ghost']): no Machinist row from the task records: {lines}"
-        # Stage 12: with a SessionUsage line in the window of u, s1 gets no Note line of a transcript.
+        # With a SessionUsage line in the window of u, s1 gets no Note line of a transcript.
         with open(state / "ledger" / "s1.jsonl", "a") as out:
             chief = state / "personnel" / "office" / "CHIEF-ENGINEER-Wes.md"
             out.write(json.dumps(usage_line(40, chief, OPUS, (1, 0, 0, 0))) + "\n")
@@ -1143,28 +976,28 @@ def price_state(base: Path, name: str, prices: dict | None, **assignment: str) -
 
 
 def payroll_price_case() -> None:
-    """Stage 11: a model with no price, a finance.json with no prices, and a state folder with no worker."""
-    head = ["", f"{'Tokens':>45}{'Cost':>10}", "─" * 74]
-    rule = " " + "─" * 73
+    """A model with no price, a finance.json with no prices, and a state folder with no worker."""
+    head = ["", head_text(), "─" * 82]
+    rule = " " + "─" * 81
     with payroll_base() as base:
         project, state = price_state(base, "one-price", {"opus": PAYROLL_PRICES["opus"]}, source="a price list",
                                      as_of="2026-12-01")
-        # The title has FinanceParams.today, not the date of the host.
+        # The title has FinanceParams.today, not the date of the host. Each task of price_state has 10 s.
         expected = [
             "PAYROLL REPORT · p1 · 2031-05-06", "Prices: a price list, as of 2026-12-01", *head,
-            department_text("DESIGN", (12_165_000,), "$16.50", "83%"), rule,
-            row_text("Principal", "Nell", "Opus 5.5", (3_500_000,), "$14.00", f"   {'█' * 14} (70%)"),
-            row_text("Tech Lead", "Wren", "Opus 5.5", (625_000,), "$2.50", "   ███ (13%)"),
-            row_text("Researcher", "Pia", "Fable 5.2", (5_040_000,), "no price"),
-            row_text("Architect", "Zeke", "Fable 5.2", (3_000_000,), "no price"), "",
-            department_text("EXECUTION", (875_000,), "$3.50", "18%"), rule,
-            row_text("Machinist", "Ivo", "Opus 5.5", (875_000,), "$3.50", "   ████ (18%)"), "",
-            "═" * 74, f"{'TOTAL':<38}{'13.0M':>7}{'$20.00':>10}",
+            department_text("DESIGN", (12_165_000,), "$16.50", "83%", time="40s"), rule,
+            row_text("Principal", "Nell", "Opus 5.5", (3_500_000,), "$14.00", f"   {'█' * 14} (70%)", time="10s"),
+            row_text("Tech Lead", "Wren", "Opus 5.5", (625_000,), "$2.50", "   ███ (13%)", time="10s"),
+            row_text("Researcher", "Pia", "Fable 5.2", (5_040_000,), "no price", time="10s"),
+            row_text("Architect", "Zeke", "Fable 5.2", (3_000_000,), "no price", time="10s"), "",
+            department_text("EXECUTION", (875_000,), "$3.50", "18%", time="10s"), rule,
+            row_text("Machinist", "Ivo", "Opus 5.5", (875_000,), "$3.50", "   ████ (18%)", time="10s"), "",
+            "═" * 82, total_text((13_040_000,), "$20.00", "50s"),
             "By model: ■ Opus 5.5 $20.00 · ■ Fable 5.2 no price"]
         expect_lines(payroll_of(state, ["p1"], date(2031, 5, 6)), expected,
                      "Finance.payroll(['p1']) with no price for fable, and today of 2031-05-06")
         lines = payroll_of(state, ["p1"], split=True)
-        row = row_text("Architect", "Zeke", "Fable 5.2", (3_000_000, 0, 0, 0), "no price", split=True)
+        row = row_text("Architect", "Zeke", "Fable 5.2", (3_000_000, 0, 0, 0), "no price", split=True, time="10s")
         assert row in lines, f"Finance.payroll(['p1'], split=True) has no row {row!r}: {lines}"
 
         project, state = price_state(base, "no-prices", None)
@@ -1172,15 +1005,15 @@ def payroll_price_case() -> None:
         assert lines[1] == NO_PRICES_LINE, f"no prices in finance.json: the second line is {lines[1]!r}: {lines}"
         assert not any("%" in line or "█" in line or "▏" in line for line in lines), \
             f"no prices in finance.json: a line has a share or a bar: {lines}"
-        rows = [row_text("Researcher", "Pia", "Fable 5.2", (5_040_000,), "no price"),
-                row_text("Principal", "Nell", "Opus 5.5", (3_500_000,), "no price"),
-                row_text("Architect", "Zeke", "Fable 5.2", (3_000_000,), "no price"),
-                row_text("Tech Lead", "Wren", "Opus 5.5", (625_000,), "no price")]
+        rows = [row_text("Researcher", "Pia", "Fable 5.2", (5_040_000,), "no price", time="10s"),
+                row_text("Principal", "Nell", "Opus 5.5", (3_500_000,), "no price", time="10s"),
+                row_text("Architect", "Zeke", "Fable 5.2", (3_000_000,), "no price", time="10s"),
+                row_text("Tech Lead", "Wren", "Opus 5.5", (625_000,), "no price", time="10s")]
         got = block_of(lines, "DESIGN")
         got[0] = got[0].rstrip()
-        expect_lines(got, [department_text("DESIGN", (12_165_000,), "no price"), rule, *rows],
+        expect_lines(got, [department_text("DESIGN", (12_165_000,), "no price", time="40s"), rule, *rows],
                      "no prices in finance.json: the DESIGN block, the most tokens first")
-        total = f"{'TOTAL':<38}{'13.0M':>7}{'no price':>10}"
+        total = total_text((13_040_000,), "no price", "50s")
         assert total in lines, f"no prices in finance.json: no line {total!r}: {lines}"
         by_model = next((line for line in lines if line.startswith("By model: ")), "")
         assert sorted(by_model[len("By model: "):].split(" · ")) == ["■ Fable 5.2 no price", "■ Opus 5.5 no price"], \
@@ -1197,13 +1030,13 @@ def payroll_price_case() -> None:
             f"the record of a search with no result: a line has an amount or a share: {lines}"
 
         project, state = new_project(base, "empty")
-        expected = ["PAYROLL REPORT · all tasks · " + date.today().isoformat(), NO_PRICES_LINE, *head, "═" * 74,
-                    f"{'TOTAL':<38}{'0':>7}{'$0.00':>10}"]
+        expected = ["PAYROLL REPORT · all tasks · " + date.today().isoformat(), NO_PRICES_LINE, *head, "═" * 82,
+                    total_text((0,), "$0.00", "-")]
         expect_stdout(run_payroll(project), expected, "binc finance payroll with no worker, no ledger, and no period")
 
 
 def payroll_colour_case() -> None:
-    """Stage 11: use_colour, the colour codes of each span, and the colour rule of the command."""
+    """use_colour, the colour codes of each span, and the colour rule of the command."""
     for mode, terminal, environ, colour in (
             ("never", True, {}, False), ("always", False, {}, True), ("always", False, {"NO_COLOR": "1"}, True),
             ("auto", True, {}, True), ("auto", True, {"NO_COLOR": ""}, True), ("auto", True, {"NO_COLOR": "1"}, False),
@@ -1215,7 +1048,7 @@ def payroll_colour_case() -> None:
         project, state = layout_state(base)
         coloured = payroll_of(state, [PAYROLL_PERIOD], colour=True)
         expect_colour(coloured, plain, "Finance.payroll(['binc_enforce'], colour=True)")
-        architect = ("  Architect       Zeke      \033[35mFable 5.2 \033[0m   8.0M    $13.55   "
+        architect = ("  Architect       Zeke      \033[35mFable 5.2 \033[0m   8.0M    $13.55     10s   "
                      "\033[35m███████\033[0m (15%)")
         for text in (architect, "\033[1mPAYROLL REPORT\033[0m", "\033[33m■ Opus 5.5\033[0m $62.41"):
             assert any(text in line for line in coloured), \
@@ -1258,7 +1091,7 @@ def payroll_colour_case() -> None:
 
 
 def payroll_split_case() -> None:
-    """Stage 11: split adds the four token counts after character 45 of the head, each count line, and TOTAL."""
+    """split adds the four token counts after character 45 of the head, each count line, and TOTAL."""
     plain = PAYROLL_SAMPLE.split("\n")
     rows = [counts for _, _, _, counts in LAYOUT_ROWS]
     blocks = [rows[0:3], rows[3:5], rows[5:8], [LAYOUT_OFFICE], [LAYOUT_UNRECORDED]]
@@ -1280,8 +1113,8 @@ def payroll_split_case() -> None:
             elif is_department(text) or text.startswith(("  ", "TOTAL")):
                 fields = four_fields(next(remaining))
             elif text and set(text.strip()) in ({"─"}, {"═"}):
-                rule = " " + "─" * 109 if text.startswith(" ") else text[0] * 110
-                assert line == rule, f"{where} is {line!r}, not the rule of 110 characters {rule!r}"
+                rule = " " + "─" * 117 if text.startswith(" ") else text[0] * 118
+                assert line == rule, f"{where} is {line!r}, not the rule of 118 characters {rule!r}"
                 continue
             else:
                 assert line == text, f"{where} is {line!r}, not {text!r}"
@@ -1305,22 +1138,65 @@ def payroll_split_case() -> None:
                                          f"hold {fields!r} from character 39: {row!r}"
 
 
+def payroll_time_case() -> None:
+    """Stage 21: the Time column holds the wall time of each role line, of each block, and of TOTAL.
+
+    A row adds the wall_s of its runs, and a run with no wall_s adds 0. time_text gives - for 0, seconds below one
+    minute, minutes and seconds below one hour, and hours and minutes from one hour up.
+    """
+    for seconds, text in ((0, "-"), (45, "45s"), (59, "59s"), (60, "1m00s"), (750, "12m30s"), (3599, "59m59s"),
+                          (3600, "1h00m"), (7500, "2h05m")):
+        got = time_text(seconds)
+        assert got == text, f"time_text({seconds}) gives {got!r}, not {text!r}"
+
+    def task(model: str, tokens: int, wall_s: int | None) -> dict:
+        entry = payroll_task("p1", model, (tokens, 0, 0, 0))
+        if wall_s is None:
+            del entry["tokens"]["wall_s"]
+        else:
+            entry["tokens"]["wall_s"] = wall_s
+        return entry
+
+    with payroll_base() as base:
+        project, state = new_project(base, "time")
+        save_workers(state, [("architect", "Zeke", task(FABLE, 1000, 30)),
+                             ("machinist", "Ivo", task(OPUS, 2000, 600)), ("machinist", "Ivo", task(OPUS, 2000, 150)),
+                             ("toolmaker", "Rhea", task(OPUS, 3000, None)),
+                             ("project-manager", "Pam", task(OPUS, 500, 7500))])
+        write_ledger(state, "s1", [period_line(0, "PeriodStart", "p1")])
+        rule = " " + "─" * 81
+        expected = [
+            "PAYROLL REPORT · p1 · 2026-12-21", NO_PRICES_LINE, "", head_text(), "─" * 82,
+            department_text("DESIGN", (1000,), "no price", time="30s"), rule,
+            row_text("Architect", "Zeke", "Fable 5.2", (1000,), "no price", time="30s"), "",
+            department_text("EXECUTION", (7000,), "no price", time="12m30s"), rule,
+            row_text("Machinist", "Ivo", "Opus 5.5", (4000,), "no price", time="12m30s"),
+            row_text("Toolmaker", "Rhea", "Opus 5.5", (3000,), "no price", time="-"), "",
+            department_text("PM", (500,), "no price", time="2h05m"), rule,
+            row_text("Project Mgr.", "Pam", "Opus 5.5", (500,), "no price", time="2h05m"), "",
+            "═" * 82, total_text((8500,), "no price", "2h18m"), "By model: ■ Opus 5.5 no price · ■ Fable 5.2 no price"]
+        expect_lines(payroll_of(state, ["p1"]), expected,
+                     "Finance.payroll(['p1']): the times 30 s, 600 + 150 s, no wall_s, and 7500 s")
+        expect_stdout(run_payroll(project, "--period", "p1"), [title_today("p1"), *expected[1:]],
+                      "binc finance payroll --period p1, with the Time column")
+
+
 def payroll_no_agent_type_case() -> None:
-    """Stage 11: a SubagentStop line with no agent_type, null or no key, counts in the UNRECORDED row of -."""
+    """A SubagentStop line with no agent_type, null or no key, counts in the UNRECORDED row of -."""
     with payroll_base() as base:
         project, state = new_project(base, "no-agent-type")
         keyless = stop_line(30, None, SONNET, (2, 0, 0, 0))
         del keyless["agent_type"]
         write_ledger(state, "s1", [period_line(10, "PeriodStart", "p1"), stop_line(20, None, SONNET, (5, 0, 0, 0)),
                                    keyless])
-        expected = [department_text("UNRECORDED", (7,), "no price"), " " + "─" * 73,
-                    row_text("-", "-", "Sonnet 5.5", (7,), "no price")]
+        expected = [department_text("UNRECORDED", (7,), "no price", time="10s"), " " + "─" * 81,
+                    row_text("-", "-", "Sonnet 5.5", (7,), "no price", time="10s")]
         expect_lines(block_of(payroll_of(state, ["p1"]), "UNRECORDED"), expected,
                      "the UNRECORDED block of Finance.payroll(['p1']), two SubagentStop lines with no agent_type")
 
 
 def payroll_zero_case() -> None:
-    """Stage 11: when the priced rows cost $0, each share is 0% and each bar is the short bar."""
+    """When the priced rows cost $0, each share is 0% and each bar is the short bar."""
     with payroll_base() as base:
         project, state = new_project(base, "zero")
         save_workers(state, [("machinist", "Ivo", payroll_task("p1", OPUS, (1000, 0, 0, 0))),
@@ -1329,15 +1205,15 @@ def payroll_zero_case() -> None:
         (state / "finance.json").write_text(json.dumps(payroll_assignment({"opus": (0, 0, 0, 0)})))
         expected = [
             "PAYROLL REPORT · p1 · 2026-12-21", "Prices: Claude API skill, as of 2026-11-03", "",
-            f"{'Tokens':>45}{'Cost':>10}", "─" * 74, department_text("EXECUTION", (3000,), "$0.00", "0%"),
-            " " + "─" * 73, row_text("Machinist", "Ivo", "Opus 5.5", (1000,), "$0.00", "   ▏ (0%)"),
-            row_text("Toolmaker", "Rhea", "Opus 5.5", (2000,), "$0.00", "   ▏ (0%)"), "", "═" * 74,
-            f"{'TOTAL':<38}{'3.0K':>7}{'$0.00':>10}", "By model: ■ Opus 5.5 $0.00"]
+            head_text(), "─" * 82, department_text("EXECUTION", (3000,), "$0.00", "0%", time="20s"),
+            " " + "─" * 81, row_text("Machinist", "Ivo", "Opus 5.5", (1000,), "$0.00", "   ▏ (0%)", time="10s"),
+            row_text("Toolmaker", "Rhea", "Opus 5.5", (2000,), "$0.00", "   ▏ (0%)", time="10s"), "", "═" * 82,
+            total_text((3000,), "$0.00", "20s"), "By model: ■ Opus 5.5 $0.00"]
         expect_lines(payroll_of(state, ["p1"]), expected, "Finance.payroll(['p1']) with a price of 0 for opus")
 
 
 def payroll_order_case() -> None:
-    """Stage 11: ties of cost or tokens sort by label, then by model_label. By model puts each unpriced model last.
+    """Ties of cost or tokens sort by label, then by model_label. By model puts each unpriced model last.
 
     The unpriced models in By model go with the most tokens first, and a tie by label. The records hold each
     tie in the other order: a file in alumni comes first, and Ivo and Ada each have the later model label first.
@@ -1359,30 +1235,31 @@ def payroll_order_case() -> None:
         write_ledger(state, "s1", [period_line(0, "PeriodStart", "p1")])
         prices = {"opus": PAYROLL_PRICES["opus"], "sonnet": PAYROLL_PRICES["sonnet"], "haiku": (1, 1.25, 0.1, 5)}
         (state / "finance.json").write_text(json.dumps(payroll_assignment(prices)))
-        rule = " " + "─" * 73
+        rule = " " + "─" * 81
+        # Each task has 10 s, and each row holds one task.
         expected = [
             "PAYROLL REPORT · p1 · 2026-12-21", "Prices: Claude API skill, as of 2026-11-03", "",
-            f"{'Tokens':>45}{'Cost':>10}", "─" * 74,
-            department_text("DESIGN", (2_500_000,), "$2.00", "33%"), rule,
-            row_text("Architect", "Zeke", "Opus 5.5", (250_000,), "$1.00", "   ███████ (17%)"),
-            row_text("Tech Lead", "Wren", "Opus 5.5", (250_000,), "$1.00", "   ███████ (17%)"),
-            row_text("Principal", "Nell", "Fable 5.2", (1_000_000,), "no price"),
-            row_text("Researcher", "Pia", "Fable 5.2", (1_000_000,), "no price"), "",
-            department_text("EXECUTION", (9_000_000,), "no price"), rule,
-            row_text("Machinist", "Ivo", "Alpha 1", (3_000_000,), "no price"),
-            row_text("Machinist", "Ivo", "Zeta 1", (3_000_000,), "no price"),
-            row_text("Toolmaker", "Rhea", "Fable 5.2", (3_000_000,), "no price"), "",
-            department_text("QC", (3_000_000,), "$4.00", "67%"), rule,
-            row_text("Inspector", "Ada", "Haiku 4.5", (2_000_000,), "$2.00", f"   {'█' * 14} (33%)"),
-            row_text("Inspector", "Ada", "Sonnet 3.5", (1_000_000,), "$2.00", f"   {'█' * 14} (33%)"), "",
-            "═" * 74, f"{'TOTAL':<38}{'14.5M':>7}{'$6.00':>10}",
+            head_text(), "─" * 82,
+            department_text("DESIGN", (2_500_000,), "$2.00", "33%", time="40s"), rule,
+            row_text("Architect", "Zeke", "Opus 5.5", (250_000,), "$1.00", "   ███████ (17%)", time="10s"),
+            row_text("Tech Lead", "Wren", "Opus 5.5", (250_000,), "$1.00", "   ███████ (17%)", time="10s"),
+            row_text("Principal", "Nell", "Fable 5.2", (1_000_000,), "no price", time="10s"),
+            row_text("Researcher", "Pia", "Fable 5.2", (1_000_000,), "no price", time="10s"), "",
+            department_text("EXECUTION", (9_000_000,), "no price", time="30s"), rule,
+            row_text("Machinist", "Ivo", "Alpha 1", (3_000_000,), "no price", time="10s"),
+            row_text("Machinist", "Ivo", "Zeta 1", (3_000_000,), "no price", time="10s"),
+            row_text("Toolmaker", "Rhea", "Fable 5.2", (3_000_000,), "no price", time="10s"), "",
+            department_text("QC", (3_000_000,), "$4.00", "67%", time="20s"), rule,
+            row_text("Inspector", "Ada", "Haiku 4.5", (2_000_000,), "$2.00", f"   {'█' * 14} (33%)", time="10s"),
+            row_text("Inspector", "Ada", "Sonnet 3.5", (1_000_000,), "$2.00", f"   {'█' * 14} (33%)", time="10s"),
+            "", "═" * 82, total_text((14_500_000,), "$6.00", "1m30s"),
             "By model: ■ Haiku 4.5 $2.00 · ■ Opus 5.5 $2.00 · ■ Sonnet 3.5 $2.00 · ■ Fable 5.2 no price · "
             "■ Alpha 1 no price · ■ Zeta 1 no price"]
         expect_lines(payroll_of(state, ["p1"]), expected, "Finance.payroll(['p1']) with ties of cost and of tokens")
 
 
 def payroll_window_case() -> None:
-    """Stage 11: an end in another ledger closes a window, and an end just before a start in its second does not."""
+    """An end in another ledger closes a window, and an end just before a start in its second does not."""
     with payroll_base() as base:
         project, state = new_project(base, "ends")
         chief = save_worker(state, "chief-engineer", "Wes", [], department="office")
@@ -1400,18 +1277,13 @@ def payroll_window_case() -> None:
                 ("q", 24, "the PeriodEnd of q just before its second PeriodStart, in the same second, does not "
                           "close the second window")):
             lines = payroll_of(state, [period], split=True)
-            row = row_text("Chief Engineer", "Wes", "Opus 5.5", (count, 0, 0, 0), "no price", split=True)
+            row = row_text("Chief Engineer", "Wes", "Opus 5.5", (count, 0, 0, 0), "no price", split=True, time="-")
             assert row in lines, f"Finance.payroll(['{period}'], split=True) has no row {row!r}: {what}: {lines}"
 
 
 def chat_time(second: int, millisecond: int = 0) -> str:
     """Return the time text of a transcript line, on the clock of ledger_time: 2026-12-20T09:00:10.001Z."""
     return f"2026-12-20T09:{second // 60:02d}:{second % 60:02d}.{millisecond:03d}Z"
-
-
-def seeded(seed: int) -> tuple[int, int, int, int]:
-    """Return the four token counts of a message with seed: seed, 3 seed, 5 seed, and 7 seed."""
-    return seed, 3 * seed, 5 * seed, 7 * seed
 
 
 def chat_line(second: int, millisecond: int, message_id: str, model: str, seed: int) -> str:
@@ -1441,17 +1313,18 @@ def no_transcript_note(session: str) -> str:
 def office_report(periods: str, rows: list[tuple[str, str, tuple[int, ...]]], notes: list[str]) -> list[str]:
     """Return the report of Finance.payroll with split=True and no prices, with OFFICE as its only block.
 
-    Each row is a worker, a model label, and four counts. The row with the most tokens comes first.
+    Each row is a worker, a model label, and four counts. The row with the most tokens comes first. A transcript
+    run has no wall time, so each time is -.
     """
     total = tuple(sum(counts[number] for _, _, counts in rows) for number in range(4))
-    lines = [f"PAYROLL REPORT · {periods} · {PAYROLL_DAY.isoformat()}", NO_PRICES_LINE, "",
-             f"{'Tokens':>45}{'Input':>9}{'Cache wr':>9}{'Cache rd':>9}{'Output':>9}{'Cost':>10}", "─" * 110]
+    lines = [f"PAYROLL REPORT · {periods} · {PAYROLL_DAY.isoformat()}", NO_PRICES_LINE, "", head_text(split=True),
+             "─" * 118]
     if rows:
-        lines += [department_text("OFFICE", total, "no price", split=True), " " + "─" * 109,
-                  *(row_text("Chief Engineer", worker, model, counts, "no price", split=True)
+        lines += [department_text("OFFICE", total, "no price", split=True, time="-"), " " + "─" * 117,
+                  *(row_text("Chief Engineer", worker, model, counts, "no price", split=True, time="-")
                     for worker, model, counts in rows), ""]
     cost = "no price" if rows else "$0.00"
-    lines += ["═" * 110, f"{'TOTAL':<38}{token_text(sum(total)):>7}{four_fields(total)}{cost:>10}"]
+    lines += ["═" * 118, total_text(total, cost, "-", split=True)]
     if rows:
         lines.append("By model: " + " · ".join(f"■ {model} no price" for _, model, _ in rows))
     return lines + notes
@@ -1471,7 +1344,7 @@ TRANSCRIPT_CHAT = (
 
 
 def payroll_transcript_case() -> None:
-    """Stage 12: a session with ledger lines and no SessionUsage line in a window adds the tokens of its transcript.
+    """A session with ledger lines and no SessionUsage line in a window adds the tokens of its transcript.
 
     The seed of each message is another power of 2, so the counts of a row show each message that counts.
     """

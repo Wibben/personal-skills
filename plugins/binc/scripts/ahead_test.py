@@ -5,18 +5,16 @@ from __future__ import annotations
 
 import contextlib
 import io
-import os
 import re
 import runpy
 import subprocess
 import sys
-import tempfile
 import unicodedata
-from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
-from test_support import CASE_TIMEOUT, case_commit, case_git, case_probe, case_refusal, case_show, case_tool_env
+from test_support import (CASE_TIMEOUT, case_commit, case_environ, case_git, case_probe, case_refusal, case_repo,
+                          case_show, case_tool_env, end_selftest, run_cases)
 
 # Each case makes its own git repository and its own BINC_HOME in a temporary folder, and runs ahead.py as a
 # command, so the cases do not depend on how the code is split. One case runs ahead.py in this process, so that
@@ -24,8 +22,6 @@ from test_support import CASE_TIMEOUT, case_commit, case_git, case_probe, case_r
 
 CASE_SCRIPT = Path(__file__).resolve().with_name("ahead.py")
 CASE_TOOL = Path(__file__).resolve().parents[1] / "tools" / "binc"
-CASE_NAME = "Ahead Tester"
-CASE_EMAIL = "ahead@example.com"
 CASE_PLAN_NAME = "demo_plan.md"
 CASE_SUMMARY = re.compile(r"ahead: landed (\d+) files?, merged (\d+), (\d+) conflicts?")
 CASE_PATH_LINE = re.compile(r"(landed|merged|conflict): (.+)")
@@ -41,18 +37,6 @@ def case_edit(text: str, changes: dict[int, str]) -> str:
     for k, line in changes.items():
         lines[k - 1] = line + "\n"
     return "".join(lines)
-
-
-def case_repo(folder: Path, files: dict[str, str | bytes]) -> Path:
-    """Make the main tree <folder>/main with HEAD on main, and the commit Base with files."""
-    repo = folder / "main"
-    repo.mkdir(parents=True)
-    case_git(repo, "init", "-q")
-    case_git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
-    case_git(repo, "config", "user.name", CASE_NAME)
-    case_git(repo, "config", "user.email", CASE_EMAIL)
-    case_commit(repo, "Base", {"README.md": "start\n", **files})
-    return repo
 
 
 def case_plan(folder: Path, name: str = CASE_PLAN_NAME) -> Path:
@@ -230,19 +214,6 @@ def case_refused(folder: Path, repo: Path, args: list[str], what: str, pattern: 
     after = case_snapshot(repo, trees)
     changed = [f"{key} was {before[key]!r} and is {after[key]!r}" for key in before if before[key] != after[key]]
     assert not changed, f"{what}: the refusal changed {'; '.join(changed)}"
-
-
-@contextlib.contextmanager
-def case_environ(folder: Path) -> Iterator[None]:
-    """Give this process the environment of case_run, and restore the old environment at the end."""
-    old, new = dict(os.environ), case_tool_env(folder)
-    os.environ.clear()
-    os.environ.update(new)
-    try:
-        yield
-    finally:
-        os.environ.clear()
-        os.environ.update(old)
 
 
 def start_test(folder: Path) -> None:
@@ -606,24 +577,11 @@ def land_kind_change_test(folder: Path) -> None:
 
 
 def selftest() -> None:
-    failed: list[str] = []
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp).resolve()
-        for case in (start_test, start_refusal_test, land_landed_test, land_merged_test, land_conflict_test,
-                     land_rename_test, land_empty_test, land_refusal_test, land_before_write_test, tool_test,
-                     stage_number_test, land_name_stage_test, land_copy_test, git_failure_test,
-                     land_kind_change_test):
-            folder = root / case.__name__
-            folder.mkdir()
-            try:
-                case(folder)
-            except (Exception, SystemExit) as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"ahead: FAIL {case.__name__}: {detail}", file=sys.stderr)
-    if failed:
-        sys.exit(f"ahead: selftest failed: {', '.join(failed)}")
-    print("ahead: selftest passed")
+    failed = run_cases("ahead", (start_test, start_refusal_test, land_landed_test, land_merged_test,
+                                 land_conflict_test, land_rename_test, land_empty_test, land_refusal_test,
+                                 land_before_write_test, tool_test, stage_number_test, land_name_stage_test,
+                                 land_copy_test, git_failure_test, land_kind_change_test), folders=True)
+    end_selftest("ahead", failed)
 
 
 if __name__ == "__main__":

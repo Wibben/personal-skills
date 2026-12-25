@@ -6,9 +6,8 @@
 
 'use strict'
 
-const fs = require('fs')
 const path = require('path')
-const { Worker, isMainThread, parentPort, workerData } = require('worker_threads')
+const { loadWorkflow, runCases, stubParallel, stubPipeline } = require('./workflow_harness')
 
 const WORKFLOW = process.env.QC_WORKFLOW || path.join(__dirname, '..', 'skills', 'qc', 'workflow.js')
 // A wrong build can wait forever, so each case has a time limit. Each case runs in a worker thread, and the main
@@ -159,9 +158,7 @@ function long(start, length) {
 // stub.turns(call) gives the number of event-loop turns that a call takes. The default is 1.
 // Each call records its schema, and a start number and an end number from one counter.
 async function runWorkflow(args, stub = {}) {
-  const text = fs.readFileSync(WORKFLOW, 'utf8').replace('export const meta', 'const meta')
-  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
-  const workflow = new AsyncFunction('args', 'agent', 'parallel', 'pipeline', 'phase', 'log', text)
+  const workflow = loadWorkflow(WORKFLOW)
   const calls = []
   const logs = []
   let counter = 0
@@ -183,26 +180,10 @@ async function runWorkflow(args, stub = {}) {
     return custom || stubReply(call, keys)
   }
 
-  function parallel(thunks) {
-    return Promise.all(thunks.map(thunk => (async () => thunk())().catch(() => null)))
-  }
-
-  function pipeline(items, ...stages) {
-    return Promise.all(items.map(async (item, index) => {
-      let value = item
-      try {
-        for (const stage of stages) value = await stage(value, item, index)
-      } catch (error) {
-        return null
-      }
-      return value
-    }))
-  }
-
   let result = null
   let error = null
   try {
-    result = await workflow(args, agent, parallel, pipeline, () => {}, message => logs.push(message))
+    result = await workflow(args, agent, stubParallel, stubPipeline, () => {}, message => logs.push(message))
   } catch (thrown) {
     error = thrown
   }
@@ -1386,18 +1367,23 @@ function sameList(got, want) {
   return Array.isArray(got) && got.length === want.length && got.every((item, index) => sameObject(item, want[index]))
 }
 
-// The notes JSON of a judging prompt, or null. The top-level list ends at the first "]" at the start of a line.
-function promptNotes(prompt) {
-  const marker = prompt.indexOf("The crew's notes, as JSON:")
-  if (marker < 0) return null
-  const start = prompt.indexOf('[', marker)
-  const end = prompt.indexOf('\n]', start)
+// The JSON on the lines after the last line of prompt that holds marker, up to the text end, or up to the end of
+// prompt when end is not given. null when the marker or the end is missing, or when the text is no JSON.
+function jsonAfter(prompt, marker, end) {
+  const at = prompt.lastIndexOf(marker)
+  if (at < 0) return null
+  const start = prompt.indexOf('\n', at) + 1
+  const stop = end === undefined ? prompt.length : prompt.indexOf(end, start)
+  if (start === 0 || stop < 0) return null
   try {
-    return JSON.parse(prompt.slice(start, end + 2))
+    return JSON.parse(prompt.slice(start, stop))
   } catch (error) {
     return null
   }
 }
+
+// The notes JSON of a judging prompt, or null. The JSON text has no empty line, so it ends at the first one.
+const promptNotes = prompt => jsonAfter(prompt, "The crew's notes, as JSON:", '\n\n')
 
 // Check that the missing_work items of the schema of a call require the string source, and its out_of_scope items do not.
 function checkSourceSchema(check, name, call) {
@@ -1476,28 +1462,10 @@ function setEdits(label, size = 2) {
 }
 
 // The edits JSON of a judging prompt, or null.
-function promptEdits(prompt) {
-  const marker = prompt.indexOf("The crew's edits, as JSON")
-  const end = prompt.indexOf("\n\nThe crew's notes, as JSON:")
-  if (marker < 0 || end < marker) return null
-  try {
-    return JSON.parse(prompt.slice(prompt.indexOf('\n', marker) + 1, end))
-  } catch (error) {
-    return null
-  }
-}
+const promptEdits = prompt => jsonAfter(prompt, "The crew's edits, as JSON", "\n\nThe crew's notes, as JSON:")
 
 // The edits JSON at the end of a merge prompt, or null.
-function mergeEdits(prompt) {
-  const marker = 'The edits, as JSON:\n'
-  const at = prompt.lastIndexOf(marker)
-  if (at < 0) return null
-  try {
-    return JSON.parse(prompt.slice(at + marker.length))
-  } catch (error) {
-    return null
-  }
-}
+const mergeEdits = prompt => jsonAfter(prompt, 'The edits, as JSON:')
 
 // The text of step number of the numbered list of a prompt, up to the next step. Empty when either step is missing.
 function promptStep(prompt, number) {
@@ -2338,61 +2306,4 @@ const CASES = [
   ['part-crews-review', partCrewsReview],
 ]
 
-function withTimeout(promise) {
-  let timer
-  const limit = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`the case did not end in ${CASE_TIMEOUT_MS} ms`)), CASE_TIMEOUT_MS)
-  })
-  return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
-}
-
-// Run the case with this name in this thread, and return its problems.
-async function caseProblems(name) {
-  const [, run] = CASES.find(([caseName]) => caseName === name)
-  const problems = []
-  const check = (condition, detail) => {
-    if (!condition) problems.push(detail)
-  }
-  try {
-    await withTimeout(run(check))
-  } catch (error) {
-    problems.push(`the case throws ${error && error.stack ? error.stack.split('\n')[0] : error}`)
-  }
-  return problems
-}
-
-// Run the case with this name in a worker thread, and return its problems. A wrong build can loop on promises that are
-// already settled. That loop blocks each timer of its thread, so the timer of this thread stops the worker.
-function caseInWorker(name) {
-  return new Promise(resolve => {
-    const worker = new Worker(__filename, { workerData: { name } })
-    let timer = null
-    const finish = problems => {
-      clearTimeout(timer)
-      worker.terminate()
-      resolve(problems)
-    }
-    timer = setTimeout(() => finish([`the case did not end in ${WORKER_TIMEOUT_MS} ms, and its own time limit did not stop it`]), WORKER_TIMEOUT_MS)
-    worker.on('message', finish)
-    worker.on('error', error => finish([`the worker throws ${error && error.message}`]))
-    worker.on('exit', code => finish([`the worker exits with code ${code} and no result`]))
-  })
-}
-
-async function main() {
-  const failed = []
-  for (const [name] of CASES) {
-    const problems = await caseInWorker(name)
-    if (problems.length) failed.push(name)
-    for (const problem of problems) console.error(`qc_workflow: FAIL ${name}: ${problem}`)
-  }
-  if (failed.length) {
-    console.error(`qc_workflow: selftest failed: ${failed.join(', ')}`)
-    process.exitCode = 1
-    return
-  }
-  console.log('qc_workflow: selftest passed')
-}
-
-if (isMainThread) main()
-else caseProblems(workerData.name).then(problems => parentPort.postMessage(problems))
+runCases(__filename, 'qc_workflow', CASES, { caseMs: CASE_TIMEOUT_MS, workerMs: WORKER_TIMEOUT_MS })

@@ -15,12 +15,13 @@ from binc_state import (  # noqa: E402
     find_skill, git_common_dir, main_worktree, tree_of, instance_info, primary_of, primary_dir, state_dir,
     session_tree, use_instance,
 )
+from test_support import case_commit, case_git, case_init, end_selftest, run_cases  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().with_name("binc_state.py")
 
 
 def state_folder_case(base: Path, root: Path) -> None:
-    """Step 8c: a path inside a state folder gives that state folder.
+    """A path inside a state folder gives that state folder.
 
     BINC_HOME is base/home, and root is the state folder of a project under it.
     """
@@ -58,7 +59,7 @@ def state_folder_case(base: Path, root: Path) -> None:
 
 
 def instance_cases(base: Path, repo: Path, root: Path) -> list[str]:
-    """Step 10a: the instances of one project. Return the names of the failed cases.
+    """The instances of one project. Return the names of the failed cases.
 
     repo is the main worktree, base / "demo-linked" its linked worktree, and root
     the state folder of the primary instance under BINC_HOME. The cases run in
@@ -68,7 +69,6 @@ def instance_cases(base: Path, repo: Path, root: Path) -> list[str]:
     review = root.with_name(root.name + "-review")
     build = root.with_name(root.name + "-build")
     os.environ.pop("BINC_SESSION", None)
-    failed: list[str] = []
 
     def record(session: str) -> Path:
         return root / "sessions" / session
@@ -142,7 +142,8 @@ def instance_cases(base: Path, repo: Path, root: Path) -> list[str]:
             assert primary_dir(where) == root, f"primary_dir({where}) gives {primary_dir(where)}, not {root}"
 
     def inside_state_case() -> None:
-        # The rule of Step 8c comes first, and a path inside BINC_HOME does not read the session.
+        # The rule that a path inside a state folder gives that state folder comes first, and a path inside
+        # BINC_HOME does not read the session.
         got = state_dir(review / "personnel", "s2")
         assert got == review, f"state_dir(<review>/personnel, 's2') gives {got}, not {review}"
         got = state_dir(root / "personnel", "s1")
@@ -315,21 +316,16 @@ def instance_cases(base: Path, repo: Path, root: Path) -> list[str]:
             info = json.loads((root.with_name(f"{root.name}-{name}") / "instance.json").read_text())
             assert info["name"] == name and "tree" not in info, f"instance.json of {name}: {info}"
 
-    for case in (review_case, record_case, own_tree_case, helpers_case, primary_case, inside_state_case,
-                 second_session_case, tree_update_case, switch_case, back_to_primary_case, refusal_case,
-                 env_session_case, session_tree_case, cli_case, concurrent_case):
-        try:
-            case()
-        except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
-            failed.append(case.__name__)
-            detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-            print(f"binc_state: FAIL {case.__name__}: {detail}", file=sys.stderr)
+    failed = run_cases("binc_state", (review_case, record_case, own_tree_case, helpers_case, primary_case,
+                                      inside_state_case, second_session_case, tree_update_case, switch_case,
+                                      back_to_primary_case, refusal_case, env_session_case, session_tree_case,
+                                      cli_case, concurrent_case))
     os.environ.pop("BINC_SESSION", None)
     return failed
 
 
 def stray_folder_case(base: Path, repo: Path, root: Path) -> None:
-    """Stage 3: a folder outside git, in a session whose ledger is in another project, gives that project.
+    """A folder outside git, in a session whose ledger is in another project, gives that project.
 
     BINC_HOME is base/home. root is the primary state folder of repo, and
     root-review is its secondary instance from instance_cases.
@@ -388,7 +384,7 @@ def stray_folder_case(base: Path, repo: Path, root: Path) -> None:
 
 
 def stray_own_wins_case(base: Path, repo: Path, root: Path) -> None:
-    """Stage 3 QC: a session whose ledger is in the own project of a stray folder, and in others, gives None."""
+    """A session whose ledger is in the own project of a stray folder, and in others, gives None."""
     from binc_state import project_dir, stray_project
     home = base / "home"
     stray = base / "stray-own"
@@ -415,7 +411,7 @@ def stray_own_wins_case(base: Path, repo: Path, root: Path) -> None:
 
 
 def stray_help_case(base: Path, repo: Path, root: Path) -> None:
-    """Stage 3 QC: in a stray folder, binc with no command or an unknown command prints the help and exits 2."""
+    """In a stray folder, binc with no command or an unknown command prints the help and exits 2."""
     home = base / "home"
     stray = base / "stray-help"
     stray.mkdir(exist_ok=True)
@@ -439,7 +435,7 @@ def stray_help_case(base: Path, repo: Path, root: Path) -> None:
 
 
 def config_dir_case(base: Path, repo: Path, root: Path) -> None:
-    """Stage 10: claude_config_dir gives CLAUDE_CONFIG_DIR, or else ~/.claude, and find_skill looks there."""
+    """claude_config_dir gives CLAUDE_CONFIG_DIR, or else ~/.claude, and find_skill looks there."""
     import binc_state
 
     claude_config_dir = vars(binc_state).get("claude_config_dir")
@@ -469,17 +465,87 @@ def config_dir_case(base: Path, repo: Path, root: Path) -> None:
                 os.environ[key] = value
 
 
-def selftest() -> None:
-    def git(*args: str, cwd: Path) -> None:
-        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+def changed_paths_case(base: Path, repo: Path, root: Path) -> None:
+    """changed_paths gives each changed path of a tree one time, and both paths of a rename.
 
+    The tree has a changed file, an untracked file with a space in its name, a rename in the index, and a rename
+    in the worktree after git add -N. An untracked file at the old path of the index rename gives that path two
+    times in git status.
+    """
+    import binc_state
+
+    changed_paths = vars(binc_state).get("changed_paths")
+    assert callable(changed_paths), "binc_state.py has no function changed_paths"
+    tree = case_init(base / "changed-paths")
+    case_git(tree, "config", "status.renames", "true")
+    case_commit(tree, "Base", {"a.txt": "a\n", "b.txt": "one\ntwo\nthree\nfour\n",
+                               "c.txt": "five\nsix\nseven\neight\n"})
+    assert changed_paths(tree) == [], f"changed_paths of a clean tree gives {changed_paths(tree)}, not []"
+    (tree / "a.txt").write_text("a\nmore\n")
+    case_git(tree, "mv", "b.txt", "b2.txt")
+    (tree / "b.txt").write_text("new\n")
+    (tree / "c.txt").rename(tree / "c2.txt")
+    case_git(tree, "add", "-N", "c2.txt")
+    (tree / "new").mkdir()
+    (tree / "new" / "sp ace.txt").write_text("u\n")
+    status = case_git(tree, "status", "--porcelain=v1", "-uall").splitlines()
+    assert "R  b.txt -> b2.txt" in status and " R c.txt -> c2.txt" in status, \
+        f"the fixture has no rename in the index and in the worktree: {status}"
+    got = changed_paths(tree)
+    expected = ["a.txt", "b2.txt", "b.txt", "c2.txt", "c.txt", "new/sp ace.txt"]
+    assert isinstance(got, list) and all(isinstance(path, str) for path in got), \
+        f"changed_paths does not give a list of str: {got!r}"
+    assert sorted(got) == sorted(expected) and len(got) == len(expected), \
+        f"changed_paths gives {got}, not each of {expected} one time. git status: {status}"
+
+
+def write_whole_failure_case(base: Path, repo: Path, root: Path) -> None:
+    """write_whole leaves no temporary file when the write or the rename into place fails.
+
+    The error goes to the caller, and the file at the path keeps its old text.
+    """
+    from binc_state import write_whole
+
+    folder = base / "write-whole"
+    folder.mkdir()
+    target = folder / "map.json"
+    write_whole(target, "old\n")
+    assert sorted(os.listdir(folder)) == ["map.json"] and target.read_text() == "old\n", \
+        f"a write_whole that succeeds leaves {sorted(os.listdir(folder))}, or writes {target.read_text()!r}"
+
+    blocked = folder / "blocked"
+    (blocked / "inside").mkdir(parents=True)
+    try:
+        write_whole(blocked, "new\n")
+    except OSError:
+        pass
+    else:
+        raise AssertionError(f"write_whole to {blocked}, a folder that is not empty, raises no OSError")
+    left = sorted(os.listdir(folder))
+    assert left == ["blocked", "map.json"], \
+        f"a write_whole whose rename into place fails leaves the files {left}, not only blocked and map.json"
+    assert os.listdir(blocked) == ["inside"], f"the failed rename changed the folder blocked: {os.listdir(blocked)}"
+
+    try:
+        write_whole(target, "bad \udc80 text\n")
+    except Exception:  # noqa: BLE001  # the encoder of write_text refuses the lone surrogate
+        pass
+    else:
+        raise AssertionError("write_whole of a text that cannot be encoded raises no error")
+    left = sorted(os.listdir(folder))
+    assert left == ["blocked", "map.json"] and target.read_text() == "old\n", \
+        f"a write_whole whose write fails leaves the files {left}, not only blocked and map.json, or changes " \
+        f"map.json to {target.read_text()!r}"
+
+
+def selftest() -> None:
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp).resolve()
         repo = base / "demo"
         (repo / "sub" / "deeper").mkdir(parents=True)
-        git("init", "-q", cwd=repo)
-        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x", cwd=repo)
-        git("worktree", "add", "-q", str(base / "demo-linked"), cwd=repo)
+        case_init(repo)
+        case_commit(repo, "x", {})
+        case_git(repo, "worktree", "add", "-q", str(base / "demo-linked"))
         os.environ["BINC_HOME"] = str(base / "home")
         root = state_dir(repo)
         assert root.parent == base / "home", root
@@ -488,13 +554,9 @@ def selftest() -> None:
         assert state_dir(base / "demo-linked") == root, "a linked worktree gives another folder"
         state_folder_case(base, root)
         failed = instance_cases(base, repo, root)
-        for case in (stray_folder_case, stray_own_wins_case, stray_help_case, config_dir_case):
-            try:
-                case(base, repo, root)
-            except Exception as error:  # noqa: BLE001  # report each failing case, then fail once
-                failed.append(case.__name__)
-                detail = str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
-                print(f"binc_state: FAIL {case.__name__}: {detail}", file=sys.stderr)
+        failed += run_cases("binc_state", (stray_folder_case, stray_own_wins_case, stray_help_case, config_dir_case,
+                                           changed_paths_case, write_whole_failure_case),
+                            base, repo, root)
         os.environ["BINC_HOME"] = str(base / "other")
         assert state_dir(repo).parent == base / "other", "BINC_HOME does not move the folder"
 
@@ -505,9 +567,7 @@ def selftest() -> None:
         os.environ["CLAUDE_CONFIG_DIR"] = str(config)
         assert find_skill("debugging", base / "no-repo") == synced, "a synced skill was not found"
         assert find_skill("staged-plan", base / "no-repo") is None, "a missing skill was found"
-    if failed:
-        sys.exit(f"binc_state: selftest failed: {', '.join(failed)}")
-    print("binc_state: selftest passed")
+    end_selftest("binc_state", failed)
 
 
 if __name__ == "__main__":

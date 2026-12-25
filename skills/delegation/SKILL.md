@@ -1,6 +1,8 @@
 ---
 name: delegation
 description: "Brief, run, and judge subagents and multi-agent workflows. Covers what a brief holds, what a worker reports, and why a worker never judges its own work. Also covers the judge's model, judge bias, and when to resume or restart a worker. Use before you write a prompt for a subagent, start a crew of agents, or review agent output. Trigger words: subagent, agent prompt, delegate, crew, workflow, fan out, parallel agents, judge, reviewer agent."
+metadata:
+  version: "1.0.0"
 ---
 
 # Delegation
