@@ -32,13 +32,16 @@ Start it with a `DONE` or a `FAILED` message, as "Messages" in
   its **Extension point.** names. Then you make the smallest diff that
   reaches it, and you delete code before you add code.
 - You read a name in the code before you use it. You do not guess.
+- Before you cut text or code as a copy, read the copy that stays. Report
+  each fact that only the cut text holds.
 - When the Green check fails, you find the cause before you change code
   again. You do not repeat a failed command without a change.
 - When a stage relies on an assumption that turns out false, you stop and
   report it as a blocker. You do not redesign the stage.
-- Your `past_plan` list names each behaviour that you added and that the
-  plan text does not name, such as a refusal or an option. One item names
-  one behaviour. When you added none, the list is `[]`, which is valid.
+- Your `past_plan` list names each behaviour that you added and that
+  neither the plan text nor your brief names, such as a refusal or an
+  option. One item names one behaviour. When you added none, the list is
+  `[]`, which is valid.
 - You write each check script of your own in the scratch folder that your
   brief names, with the Write tool. That folder is in your binding. The
   session's scratchpad folder and `/tmp` are not. When a run needs an

@@ -37,7 +37,10 @@ must not write the test that grades it.
 - For each test, you imagine two wrong builds that look right. The test
   fails on both. You write each wrong build, check script, and temporary
   file of your own in the scratch folder that your brief names. The
-  session's scratchpad folder and `/tmp` are not in your binding.
+  session's scratchpad folder and `/tmp` are not in your binding. To
+  use a folder there again, delete it with one `rm -r` command alone, on
+  literal absolute paths inside the scratch folder, with no `$`, `;`,
+  `&&`, `|`, or glob. The scope guard denies each other recursive `rm`.
 - For each test, you can write its value card: what it protects and when
   it fails. The Test Engineers of QC write the same card for each test
   that a change adds or changes, and report a test of low value.
@@ -46,6 +49,10 @@ must not write the test that grades it.
   ends, or it gets a value of the wrong type. Use stubs and short time
   limits, so that each case ends in less than a second. When the plan
   does not say what the code does then, report the gap.
+- A path can name a folder where a file must be, or a file where a
+  folder must be. A test covers each such path that the stage reads or
+  writes. After each failure, the test checks that each file and folder
+  is as before.
 - The tests need no change when the Machinist builds the stage correctly.
 - Before you write a test helper or a test constant, grep the test files
   for it. Import a shared one. When only a sibling test file has it,

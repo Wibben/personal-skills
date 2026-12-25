@@ -618,6 +618,9 @@ def scratch_rm_case(base: Path) -> list[str]:
         assert output.get("permissionDecision") == "deny" and "holds `rm -r`" in reason, \
             f"{why}: the guard must deny {command!r} of {agent_id}, with the cwd {cwd}, for `rm -r`, and it gives " \
             f"{result}"
+        hint = "To delete a folder inside your scratch folder" in reason
+        assert hint == (owner is not None), \
+            f"{why}: the denial must name the allowed rm -r form only for a bound worker, and its reason is {reason!r}"
         expected = {"event": "ScopeDenied", "agent_id": agent_id, "worker": owner, "tool": "Bash",
                     "unsafe": ["rm -r"], "command": command[:200]}
         assert len(added) == 1 and {key: added[0].get(key) for key in expected} == expected, \

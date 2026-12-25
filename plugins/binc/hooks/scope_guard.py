@@ -131,6 +131,9 @@ class ScopeGuard:
                   "the whole command, heredoc text included. Write a file with the Edit or the Write tool, never with "
                   "a script inside a Bash command. Only the Chief Engineer runs such a command. Report what you need "
                   "as a blocker.")
+        if binding is not None and found == ["rm -r"]:
+            reason += (" To delete a folder inside your scratch folder, run one rm -r command alone, on literal "
+                       "absolute paths inside it: no $, ~, or glob, and no ;, &&, |, or line break.")
         return self.deny(state, binding, "Bash", command[:200], reason, **{key: found})
 
     def in_own_scratch(self, command: str, state: Path, binding: dict, cwd: Path) -> bool:

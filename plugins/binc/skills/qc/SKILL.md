@@ -530,9 +530,11 @@ the tree of the session:
 commit exists. So the review runs while the Green check runs. A stage
 shift follows "Run a shift", with these differences:
 
-- **The scope** of step 3 has the heading "Commands". Copy each test
-  command of the stage's **Green:** line under it. An Inspector runs no
-  command, so it takes the command of each proof from there.
+- **The scope** of step 3 has the heading "Commands". Copy each command
+  of the stage's **Green:** line under it, a `cmp` or a `grep` too, not
+  only the tests. An Inspector runs no command, so it takes the command
+  of each proof from there. The Chief Inspector rates an edit that makes
+  one of these commands fail as WORSE.
 - **`green`** is one more argument of step 6: the command that runs the
   Green script. The workflow runs it once, in one call of the Chief
   Inspector, while the Inspectors review. No judging call starts before

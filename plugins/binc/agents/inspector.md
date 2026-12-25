@@ -58,8 +58,9 @@ case lowers your share.
   `python.md` requires `params: XyzParams | None = None`,
   also when `XyzParams()` raises.
 - Do not put two fixes in one edit.
-- Do not delete or weaken a test, unless the scope says that the Client
-  approved it.
+- Do not delete or weaken a test or an assertion, unless the scope says
+  that the Client approved it. An assertion that a later assertion
+  implies is still an assertion: put it in a note.
 
 Read your personnel file first, and end with your performance report.
 Follow the company policy in `policy.md`. Your personnel file gives its path.

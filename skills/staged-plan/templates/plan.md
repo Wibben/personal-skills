@@ -73,7 +73,9 @@ a viewer sees. → #41."
 <!--
 Existing functions, types, config keys, routes, components, files, and
 earlier work that solves a similar problem. List each entry point and each
-caller of the code that the plan changes, also in other folders.
+caller of the code that the plan changes, also in other folders and in the
+tests. Name each test that overrides or wraps a function that a stage
+removes or moves.
 
 Example: "The server's budget rollup is the only place costs are totalled.
 A viewer response drops the rollup's price fields. It does not compute

@@ -54,7 +54,11 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
    heading, the plan path, and the path of its scratch folder. Then run
    `binc hr bound <worker>`. When it reports, run its tests
    once. Each one must fail, with the failure that names the missing
-   behaviour. A stage with no testable behaviour, such as docs only, skips
+   behaviour. When its report names a gap, such as a case that no test
+   can reach or a case that the plan does not decide, act on it before
+   the build. Put the seam that a test needs in the Machinist's brief, or
+   ask the Client. Resume the Toolmaker with each decision, so that a
+   test checks it and fails before the build. A stage with no testable behaviour, such as docs only, skips
    this step. The test globs come from the place that the plan's
    "Staging" section names. When it names none, use the test file that the
    project tracks for the code of the stage, such as `hr_test.py` for
@@ -112,8 +116,9 @@ tiger teams, as [Tiger teams](#tiger-teams) describes.
      falls under one bullet of the message. Before
      you commit, get a cold read. Write the draft message and the output
      of `git diff --cached` to two files in `<state>/handoffs/<stage>/`.
-     Start one Inspector with the two paths,
-     because an Inspector has no shell. It checks that each line of the message is true of the diff, and that
+     Start one Inspector with the two paths and the tree of the stage,
+     because an Inspector has no shell. The main tree can be at another
+     commit. It checks that each line of the message is true of the diff, and that
      the message leaves out no change. A fresh reader catches what the
      draft left out. Fix
      the message from its report. Then run
