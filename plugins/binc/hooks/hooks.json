@@ -4,28 +4,28 @@
     "SessionStart": [
       {
         "hooks": [
-          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/binc_path.py\"", "timeout": 10}
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run_python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/binc_path.py\"", "timeout": 10}
         ]
       }
     ],
     "SubagentStart": [
       {
         "hooks": [
-          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run_python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
         ]
       }
     ],
     "SubagentStop": [
       {
         "hooks": [
-          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run_python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run_python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
         ]
       }
     ],
@@ -33,33 +33,33 @@
       {
         "matcher": "Bash",
         "hooks": [
-          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/scope_guard.py\"", "timeout": 30},
-          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run_python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/scope_guard.py\"", "timeout": 30},
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run_python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
         ]
       },
       {
         "matcher": "Edit|Write|NotebookEdit|SendMessage",
         "hooks": [
-          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/scope_guard.py\"", "timeout": 30}
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run_python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/scope_guard.py\"", "timeout": 30}
         ]
       }
     ],
     "PostToolUse": [
       {
         "hooks": [
-          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run_python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
         ]
       },
       {
         "hooks": [
-          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_inbox.py\"", "timeout": 10}
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run_python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_inbox.py\"", "timeout": 10}
         ]
       }
     ],
     "PostToolUseFailure": [
       {
         "hooks": [
-          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
+          {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run_python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/hr_ledger.py\"", "timeout": 30}
         ]
       }
     ]

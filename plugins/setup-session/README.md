@@ -72,7 +72,11 @@ resume a session (`--resume` or `--continue`), and after a compaction
 When it installs a skill, the hook asks Claude Code to re-scan skills
 (`reloadSkills`), so the skill works in the same session. When it changes a
 rule, it adds the new rule text to the session too. The hook needs `git` and
-`python3`. It never fails the session: problems show as one warning line.
+Python 3.9 or newer. `hooks/run_python.sh` finds it, also when an active
+virtual environment puts an older `python3` first on the `PATH`.
+`RUN_PYTHON_DIRS` overrides the list of folders that it checks after the
+`PATH`. The hook
+never fails the session: problems show as one warning line.
 
 ## When the clone updates
 

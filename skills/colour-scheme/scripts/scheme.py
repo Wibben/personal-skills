@@ -101,6 +101,11 @@ def oklab(hex_value):
             0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
 
 
+def distance(p, q):
+    """Return the Euclidean distance between two Oklab points, on Python 3.7 too."""
+    return math.sqrt(sum((x - y) ** 2 for x, y in zip(p, q)))
+
+
 def oklch(hex_value):
     L, a, b = oklab(hex_value)
     return L, math.hypot(a, b), math.degrees(math.atan2(b, a)) % 360
@@ -206,7 +211,7 @@ def neighbours(combos, cid):
         added = [c for c in members if c not in page]
         if other == cid or not shared or not added:
             continue
-        novelty = sum(min(math.dist(a["oklab"], p["oklab"]) for p in page) for a in added) / len(added)
+        novelty = sum(min(distance(a["oklab"], p["oklab"]) for p in page) for a in added) / len(added)
         # The most chromatic shared colour is the most recognisable bridge.
         bridge = max(shared, key=lambda c: c["oklch"][1])
         result.append((novelty, other, bridge, added))
@@ -498,9 +503,9 @@ def main(argv):
             ids = random.Random(args.seed).sample(ids, min(args.count, len(ids)))
         elif args.command == "near":
             target = oklab(args.hex)
-            nearest = sorted(colours, key=lambda c: math.dist(c["oklab"], target))[:3]
+            nearest = sorted(colours, key=lambda c: distance(c["oklab"], target))[:3]
             print("nearest: " + " · ".join(
-                f"{c['name']} {c['hex']} (ΔE {math.dist(c['oklab'], target) * 100:.1f})" for c in nearest))
+                f"{c['name']} {c['hex']} (ΔE {distance(c['oklab'], target) * 100:.1f})" for c in nearest))
             rank = {c["id"]: i for i, c in enumerate(nearest)}
             ids = sorted((cid for cid in ids if any(c["id"] in rank for c in combos[cid])),
                          key=lambda cid: min(rank.get(c["id"], 9) for c in combos[cid]))

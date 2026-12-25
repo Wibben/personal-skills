@@ -7,8 +7,8 @@ without a bin/ folder, which claude.ai refuses in an uploaded plugin.
 
 A plugin that claude.ai syncs loses the executable bit on its files. So the
 hook does not put tools/ on the PATH. It writes a launcher, next to the env
-file, that runs tools/binc with python3, and puts the launcher's folder on
-the PATH.
+file, that runs tools/binc through hooks/run_python.sh, and puts the
+launcher's folder on the PATH.
 
 The hook also reads the session_id of its input, and writes it as
 BINC_SESSION. So a binc command finds the instance that its session uses,
@@ -26,14 +26,16 @@ import shlex
 import sys
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parent.parent / "tools"
+HOOKS = Path(__file__).resolve().parent
+TOOLS = HOOKS.parent / "tools"
 
 
 def write_launcher(folder: Path, tools: Path) -> None:
-    """Write folder/binc, which runs tools/binc with python3 whatever its file mode."""
+    """Write folder/binc, which runs tools/binc through run_python.sh whatever the file mode of either."""
     folder.mkdir(parents=True, exist_ok=True)
     launcher = folder / "binc"
-    launcher.write_text(f'#!/bin/sh\nexec python3 -I {shlex.quote(str(tools / "binc"))} "$@"\n')
+    run_python = shlex.quote(str(HOOKS / "run_python.sh"))
+    launcher.write_text(f'#!/bin/sh\nexec sh {run_python} {shlex.quote(str(tools / "binc"))} "$@"\n')
     launcher.chmod(0o755)
 
 

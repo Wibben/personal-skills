@@ -47,7 +47,7 @@ BINC_QUESTION = (
     "user once, with AskUserQuestion, whether to install it. binc is an engineering subcontractor in "
     "one plugin: a Chief Engineer routes each brief to Design, Execution, QC, Debug, and Project "
     "Management. The answer also covers circle-back, a plugin that lists each decision that waits for "
-    "the user above the prompt. Then save the answer with `python3 -I {hook} --binc yes` or "
+    "the user above the prompt. Then save the answer with `{python} -I {hook} --binc yes` or "
     "`--binc no`. With yes, binc loads at the next session start. Do not ask again in this session."
 )
 QUOTED_VALUE = re.compile(r"""(?P<key>[ \t]*[\w-]+:[ \t]+)(?P<q>["'])(?P<value>.*)(?P=q)(?P<cr>\r?)""")
@@ -349,7 +349,7 @@ def _sync_binc_link(config, clone, choice, ids, write):
         return [], [], None
     if choice is None:
         present = any(i.startswith(BINC + "@") for i in ids) or link.is_symlink() or link.exists()
-        return [], [], None if present else BINC_QUESTION.format(hook=Path(__file__).resolve())
+        return [], [], None if present else BINC_QUESTION.format(python=sys.executable, hook=Path(__file__).resolve())
     changes, warnings = _link(BINC, source, link, write)
     return changes, warnings, None
 

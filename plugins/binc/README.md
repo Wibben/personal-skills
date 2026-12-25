@@ -52,7 +52,10 @@ installs them on each machine. binc looks for each skill in this
 repository, in `~/.claude/skills/`, and in the plugins that claude.ai
 syncs or that you installed.
 
-binc also needs `git`, and `python3` for its hooks. `binc qc metrics`
+binc also needs `git`, and Python 3.9 or newer for its hooks.
+`hooks/run_python.sh` finds it, also when an active virtual environment
+puts an older `python3` first on the `PATH`. `RUN_PYTHON_DIRS` overrides
+the list of folders that it checks after the `PATH`. `binc qc metrics`
 needs `uv`, or `lizard` on the path. GitHub tickets need the `gh` CLI.
 
 ## Options
@@ -73,7 +76,8 @@ A SessionStart hook puts the `binc` command on the Bash `PATH`, in the
 main session and in subagents. claude.ai refuses a plugin with a `bin/`
 folder, so binc keeps the command in `tools/`. A plugin that claude.ai
 syncs loses the executable bit, so the hook does not put `tools/` itself
-on the `PATH`. It writes a launcher that runs `tools/binc` with `python3`.
+on the `PATH`. It writes a launcher that runs `tools/binc` through
+`hooks/run_python.sh`.
 Skills and workers run every script through `binc`, never by path.
 
 | Command | Does |

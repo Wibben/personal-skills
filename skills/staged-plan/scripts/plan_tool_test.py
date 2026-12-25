@@ -715,7 +715,7 @@ def check_approved_case(folder: Path) -> None:
         case_folder.mkdir()
         _write(case_folder, {PLAN: good.replace('[approved: "yes, one token"]', form), SIDE: GOOD_SIDE})
         code, out = _run(case_folder, "check", PLAN)
-        marker = form.removesuffix(" is in a line")
+        marker = form.replace(" is in a line", "")
         assert _problems(out) == [(_line_of(good, "[approved"), f"{fault}: {marker}")], \
             f"check prints no one problem line that names {marker!r} for the line {form!r}: {out}"
         assert code == 1, f"check exits {code} for the line {form!r}, wants 1"
